@@ -1,6 +1,6 @@
 /**
- * Cliente del Web Worker del motor MAST. Gestiona el ciclo de vida del worker,
- * la cancelación y el tiempo máximo de ejecución terminando el worker.
+ * Client for the MAST engine Web Worker. Manages the worker lifecycle,
+ * cancellation, and the maximum execution time by terminating the worker.
  */
 import type { RawRunResult } from './mastOutput';
 
@@ -72,7 +72,7 @@ export class MastRunner {
         durationMs: performance.now() - pending.startedAt,
         error:
           event.message ||
-          'El worker del motor WebAssembly falló inesperadamente.',
+          'The WebAssembly engine worker failed unexpectedly.',
         failure: 'crash',
       });
     };
@@ -89,7 +89,7 @@ export class MastRunner {
 
   run(request: RunnerRequest): Promise<RawRunResult> {
     if (this.pending) {
-      this.abortPending('cancelled', 'Se canceló la ejecución anterior.');
+      this.abortPending('cancelled', 'The previous run was cancelled.');
     }
     const worker = this.worker ?? (this.worker = this.createWorker());
     const id = this.nextId;
@@ -107,9 +107,9 @@ export class MastRunner {
           stdout: '',
           stderr: '',
           durationMs: performance.now() - pending.startedAt,
-          error: `La ejecución superó el límite de ${Math.round(
+          error: `The run exceeded the ${Math.round(
             request.timeoutMs / 1000,
-          )} s y se detuvo el motor. Prueba con más tiempo o una herramienta más ligera.`,
+          )} s limit and the engine was stopped. Try a longer timeout or a lighter tool.`,
           failure: 'timeout',
         });
       }, request.timeoutMs);
@@ -127,7 +127,7 @@ export class MastRunner {
   }
 
   cancel(): void {
-    this.abortPending('cancelled', 'La ejecución se canceló a petición del usuario.');
+    this.abortPending('cancelled', "The run was cancelled at the user's request.");
   }
 
   private abortPending(

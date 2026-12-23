@@ -57,14 +57,14 @@ interface ExampleMeta {
 
 type ToastState = { id: number; message: string; tone: 'info' | 'error' };
 
-const DEFAULT_MODEL_NAME = 'monoprocesador_ejemplo';
+const DEFAULT_MODEL_NAME = 'single_processor_example';
 
 function makeInitialText(model: VisualModel, name: string): string {
   return generateMastModel(model, name, new Date().toISOString().slice(0, 10)).text;
 }
 
 export default function App() {
-  /* ------------------------------ preferencias ----------------------------- */
+  /* ------------------------------ preferences ----------------------------- */
   const [initialPrefs] = useState(() => loadPreferences());
   const [tool, setTool] = useState(() =>
     TOOL_IDS.includes(initialPrefs.tool) ? initialPrefs.tool : 'default',
@@ -77,13 +77,13 @@ export default function App() {
   );
   const [theme, setTheme] = useState(initialPrefs.theme);
 
-  /* -------------------------- borrador y estado del editor ----------------- */
+  /* -------------------------- draft and editor state ---------------------- */
   const [initialDraft] = useState<DraftState | null>(() => loadDraft());
-  const [view, setView] = useState<'editor' | 'historial'>(
+  const [view, setView] = useState<'editor' | 'history'>(
     initialDraft?.view ?? 'editor',
   );
-  const [activeTab, setActiveTab] = useState<'texto' | 'visual'>(
-    initialDraft?.tab ?? 'texto',
+  const [activeTab, setActiveTab] = useState<'text' | 'visual'>(
+    initialDraft?.tab ?? 'text',
   );
   const [modelName, setModelName] = useState(
     initialDraft?.modelName || DEFAULT_MODEL_NAME,
@@ -98,7 +98,7 @@ export default function App() {
   });
   const [selectedExample, setSelectedExample] = useState('');
 
-  /* ------------------------------ ejecuciones ------------------------------ */
+  /* -------------------------------- runs ---------------------------------- */
   const runner = useMemo(() => new MastRunner(), []);
   const [running, setRunning] = useState(false);
   const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
@@ -110,7 +110,7 @@ export default function App() {
     null,
   );
 
-  /* -------------------------------- historial ------------------------------- */
+  /* ------------------------------- history ------------------------------- */
   const [runs, setRuns] = useState<RunRecord[]>([]);
   const [models, setModels] = useState<SavedModelRecord[]>([]);
   const [examples, setExamples] = useState<ExampleMeta[]>([]);
@@ -124,7 +124,7 @@ export default function App() {
     () =>
       generateMastModel(
         visualModel,
-        modelName.trim() || 'modelo_visual',
+        modelName.trim() || 'visual_model',
         new Date().toISOString().slice(0, 10),
       ),
     [visualModel, modelName],
@@ -155,11 +155,11 @@ export default function App() {
       setRuns(runList);
       setModels(modelList);
     } catch (error) {
-      console.warn('No se pudo leer el historial local', error);
+      console.warn('Could not read local history', error);
     }
   }, []);
 
-  /* --------------------------------- efectos -------------------------------- */
+  /* --------------------------------- effects ------------------------------- */
   useEffect(() => {
     void refreshHistory();
   }, [refreshHistory]);
@@ -246,11 +246,11 @@ export default function App() {
     [runner],
   );
 
-  /* -------------------------------- acciones -------------------------------- */
+  /* -------------------------------- actions ------------------------------- */
   const upsertSavedModel = useCallback(
     async (name: string, content: string, source: SavedModelRecord['source']) => {
-      const cleanName = name.trim() || 'modelo';
-      const id = `model:${slugifyModelName(cleanName, 'modelo').toLowerCase()}`;
+      const cleanName = name.trim() || 'model';
+      const id = `model:${slugifyModelName(cleanName, 'model').toLowerCase()}`;
       const existing = await listModels();
       const previous = existing.find((item) => item.id === id);
       const now = Date.now();
@@ -273,7 +273,7 @@ export default function App() {
       if (running) return;
       if (activeTab === 'visual' && !validation.valid) {
         notify(
-          'Corrige los errores del formulario visual antes de ejecutar.',
+          'Fix the visual form errors before running.',
           'error',
         );
         return;
@@ -281,7 +281,7 @@ export default function App() {
       const isVisual = activeTab === 'visual';
       const model = isVisual ? previewText : textContent;
       if (!model.trim()) {
-        notify('El modelo está vacío. Carga un ejemplo o escribe un modelo MAST.', 'error');
+        notify('The model is empty. Load an example or write a MAST model.', 'error');
         return;
       }
       const effectiveTool = kind === 'validate' ? 'parse' : toolId;
@@ -289,7 +289,7 @@ export default function App() {
         effectiveTool === 'parse' ? [] : buildToolOptions(effectiveTool, options);
       const effectiveTimeout =
         effectiveTool === 'parse' ? Math.min(timeoutMs, 30000) : timeoutMs;
-      const name = modelName.trim() || (isVisual ? 'modelo_visual' : 'modelo');
+      const name = modelName.trim() || (isVisual ? 'visual_model' : 'model');
 
       setRunning(true);
       setRunningTool(effectiveTool);
@@ -329,14 +329,14 @@ export default function App() {
             ok: true,
             message: `MAST${
               parsedRun.version ? ` ${parsedRun.version}` : ''
-            } ha aceptado el modelo generado sin errores de sintaxis.`,
+            } accepted the generated model without syntax errors.`,
           });
         } else {
           setVisualParseState({
             ok: false,
             message:
               parsedRun.errorMessage ??
-              'MAST no ha podido leer el modelo generado. Revisa el formulario.',
+              'MAST could not read the generated model. Check the form.',
           });
         }
       }
@@ -344,33 +344,33 @@ export default function App() {
       try {
         await saveRun(record);
         setRuns(await listRuns());
-        await upsertSavedModel(name, model, isVisual ? 'visual' : 'texto');
+        await upsertSavedModel(name, model, isVisual ? 'visual' : 'text');
       } catch (error) {
-        console.warn('No se pudo guardar la ejecución en el historial', error);
+        console.warn('Could not save the run to history', error);
       }
 
       if (outcome.failure === 'cancelled') {
-        notify('Ejecución cancelada.', 'info');
+        notify('Run cancelled.', 'info');
       } else if (outcome.failure === 'timeout') {
-        notify('Tiempo de ejecución agotado; se detuvo el motor.', 'error');
+        notify('Execution timed out; the engine was stopped.', 'error');
       } else if (parsedRun.status === 'DONE') {
         if (effectiveTool === 'parse') {
-          notify('Validación completada: el modelo es válido.');
+          notify('Validation completed: the model is valid.');
         } else {
           notify(
-            `Análisis ${effectiveTool} completado: ${
-              parsedRun.schedulable === false ? 'no schedulable' : 'schedulable'
+            `Analysis ${effectiveTool} completed: ${
+              parsedRun.schedulable === false ? 'not schedulable' : 'schedulable'
             }.`,
             parsedRun.schedulable === false ? 'error' : 'info',
           );
         }
       } else if (parsedRun.status === 'NOT_SCHEDULABLE') {
-        notify('Análisis completado: el sistema no es schedulable.', 'error');
+        notify('Analysis completed: the system is not schedulable.', 'error');
       } else {
         notify(
           parsedRun.errorTitle
             ? `${parsedRun.errorTitle}.`
-            : 'La ejecución ha finalizado con errores.',
+            : 'The run finished with errors.',
           'error',
         );
       }
@@ -404,43 +404,43 @@ export default function App() {
 
   const handleSaveModel = async () => {
     if (activeTab === 'visual' && !validation.valid) {
-      notify('Corrige los errores del formulario antes de guardar.', 'error');
+      notify('Fix the form errors before saving.', 'error');
       return;
     }
     const model = activeTab === 'visual' ? previewText : textContent;
     if (!model.trim()) {
-      notify('No hay ningún modelo que guardar.', 'error');
+      notify('There is no model to save.', 'error');
       return;
     }
     try {
       await upsertSavedModel(
         modelName,
         model,
-        activeTab === 'visual' ? 'visual' : 'texto',
+        activeTab === 'visual' ? 'visual' : 'text',
       );
-      notify('Modelo guardado en este navegador.');
+      notify('Model saved in this browser.');
     } catch {
-      notify('No se pudo guardar el modelo en el almacenamiento local.', 'error');
+      notify('Could not save the model to local storage.', 'error');
     }
   };
 
   const handleOpenFile = async (file: File) => {
     if (file.size > 5 * 1024 * 1024) {
-      notify('El fichero es demasiado grande (máximo 5 MB).', 'error');
+      notify('The file is too large (maximum 5 MB).', 'error');
       return;
     }
     try {
       const text = await readFileAsText(file);
       setTextContent(text);
-      setModelName(file.name.replace(/\.[^.]+$/, '') || 'modelo');
+      setModelName(file.name.replace(/\.[^.]+$/, '') || 'model');
       setSelectedExample('');
-      setActiveTab('texto');
+      setActiveTab('text');
       setView('editor');
       setCurrentRun(null);
       setVisualParseState(null);
-      notify(`Modelo "${file.name}" cargado en el editor.`);
+      notify(`Model "${file.name}" loaded into the editor.`);
     } catch {
-      notify('No se pudo leer el fichero seleccionado.', 'error');
+      notify('Could not read the selected file.', 'error');
     }
   };
 
@@ -456,13 +456,13 @@ export default function App() {
       setTextContent(text);
       setModelName(example.id);
       setSelectedExample(example.id);
-      setActiveTab('texto');
+      setActiveTab('text');
       setView('editor');
       setCurrentRun(null);
       setVisualParseState(null);
-      notify(`Ejemplo "${example.id}" cargado en el editor.`);
+      notify(`Example "${example.id}" loaded into the editor.`);
     } catch {
-      notify('No se pudo cargar el ejemplo. Comprueba que los ejemplos estén publicados.', 'error');
+      notify('Could not load the example. Check that examples are published.', 'error');
     }
   };
 
@@ -470,27 +470,27 @@ export default function App() {
     if (examples.some((item) => item.id === 'caseva_example')) {
       void handleLoadExample('caseva_example');
     } else {
-      notify('El ejemplo caseva_example no está disponible.', 'error');
+      notify('The caseva_example example is not available.', 'error');
     }
   };
 
   const handleDownloadModel = () => {
     const content = activeTab === 'visual' ? previewText : textContent;
-    const filename = `${slugifyModelName(modelName || 'modelo')}.txt`;
+    const filename = `${slugifyModelName(modelName || 'model')}.txt`;
     downloadTextFile(filename, content);
-    notify(`Modelo descargado como ${filename}.`);
+    notify(`Model downloaded as ${filename}.`);
   };
 
   const handleCopyPreview = async () => {
     const ok = await copyToClipboard(previewText);
-    notify(ok ? 'Vista previa copiada al portapapeles.' : 'No se pudo copiar al portapapeles.', ok ? 'info' : 'error');
+    notify(ok ? 'Preview copied to clipboard.' : 'Could not copy to clipboard.', ok ? 'info' : 'error');
   };
 
   const handleUseVisualInText = () => {
     setTextContent(previewText);
-    setActiveTab('texto');
+    setActiveTab('text');
     setSelectedExample('');
-    notify('Modelo visual trasladado al editor de texto.');
+    notify('Visual model moved to the text editor.');
   };
 
   const handleNewTemplate = () => {
@@ -503,13 +503,13 @@ export default function App() {
     setCurrentRun(null);
     setVisualParseState(null);
     setView('editor');
-    notify('Plantilla monoprocesador reiniciada.');
+    notify('Single-processor template reset.');
   };
 
   const handleOpenRun = (run: RunRecord) => {
     setModelName(run.modelName);
     setTextContent(run.modelContent);
-    setActiveTab('texto');
+    setActiveTab('text');
     setView('editor');
     setCurrentRun(run);
     setVisualParseState(null);
@@ -524,12 +524,12 @@ export default function App() {
   const handleOpenModel = (model: SavedModelRecord) => {
     setModelName(model.name);
     setTextContent(model.content);
-    setActiveTab('texto');
+    setActiveTab('text');
     setView('editor');
     setSelectedExample('');
     setCurrentRun(null);
     setVisualParseState(null);
-    notify(`Modelo "${model.name}" abierto en el editor.`);
+    notify(`Model "${model.name}" opened in the editor.`);
   };
 
   const handleDeleteRun = async (id: string) => {
@@ -537,7 +537,7 @@ export default function App() {
       await deleteRun(id);
       setRuns(await listRuns());
     } catch {
-      notify('No se pudo eliminar la ejecución.', 'error');
+      notify('Could not delete the run.', 'error');
     }
   };
 
@@ -546,18 +546,18 @@ export default function App() {
       await deleteModel(id);
       setModels(await listModels());
     } catch {
-      notify('No se pudo eliminar el modelo.', 'error');
+      notify('Could not delete the model.', 'error');
     }
   };
 
   const handleExportHistory = () => {
     const payload = buildHistoryExport(runs, models);
     downloadTextFile(
-      `mast-web-historial-${new Date().toISOString().slice(0, 10)}.json`,
+      `mast-web-history-${new Date().toISOString().slice(0, 10)}.json`,
       JSON.stringify(payload, null, 2) + '\n',
       'application/json;charset=utf-8',
     );
-    notify(`Historial exportado (${runs.length} ejecuciones, ${models.length} modelos).`);
+    notify(`History exported (${runs.length} runs, ${models.length} models).`);
   };
 
   const handleImportHistory = async (file: File) => {
@@ -567,30 +567,30 @@ export default function App() {
       const result = await importHistoryPayload(payload);
       await refreshHistory();
       notify(
-        `Historial importado: ${result.runs} ejecuciones y ${result.models} modelos.`,
+        `History imported: ${result.runs} runs and ${result.models} models.`,
       );
     } catch (error) {
       notify(
         error instanceof Error
-          ? `No se pudo importar: ${error.message}`
-          : 'No se pudo importar el historial.',
+          ? `Could not import: ${error.message}`
+          : 'Could not import history.',
         'error',
       );
     }
   };
 
   const handleClearRuns = async () => {
-    if (!window.confirm('¿Vaciar todas las ejecuciones guardadas en este navegador?')) return;
+    if (!window.confirm('Clear all saved runs in this browser?')) return;
     await clearRuns();
     setRuns([]);
-    notify('Ejecuciones eliminadas del historial.');
+    notify('Runs removed from history.');
   };
 
   const handleClearModels = async () => {
-    if (!window.confirm('¿Vaciar todos los modelos guardados en este navegador?')) return;
+    if (!window.confirm('Clear all saved models in this browser?')) return;
     await clearModels();
     setModels([]);
-    notify('Modelos guardados eliminados.');
+    notify('Saved models removed.');
   };
 
   const handleCycleTheme = () => {
@@ -603,7 +603,7 @@ export default function App() {
     setOptions((previous) => ({ ...previous, [key]: !previous[key] }));
   };
 
-  if (view === 'historial') {
+  if (view === 'history') {
     return (
       <div className="app-shell">
         <Header
@@ -656,15 +656,15 @@ export default function App() {
       />
 
       <main className="app-main">
-        <section className="panel runbar" aria-label="Configuración de ejecución">
+        <section className="panel runbar" aria-label="Run configuration">
           <div className="runbar-row">
             <label className="field field-model">
-              <span>Modelo</span>
+              <span>Model</span>
               <input
                 type="text"
                 value={modelName}
                 onChange={(event) => setModelName(event.target.value)}
-                placeholder="nombre_del_modelo"
+                placeholder="model_name"
                 spellCheck={false}
                 autoCapitalize="off"
                 disabled={running}
@@ -673,7 +673,7 @@ export default function App() {
             </label>
 
             <label className="field field-tool">
-              <span>Herramienta</span>
+              <span>Tool</span>
               <select
                 value={tool}
                 onChange={(event) => setTool(event.target.value)}
@@ -690,11 +690,11 @@ export default function App() {
             </label>
 
             <div className="field field-options">
-              <span>Opciones</span>
+              <span>Options</span>
               <div className="check-group">
                 <label
                   className="check-pill"
-                  title="Salida detallada de MAST (-v, verbose)"
+                  title="Detailed MAST output (-v, verbose)"
                 >
                   <input
                     type="checkbox"
@@ -707,7 +707,7 @@ export default function App() {
                 </label>
                 <label
                   className="check-pill"
-                  title="Calcular techos de recursos (-c, ceilings)"
+                  title="Calculate resource ceilings (-c, ceilings)"
                 >
                   <input
                     type="checkbox"
@@ -720,7 +720,7 @@ export default function App() {
                 </label>
                 <label
                   className="check-pill"
-                  title="Calcular slacks y utilización (-s, slack)"
+                  title="Calculate slacks and utilization (-s, slack)"
                 >
                   <input
                     type="checkbox"
@@ -735,7 +735,7 @@ export default function App() {
             </div>
 
             <label className="field field-timeout">
-              <span>Tiempo máximo</span>
+              <span>Max time</span>
               <select
                 value={timeoutMs}
                 onChange={(event) => setTimeoutMs(Number(event.target.value))}
@@ -756,11 +756,11 @@ export default function App() {
                 className="btn btn-secondary"
                 onClick={handleValidate}
                 disabled={running || (activeTab === 'visual' && !validation.valid)}
-                title="Validar la sintaxis del modelo con parse"
+                title="Validate model syntax with parse"
                 data-testid="validate-button"
               >
                 <Icon name="shieldCheck" size={17} />
-                Validar
+                Validate
               </button>
               <button
                 type="button"
@@ -775,10 +775,10 @@ export default function App() {
                   className={running ? 'spin' : undefined}
                 />
                 {running
-                  ? 'Ejecutando…'
+                  ? 'Running…'
                   : tool === 'parse'
-                    ? 'Validar modelo'
-                    : 'Ejecutar análisis'}
+                    ? 'Validate model'
+                    : 'Run analysis'}
               </button>
               {running && (
                 <button
@@ -788,7 +788,7 @@ export default function App() {
                   data-testid="cancel-button"
                 >
                   <Icon name="ban" size={16} />
-                  Cancelar
+                  Cancel
                 </button>
               )}
               <button
@@ -796,8 +796,8 @@ export default function App() {
                 className="btn btn-ghost btn-icon"
                 onClick={() => void handleSaveModel()}
                 disabled={running}
-                title="Guardar el modelo en este navegador"
-                aria-label="Guardar modelo"
+                title="Save the model in this browser"
+                aria-label="Save model"
                 data-testid="save-model-button"
               >
                 <Icon name="save" size={18} />
@@ -819,19 +819,19 @@ export default function App() {
         </section>
 
         <div className="workspace-grid">
-          <section className="panel workspace-panel" aria-label="Editor de modelos">
+          <section className="panel workspace-panel" aria-label="Model editor">
             <div className="panel-head workspace-head">
-              <div className="workspace-tabs" role="tablist" aria-label="Modo de edición">
+              <div className="workspace-tabs" role="tablist" aria-label="Edit mode">
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={activeTab === 'texto'}
-                  className={`workspace-tab ${activeTab === 'texto' ? 'active' : ''}`}
-                  onClick={() => setActiveTab('texto')}
+                  aria-selected={activeTab === 'text'}
+                  className={`workspace-tab ${activeTab === 'text' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('text')}
                   data-testid="tab-text"
                 >
                   <Icon name="code" size={16} />
-                  Editor de texto
+                  Text editor
                 </button>
                 <button
                   type="button"
@@ -842,13 +842,13 @@ export default function App() {
                   data-testid="tab-visual"
                 >
                   <Icon name="sliders" size={16} />
-                  Editor visual
+                  Visual editor
                 </button>
               </div>
               <div className="example-picker">
                 <label htmlFor="example-select" className="example-label">
                   <Icon name="folderOpen" size={15} />
-                  Biblioteca de ejemplos
+                  Example library
                 </label>
                 <select
                   id="example-select"
@@ -863,8 +863,8 @@ export default function App() {
                 >
                   <option value="">
                     {examples.length > 0
-                      ? 'Cargar un ejemplo de MAST…'
-                      : 'Ejemplos no disponibles'}
+                      ? 'Load a MAST example…'
+                      : 'Examples not available'}
                   </option>
                   {examples.map((example) => (
                     <option key={example.id} value={example.id}>
@@ -875,7 +875,7 @@ export default function App() {
               </div>
             </div>
 
-            {activeTab === 'texto' && selectedExampleInfo && (
+            {activeTab === 'text' && selectedExampleInfo && (
               <div className="example-banner">
                 <Icon name="info" size={16} />
                 <div>
@@ -883,7 +883,7 @@ export default function App() {
                   {selectedExampleInfo.tools.length > 0 && (
                     <span className="example-tools">
                       {' '}
-                      Recomendadas:{' '}
+                      Recommended:{' '}
                       {selectedExampleInfo.tools.map((toolId) => (
                         <button
                           key={toolId}
@@ -900,7 +900,7 @@ export default function App() {
               </div>
             )}
 
-            {activeTab === 'texto' ? (
+            {activeTab === 'text' ? (
               <TextEditor
                 value={textContent}
                 onChange={setTextContent}

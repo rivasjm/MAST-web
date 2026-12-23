@@ -83,8 +83,8 @@ Processing_Resource (
 Final analysis status: DONE
 `;
 
-describe('interpretación de la salida de MAST', () => {
-  it('interpreta una ejecución schedable con slack, utilización y transacciones', () => {
+describe('MAST output parsing', () => {
+  it('parses a schedulable run with slack, utilization, and transactions', () => {
     const parsed = parseMastOutput(base({ stdout: SUCCESS_OUTPUT }), 'default');
     expect(parsed.status).toBe('DONE');
     expect(parsed.schedulable).toBe(true);
@@ -126,7 +126,7 @@ describe('interpretación de la salida de MAST', () => {
     expect(parsed.resultsParseFailed).toBe(false);
   });
 
-  it('interpreta NOT-SCHEDULABLE con código de salida 0 y resultados parciales', () => {
+  it('parses NOT-SCHEDULABLE with exit code 0 and partial results', () => {
     const stdout = `MAST Version: 1.7.0.1
 Parsing input file: model.txt
 Priorities are all in range
@@ -158,7 +158,7 @@ Final analysis status: NOT-SCHEDULABLE
     expect(parsed.warnings.join('\n')).toMatch(/UTILIZATION OVER 100%/);
   });
 
-  it('interpreta una restricción no cumplida como ERROR', () => {
+  it('parses a restriction not met as ERROR', () => {
     const stdout = `MAST Version: 1.7.0.1
 Parsing input file: model.txt
 Priorities are all in range
@@ -170,14 +170,14 @@ Final analysis status: ERROR (Restriction not met)
 `;
     const parsed = parseMastOutput(base({ exitCode: 1, stdout }), 'classic_rm');
     expect(parsed.status).toBe('ERROR');
-    expect(parsed.errorTitle).toBe('Restricción de MAST no cumplida');
+    expect(parsed.errorTitle).toBe('MAST restriction not met');
     expect(parsed.errorMessage).toBe(
       'Classic Rate Monotonic Analysis Restrictions not met: Fixed_Priority_Only',
     );
     expect(parsed.finalStatus).toBe('ERROR (Restriction not met)');
   });
 
-  it('interpreta errores de sintaxis con línea y columna', () => {
+  it('parses syntax errors with line and column', () => {
     const stdout = `MAST Version: 1.7.0.1
 Parsing input file: model.txt
   Error at line 1 Col: 30- 0: Syntax Error
@@ -189,11 +189,11 @@ In: /
     const parsed = parseMastOutput(base({ exitCode: 1, stdout }), 'parse');
     expect(parsed.status).toBe('PARSE_ERROR');
     expect(parsed.parseError).toMatchObject({ line: 1, col: 30, message: 'Syntax Error' });
-    expect(parsed.errorMessage).toContain('Línea 1, columna 30');
-    expect(parsed.errorTitle).toBe('Error al leer el modelo');
+    expect(parsed.errorMessage).toContain('Line 1, column 30');
+    expect(parsed.errorTitle).toBe('Error reading the model');
   });
 
-  it('interpreta un parse correcto', () => {
+  it('parses successful parse output', () => {
     const stdout = `MAST Version: 1.7.0.1
 Parsing input file: model.txt
 Priorities are all in range
@@ -206,30 +206,30 @@ Final analysis status: DONE
     expect(parsed.version).toBe('1.7.0.1');
   });
 
-  it('gestiona cancelación, timeout y fallo del motor sin salida', () => {
+  it('handles cancellation, timeout, and engine failure without output', () => {
     const cancelled = parseMastOutput(
-      base({ exitCode: null, durationMs: 40, failure: 'cancelled', error: 'Cancelada' }),
+      base({ exitCode: null, durationMs: 40, failure: 'cancelled', error: 'Cancelled' }),
     );
     expect(cancelled.status).toBe('CANCELLED');
-    expect(cancelled.errorTitle).toBe('Ejecución cancelada');
+    expect(cancelled.errorTitle).toBe('Run cancelled');
     const timeout = parseMastOutput(
-      base({ exitCode: null, durationMs: 10000, failure: 'timeout', error: 'Tiempo' }),
+      base({ exitCode: null, durationMs: 10000, failure: 'timeout', error: 'Timeout' }),
     );
     expect(timeout.status).toBe('TIMEOUT');
-    expect(timeout.errorTitle).toBe('Tiempo de ejecución agotado');
-    expect(timeout.errorMessage).toBe('Tiempo');
+    expect(timeout.errorTitle).toBe('Execution timed out');
+    expect(timeout.errorMessage).toBe('Timeout');
     const crash = parseMastOutput(
-      base({ exitCode: null, failure: 'crash', error: 'Fallo del worker' }),
+      base({ exitCode: null, failure: 'crash', error: 'Worker failure' }),
     );
     expect(crash.status).toBe('CRASH');
-    expect(crash.errorMessage).toBe('Fallo del worker');
+    expect(crash.errorMessage).toBe('Worker failure');
   });
 
-  it('marca resultsParseFailed si la salida estructurada no se puede interpretar', () => {
+  it('sets resultsParseFailed when structured output cannot be parsed', () => {
     const stdout = `MAST Version: 1.7.0.1
 The system is schedulable
 Results:
-Real_Time_Situation ( esto no es valido => (((
+Real_Time_Situation ( this is not valid => (((
 Final analysis status: DONE
 `;
     const parsed = parseMastOutput(base({ stdout }), 'default');
@@ -237,13 +237,13 @@ Final analysis status: DONE
     expect(parsed.resultsParseFailed).toBe(true);
   });
 
-  it('expone utilidades de formato', () => {
+  it('exposes formatting utilities', () => {
     expect(formatDuration(12)).toBe('12 ms');
     expect(formatDuration(1500)).toBe('1.50 s');
     expect(formatTimeValue('1.000E+100')).toBe('∞');
     expect(formatTimeValue('2.000')).toBe('2.000');
     expect(parsePercent('51.84%')).toBeCloseTo(51.84, 5);
     expect(parsePercent('n/a')).toBeNull();
-    expect(statusLabel('NOT_SCHEDULABLE')).toBe('No schedulable');
+    expect(statusLabel('NOT_SCHEDULABLE')).toBe('Not schedulable');
   });
 });

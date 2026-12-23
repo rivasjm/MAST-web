@@ -1,160 +1,160 @@
 # MAST-web
 
-Aplicación web estática para **modelar, validar y analizar sistemas de tiempo real con MAST** (*Modelling and Analysis Suite for Real-Time Applications*) directamente en el navegador. El motor de análisis es el **código Ada real de MAST compilado a WebAssembly** con GNAT-LLVM: no hay backend, no hay API remota y el modelo nunca sale del equipo.
+Static web application to **model, validate, and analyze real-time systems with MAST** (*Modelling and Analysis Suite for Real-Time Applications*) directly in the browser. The analysis engine is the **real Ada code of MAST compiled to WebAssembly** with GNAT-LLVM: there is no backend, no remote API, and the model never leaves your device.
 
-- **Aplicación publicada:** <https://rivasjm.github.io/MAST-web/>
-- **Código fuente:** <https://github.com/rivasjm/MAST-web>
-- **MAST original:** <https://github.com/istr-uc/MAST> (submódulo fijado en `8267d1236136adce25557acfe4245dd5a70e697f`)
-- **Licencia:** GPL-3.0-or-later (`LICENSE` y `NOTICE`)
+- **Published application:** <https://rivasjm.github.io/MAST-web/>
+- **Source code:** <https://github.com/rivasjm/MAST-web>
+- **Original MAST:** <https://github.com/istr-uc/MAST> (submodule pinned at `8267d1236136adce25557acfe4245dd5a70e697f`)
+- **License:** GPL-3.0-or-later (`LICENSE` and `NOTICE`)
 
-## Características
+## Features
 
-- **Editor de texto MAST** con resaltado de sintaxis básico (CodeMirror 6): pegar, abrir `.txt`, arrastrar y soltar, descargar, plantilla nueva y biblioteca de 8 ejemplos representativos de MAST.
-- **Editor visual** para modelos monoprocesador sencillos: recurso `Regular_Processor`, planificador `Fixed_Priority` o `EDF`, y tareas periódicas con `T`, `C`, `D` y prioridad. Genera el `.txt` MAST válido, calcula la utilización, asigna prioridades RM, valida con `parse` y permite llevarlo al editor de texto libre.
-- **Motor MAST en WebAssembly** ejecutado en un Web Worker con `@bjorn3/browser_wasi_shim` y un sistema de ficheros virtual en memoria. Herramientas disponibles:
-  `parse`, `default`, `classic_rm`, `non_preemptive_rm`, `edf_monoprocessor`, `offset_based_approx` y `holistic`.
-- **Opciones básicas**: `-v` (verbose), `-c` (ceilings), `-s` (slacks), y tiempo máximo configurable (10 s, 30 s, 60 s, 2 min). Las ejecuciones largas se pueden **cancelar** terminando el worker.
-- **Resultados interpretados**: estado final (schedulable / no schedulable / error / restricción no cumplida / error de sintaxis con línea y columna / cancelado / tiempo agotado), slack del sistema, utilización por procesador, tabla de tiempos de respuesta y bloqueo por transacción, recursos y avisos. Siempre se conserva la **salida MAST en bruto** con copia y exportación `.txt` y `.json`.
-- **Historial local**: ejecuciones y modelos guardados en IndexedDB (con respaldo en localStorage), preferencias y borrador. Exportación e importación del historial en JSON, y descarga de modelos `.txt`.
-- **Sin conexión y PWA**: service worker generado en el build que precachea la aplicación, el `.wasm` y los ejemplos; funciona offline tras la primera carga. Sin telemetría ni peticiones a terceros.
-- **Diseño responsive** con tema claro/oscuro/sistema y atención a la accesibilidad.
+- **MAST text editor** with basic syntax highlighting (CodeMirror 6): paste, open `.txt`, drag and drop, download, new template, and a library of 8 representative MAST examples.
+- **Visual editor** for simple single-processor models: a `Regular_Processor` resource, a `Fixed_Priority` or `EDF` scheduler, and periodic tasks with `T`, `C`, `D`, and priority. Generates valid MAST `.txt`, computes utilization, assigns RM priorities, validates with `parse`, and lets you move it to the free-text editor.
+- **MAST engine in WebAssembly** running in a Web Worker with `@bjorn3/browser_wasi_shim` and an in-memory virtual filesystem. Available tools:
+  `parse`, `default`, `classic_rm`, `non_preemptive_rm`, `edf_monoprocessor`, `offset_based_approx`, and `holistic`.
+- **Basic options**: `-v` (verbose), `-c` (ceilings), `-s` (slacks), and a configurable maximum time (10 s, 30 s, 60 s, 2 min). Long-running executions can be **cancelled** by terminating the worker.
+- **Parsed results**: final status (schedulable / not schedulable / error / restriction not met / syntax error with line and column / cancelled / timed out), system slack, utilization per processor, response-time and blocking tables per transaction, resources, and warnings. The **raw MAST output** is always preserved with copy and `.txt`/`.json` export.
+- **Local history**: runs and models stored in IndexedDB (with localStorage fallback), preferences and draft. History export/import as JSON, and `.txt` model downloads.
+- **Offline support and PWA**: service worker generated at build time that precaches the application, the `.wasm`, and the examples; works offline after the first load. No telemetry or third-party requests.
+- **Responsive design** with light/dark/system theme and accessibility considerations.
 
-## Inicio rápido
+## Quick start
 
 ```bash
 git clone --recursive https://github.com/rivasjm/MAST-web.git
 cd MAST-web
 
-# 1) Toolchain (Linux x86_64; ver docs/build.md para detalles y macOS)
-#    GNAT-LLVM 16.1.5 y gprbuild 26.0.1 fijados en wasm/toolchain.lock
-export GNAT_LLVM_PREFIX=/ruta/a/gnat-llvm
-export PATH="$GNAT_LLVM_PREFIX/bin:/ruta/a/gprbuild/bin:$PATH"
+# 1) Toolchain (Linux x86_64; see docs/build.md for details and macOS)
+#    GNAT-LLVM 16.1.5 and gprbuild 26.0.1 pinned in wasm/toolchain.lock
+export GNAT_LLVM_PREFIX=/path/to/gnat-llvm
+export PATH="$GNAT_LLVM_PREFIX/bin:/path/to/gprbuild/bin:$PATH"
 
-# 2) Compilar el motor Ada de MAST a WebAssembly y preparar ejemplos
+# 2) Compile MAST's Ada engine to WebAssembly and prepare examples
 ./scripts/build-wasm.sh
 node tests/parity/run-parity.mjs
 
 # 3) Web
 cd web
 npm ci
-npm test          # tests unitarios (Vitest)
-npm run dev       # desarrollo en http://localhost:5173/MAST-web/
-# producción:
+npm test          # unit tests (Vitest)
+npm run dev       # development server at http://localhost:5173/MAST-web/
+# production:
 npm run build
 npm run preview
 npm run test:e2e  # Playwright (Chromium)
 ```
 
-El `.wasm` y los ejemplos copiados **no se versionan**: se generan con `scripts/build-wasm.sh` y `scripts/prepare-examples.mjs` (este último se ejecuta automáticamente en `predev`/`prebuild`).
+The `.wasm` and copied examples are **not versioned**: they are generated by `scripts/build-wasm.sh` and `scripts/prepare-examples.mjs` (the latter runs automatically in `predev`/`prebuild`).
 
-## Uso
+## Usage
 
-### 1. Cargar o escribir un modelo
+### 1. Load or write a model
 
-- Escribe o pega MAST en **Editor de texto**, abre un `.txt` con **Abrir .txt** o arrástralo sobre el editor.
-- En **Biblioteca de ejemplos** hay una selección de modelos de `third_party/mast/examples`: `e1`, `e2`, `caseva_example`, `edf_example`, `example_5_3_5_4`, `np_example1_mast`, `np_table_16` y `aperiodic_example`. Al cargar uno se muestran herramientas recomendadas.
-- El **Editor visual** permite construir un modelo monoprocesador desde cero o editar la plantilla. Al cambiar a `EDF`, el campo de prioridad desaparece y se usan los plazos; **Prioridades RM** ordena por periodo (menor periodo = prioridad mayor, números más altos se ejecutan antes en MAST).
+- Type or paste MAST in the **Text editor**, open a `.txt` with **Open .txt**, or drag it onto the editor.
+- The **Example library** contains a selection of models from `third_party/mast/examples`: `e1`, `e2`, `caseva_example`, `edf_example`, `example_5_3_5_4`, `np_example1_mast`, `np_table_16`, and `aperiodic_example`. Loading an example shows recommended tools.
+- The **Visual editor** lets you build a single-processor model from scratch or edit the template. When switching to `EDF`, the priority field disappears and deadlines are used; **RM priorities** orders tasks by period (shorter period = higher priority; higher numbers run first in MAST).
 
-### 2. Elegir herramienta y opciones
+### 2. Choose tool and options
 
-| Herramienta | Uso | Restricciones típicas de MAST |
+| Tool | Purpose | Typical MAST restrictions |
 | --- | --- | --- |
-| `parse` | Valida la sintaxis y muestra errores con línea/columna | — |
-| `default` | Selección automática del análisis | La más permisiva; empieza por aquí |
-| `classic_rm` | Rate Monotonic clásico | Requiere `Fixed_Priority` y transacciones simples |
-| `non_preemptive_rm` | RM no preemptivo | Requiere `Fixed_Priority` |
-| `edf_monoprocessor` | EDF monoprocesador | Requiere planificador `EDF` (`EDF_Only`) |
-| `offset_based_approx` | Análisis offset-based aproximado | — |
-| `holistic` | Análisis holístico | — |
+| `parse` | Validates syntax and reports errors with line/column | — |
+| `default` | Automatic analysis selection | Most permissive; start here |
+| `classic_rm` | Classic Rate Monotonic | Requires `Fixed_Priority` and simple transactions |
+| `non_preemptive_rm` | Non-preemptive RM | Requires `Fixed_Priority` |
+| `edf_monoprocessor` | Single-processor EDF | Requires an `EDF` scheduler (`EDF_Only`) |
+| `offset_based_approx` | Approximate offset-based analysis | — |
+| `holistic` | Holistic analysis | — |
 
-Opciones: `-v` (salida detallada), `-c` (cálculo de techos) y `-s` (slacks y utilización). El tiempo máximo se aplica terminando el worker; **Cancelar** hace lo mismo a petición del usuario. La salida de error de MAST (restricciones no cumplidas, formato no reconocido, etc.) se muestra de forma destacada.
+Options: `-v` (verbose output), `-c` (ceiling calculation), and `-s` (slacks and utilization). The maximum time is enforced by terminating the worker; **Cancel** does the same at the user's request. MAST error output (restrictions not met, unrecognized format, etc.) is shown prominently.
 
-### 3. Leer los resultados
+### 3. Read the results
 
-- **Resumen**: estado final, tarjetas de slack del sistema, utilización, número de transacciones y peor tiempo de respuesta; tablas por transacción (peor/mejor respuesta, jitter, bloqueo, suspensiones) y por recurso (utilización y slack).
-- **Salida MAST en bruto**: stdout/stderr completos, con copia al portapapeles y descarga `.txt` o `.json`.
-- Los valores `1.000E+100` de MAST (sin cota) se muestran como `∞`; el detalle queda en el título y en la salida en bruto.
-- Si un modelo supera una restricción de la herramienta, se muestra el mensaje de MAST (por ejemplo `Classic Rate Monotonic Analysis Restrictions not met: Fixed_Priority_Only`).
+- **Summary**: final status, system slack cards, utilization, number of transactions, and worst response time; tables per transaction (worst/best response, jitter, blocking, suspensions) and per resource (utilization and slack).
+- **Raw MAST output**: complete stdout/stderr, with copy-to-clipboard and `.txt` or `.json` download.
+- MAST values of `1.000E+100` (unbounded) are shown as `∞`; details remain in the title attribute and raw output.
+- If a model fails a tool restriction, the MAST message is displayed (for example `Classic Rate Monotonic Analysis Restrictions not met: Fixed_Priority_Only`).
 
-### 4. Historial, importación y exportación
+### 4. History, import, and export
 
-- Cada validación o análisis se guarda en IndexedDB junto con el modelo y la salida; los modelos se guardan además en la lista de **Modelos guardados**. El borrador y las preferencias viven en localStorage.
-- **Historial** permite abrir una ejecución (restaura modelo y resultados), abrir un modelo, eliminar entradas, exportar todo a JSON e importar un JSON exportado previamente (por ejemplo en otro navegador).
-- El historial y los datos locales se borran si se limpian los datos del sitio en el navegador. No hay sincronización ni backend.
+- Every validation or analysis is stored in IndexedDB together with the model and output; models are also stored in the **Saved models** list. The draft and preferences live in localStorage.
+- **History** lets you open a run (restoring model and results), open a model, delete entries, export everything as JSON, and import a previously exported JSON (for example in another browser).
+- History and local data are deleted if you clear the site data in your browser. There is no synchronization or backend.
 
-### 5. Uso sin conexión
+### 5. Offline use
 
-Tras la primera carga con red, el service worker precachea el HTML, JS/CSS, el `.wasm`, los ejemplos y los iconos. A partir de ahí la aplicación funciona sin conexión (incluido el análisis). El indicador de cabecera muestra «Sin conexión» cuando el navegador pierde la red.
+After the first load with network access, the service worker precaches the HTML, JS/CSS, the `.wasm`, examples, and icons. From then on the application works offline (including analysis). The header indicator shows "Offline" when the browser loses network connectivity.
 
-## Arquitectura
+## Architecture
 
 ```
-Navegador (GitHub Pages, /MAST-web/)
+Browser (GitHub Pages, /MAST-web/)
 ├─ React + TypeScript + CodeMirror (web/src)
-│   ├─ Editor de texto / editor visual / resultados / historial
-│   └─ IndexedDB (runs, models) + localStorage (prefs, borrador)
+│   ├─ Text editor / visual editor / results / history
+│   └─ IndexedDB (runs, models) + localStorage (prefs, draft)
 ├─ Web Worker (web/src/worker/mast.worker.ts)
-│   ├─ @bjorn3/browser_wasi_shim (WASI preview1 en memoria)
-│   ├─ FS virtual: model.txt → mast_analysis.wasm <tool> [opciones] model.txt
-│   └─ captura de stdout/stderr y código de salida
-├─ public/mast_analysis.wasm  ← MAST Ada compilado con GNAT-LLVM (no versionado)
-└─ Service Worker + manifest (PWA offline)
+│   ├─ @bjorn3/browser_wasi_shim (in-memory WASI preview1)
+│   ├─ Virtual FS: model.txt → mast_analysis.wasm <tool> [options] model.txt
+│   └─ stdout/stderr capture and exit code
+├─ public/mast_analysis.wasm  ← MAST Ada compiled with GNAT-LLVM (not versioned)
+└─ Service Worker + manifest (offline PWA)
 ```
 
-El binario se construye a partir de las fuentes del submódulo sin tocarlo: `scripts/prepare-mast.sh` copia `third_party/mast` a `build/mast-src`, aplica `wasm/mast_analysis_wasm.gpr` y los stubs de `wasm/stubs/`, y `scripts/build-wasm.sh` invoca `gprbuild` con GNAT-LLVM (`--target=llvm`, `wasm32-wasip1`, runtime `rts-wasm-wasi-eh`, pila de 16 MiB). El resultado se copia a `build/wasm/` y `web/public/`.
+The binary is built from the submodule sources without modifying them: `scripts/prepare-mast.sh` copies `third_party/mast` to `build/mast-src`, applies `wasm/mast_analysis_wasm.gpr` and the stubs in `wasm/stubs/`, and `scripts/build-wasm.sh` invokes `gprbuild` with GNAT-LLVM (`--target=llvm`, `wasm32-wasip1`, `rts-wasm-wasi-eh` runtime, 16 MiB stack). The result is copied to `build/wasm/` and `web/public/`.
 
-Más detalle: [docs/architecture.md](docs/architecture.md), [docs/build.md](docs/build.md) y [docs/limitations.md](docs/limitations.md).
+More details: [docs/architecture.md](docs/architecture.md), [docs/build.md](docs/build.md), and [docs/limitations.md](docs/limitations.md).
 
-## Pruebas
+## Tests
 
-- **Paridad WASM vs MAST nativo**: 56 casos (8 modelos × 7 herramientas) en `tests/parity/`. Los golden tests de `tests/parity/golden/` se generaron con el binario nativo de MAST 1.7.0.1 y se comparan con la ejecución del `.wasm` bajo Node/WASI (`node:wasi`), normalizando únicamente `Generation_Profile`, `Generation_Date` y `Generation_Tool`. Ambos usan el fichero copiado como `model.txt`. Comando: `node tests/parity/run-parity.mjs`. Regeneración: `MAST_REF_BIN=/ruta/mast_analysis node tests/parity/update-goldens.mjs`.
-- **Unitarias (Vitest)**: generador del editor visual, validaciones, parser de resultados de MAST y utilidades.
-- **E2E (Playwright + Chromium)**: ejemplos, `classic_rm` y `default`, exportación, restricciones, error de sintaxis, editor visual (FP y EDF), historial e importación, cancelación de una ejecución larga, offline con service worker y diseño móvil sin desbordamiento.
+- **WASM vs native MAST parity**: 56 cases (8 models × 7 tools) in `tests/parity/`. The golden tests in `tests/parity/golden/` were generated with the native MAST 1.7.0.1 binary and are compared against the `.wasm` run under Node/WASI (`node:wasi`), normalizing only `Generation_Profile`, `Generation_Date`, and `Generation_Tool`. Both copy the file as `model.txt`. Command: `node tests/parity/run-parity.mjs`. Regeneration: `MAST_REF_BIN=/path/to/mast_analysis node tests/parity/update-goldens.mjs`.
+- **Unit tests (Vitest)**: visual editor generator, validations, MAST output parser, and utilities.
+- **E2E (Playwright + Chromium)**: examples, `classic_rm` and `default`, export, restrictions, syntax errors, visual editor (FP and EDF), history and import, long-run cancellation, offline service worker, and mobile layout without overflow.
 
-## CI y GitHub Pages
+## CI and GitHub Pages
 
-`.github/workflows/ci.yml` se ejecuta en `ubuntu-24.04` en cada push a `main`, pull request y manualmente:
+`.github/workflows/ci.yml` runs on `ubuntu-24.04` for every push to `main`, pull request, and manual dispatch:
 
-1. checkout con submódulos y verificación del commit fijado de MAST;
-2. descarga con URL y SHA256 fijados de GNAT-LLVM 16.1.5 y gprbuild 26.0.1 (`wasm/toolchain.lock`);
-3. `scripts/build-wasm.sh`, paridad, tests unitarios, build de Vite con service worker y E2E;
-4. en push a `main`, descarga el artefacto y despliega en GitHub Pages con `actions/configure-pages`, `actions/upload-pages-artifact` y `actions/deploy-pages` (permisos `contents: read`, `pages: write`, `id-token: write`, environment `github-pages`).
+1. checkout with submodules and verification of the pinned MAST commit;
+2. pinned URL and SHA256 download of GNAT-LLVM 16.1.5 and gprbuild 26.0.1 (`wasm/toolchain.lock`);
+3. `scripts/build-wasm.sh`, parity tests, unit tests, Vite production build with service worker, and E2E tests;
+4. on pushes to `main`, downloads the artifact and deploys to GitHub Pages with `actions/configure-pages`, `actions/upload-pages-artifact`, and `actions/deploy-pages` (permissions `contents: read`, `pages: write`, `id-token: write`, environment `github-pages`).
 
-El repositorio no contiene binarios generados ni `node_modules`.
+The repository contains no generated binaries or `node_modules`.
 
-## Estructura del repositorio
+## Repository structure
 
 ```
-web/                     Aplicación Vite + React + TypeScript
-  src/                   UI, worker, parser, almacenamiento y estilos
-  public/                Manifest, iconos y (generados) wasm y ejemplos
-  e2e/                   Pruebas Playwright
+web/                     Vite + React + TypeScript application
+  src/                   UI, worker, parser, storage, and styles
+  public/                Manifest, icons, and generated wasm and examples
+  e2e/                   Playwright tests
   playwright.config.ts
 wasm/
-  mast_analysis_wasm.gpr Proyecto GPR para wasm32-wasip1
-  stubs/                 Stubs de herramientas no soportadas por WASI
-  toolchain.lock         URLs y SHA256 fijados (GNAT-LLVM, gprbuild, MAST)
+  mast_analysis_wasm.gpr GPR project for wasm32-wasip1
+  stubs/                 Stubs for tools unsupported by WASI
+  toolchain.lock         Pinned URLs and SHA256 values (GNAT-LLVM, gprbuild, MAST)
 scripts/
-  prepare-mast.sh        Copia MAST y aplica gpr/stubs sin tocar el submódulo
-  build-wasm.sh          Compila y copia mast_analysis.wasm
-  prepare-examples.mjs   Copia 8 ejemplos e índice a web/public/examples
-third_party/mast/        Submódulo de MAST en commit fijado
-tests/parity/            Runner Node/WASI, golden tests y casos
+  prepare-mast.sh        Copies MAST and applies gpr/stubs without touching the submodule
+  build-wasm.sh          Builds and copies mast_analysis.wasm
+  prepare-examples.mjs   Copies 8 examples and an index to web/public/examples
+third_party/mast/        MAST submodule at the pinned commit
+tests/parity/            Node/WASI runner, golden tests, and cases
 docs/                    architecture.md, build.md, limitations.md, STATUS.md
 .github/workflows/ci.yml
 LICENSE NOTICE README.md
 ```
 
-## Limitaciones principales
+## Main limitations
 
-- Solo formato **texto** `.txt` (la conversión XML de MAST necesita lanzar un proceso externo y no funciona en WASM).
-- No se exponen las herramientas de asignación de prioridades/parámetros que requieren `select ... then abort` (`annealing`, `hospa`, etc.); sus cuerpos se sustituyen por stubs que fallan explícitamente. Otras herramientas del binario no están validadas en la UI.
-- El editor visual cubre **un procesador, planificador FP o EDF y tareas periódicas simples** (sin recursos compartidos, offsets, servidores jerárquicos ni sistemas distribuidos). Para el resto, usar el editor de texto.
-- El parser de resultados está orientado a la salida de MAST 1.7.0.1; si no reconoce un bloque, mantiene la salida en bruto como respaldo.
-- Los E2E de CI se ejecutan en Chromium; el funcionamiento offline requiere una primera carga con red y un contexto seguro (HTTPS o localhost).
+- Only **text** `.txt` format (MAST's XML conversion requires spawning an external process, which does not work in WASM).
+- Priority/parameter assignment tools that require `select ... then abort` (`annealing`, `hospa`, etc.) are not exposed; their bodies are replaced by stubs that fail explicitly. Other tools in the binary are not validated in the UI.
+- The visual editor covers **one processor, FP or EDF scheduler, and simple periodic tasks** (no shared resources, offsets, hierarchical servers, or distributed systems). Use the text editor for everything else.
+- The results parser targets MAST 1.7.0.1 output; if it does not recognize a block, the raw output is kept as a fallback.
+- CI E2E tests run on Chromium; offline mode requires an initial network load and a secure context (HTTPS or localhost).
 
-Consulta [docs/limitations.md](docs/limitations.md) para el detalle completo.
+See [docs/limitations.md](docs/limitations.md) for full details.
 
-## Licencia y atribución
+## License and attribution
 
-MAST-web se distribuye bajo **GPL-3.0-or-later**. Incluye y ejecuta código compilado derivado de MAST (Universidad de Cantabria), también bajo GPL. Los detalles de atribución, el commit exacto, las adaptaciones para WebAssembly y las licencias de terceros están en [`NOTICE`](NOTICE). El código fuente de MAST y los scripts para reproducir el binario están en este mismo repositorio y en <https://github.com/istr-uc/MAST>.
+MAST-web is distributed under **GPL-3.0-or-later**. It includes and runs compiled code derived from MAST (Universidad de Cantabria), also under the GPL. Attribution details, the exact commit, the WebAssembly adaptations, and third-party licenses are in [`NOTICE`](NOTICE). MAST source code and the scripts to reproduce the binary are in this repository and at <https://github.com/istr-uc/MAST>.

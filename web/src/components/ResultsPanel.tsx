@@ -33,9 +33,9 @@ interface ResultsPanelProps {
 
 function headline(run: RunRecord, parsed: ParsedRun): string {
   if (parsed.status === 'DONE') {
-    return run.tool === 'parse' ? 'Sintaxis válida' : 'Schedulable';
+    return run.tool === 'parse' ? 'Valid syntax' : 'Schedulable';
   }
-  if (parsed.status === 'NOT_SCHEDULABLE') return 'No schedulable';
+  if (parsed.status === 'NOT_SCHEDULABLE') return 'Not schedulable';
   return statusLabel(parsed.status);
 }
 
@@ -47,7 +47,7 @@ function ValueList({ values }: { values: ResponseTime[] }) {
         <span key={`${item.event}-${index}`} className="value-item" title={`${item.event}: ${item.value}`}>
           {index > 0 && <span className="value-sep">, </span>}
           {isUnboundedValue(item.value) ? (
-            <span className="unbounded" title={`Sin cota (${item.value})`}>
+            <span className="unbounded" title={`Unbounded (${item.value})`}>
               ∞
             </span>
           ) : (
@@ -125,12 +125,12 @@ export function ResultsPanel({
       parts.push(`--- stderr ---\n${run.outcome.stderr.replace(/\s+$/, '')}`);
     }
     if (parts.length === 0 && run.outcome.error) parts.push(run.outcome.error);
-    return parts.join('\n') || '(sin salida)';
+    return parts.join('\n') || '(no output)';
   }, [run]);
 
   const handleCopy = async () => {
     const ok = await copyToClipboard(rawText);
-    onNotify(ok ? 'Salida copiada al portapapeles' : 'No se pudo copiar al portapapeles');
+    onNotify(ok ? 'Output copied to clipboard' : 'Could not copy to clipboard');
   };
 
   const handleDownloadRaw = () => {
@@ -184,20 +184,20 @@ export function ResultsPanel({
   }, [parsed]);
 
   return (
-    <section className="panel results-panel" aria-label="Resultados del análisis" data-testid="results-panel">
+    <section className="panel results-panel" aria-label="Analysis results" data-testid="results-panel">
       <div className="panel-head results-head">
         <div className="panel-head-left">
           <span className="panel-icon">
             <Icon name="shieldCheck" size={18} />
           </span>
           <div>
-            <p className="eyebrow">Salida interpretada</p>
-            <h2>Resultados</h2>
+            <p className="eyebrow">Parsed output</p>
+            <h2>Results</h2>
           </div>
           {running && (
             <span className="badge tone-info" data-testid="result-status-badge">
               <Icon name="loader" size={14} className="spin" />
-              Ejecutando
+              Running
             </span>
           )}
           {!running && run && parsed && (
@@ -219,7 +219,7 @@ export function ResultsPanel({
             </span>
           )}
           {!running && !run && (
-            <span className="badge tone-neutral">Sin ejecutar</span>
+            <span className="badge tone-neutral">Not run</span>
           )}
         </div>
         {run && parsed && !running && (
@@ -228,16 +228,16 @@ export function ResultsPanel({
               type="button"
               className="btn btn-secondary btn-small"
               onClick={handleCopy}
-              title="Copiar la salida en bruto"
+              title="Copy the raw output"
             >
               <Icon name="copy" size={15} />
-              Copiar
+              Copy
             </button>
             <button
               type="button"
               className="btn btn-secondary btn-small"
               onClick={handleDownloadRaw}
-              title="Descargar la salida MAST en bruto (.txt)"
+              title="Download raw MAST output (.txt)"
               data-testid="export-raw-button"
             >
               <Icon name="download" size={15} />
@@ -247,7 +247,7 @@ export function ResultsPanel({
               type="button"
               className="btn btn-secondary btn-small"
               onClick={handleDownloadJson}
-              title="Exportar resultados y resumen (.json)"
+              title="Export results and summary (.json)"
               data-testid="export-json-button"
             >
               <Icon name="download" size={15} />
@@ -262,14 +262,14 @@ export function ResultsPanel({
           <div className="running-card" role="status" aria-live="polite">
             <div className="running-spinner" aria-hidden="true" />
             <div>
-              <h3>Ejecutando {toolInfo.name} en WebAssembly…</h3>
+              <h3>Running {toolInfo.name} in WebAssembly…</h3>
               <p>
-                Motor MAST compilado a WASM ejecutándose en local. Tiempo transcurrido:{' '}
-                <strong>{formatDuration(elapsedMs)}</strong> de {formatDuration(timeoutMs)}.
+                MAST engine compiled to WASM running locally. Elapsed time:{' '}
+                <strong>{formatDuration(elapsedMs)}</strong> of {formatDuration(timeoutMs)}.
               </p>
               <p className="muted">
-                La interfaz sigue disponible; puedes cancelar la ejecución en
-                cualquier momento.
+                The interface remains available; you can cancel the run at
+                any time.
               </p>
             </div>
             <button
@@ -279,7 +279,7 @@ export function ResultsPanel({
               data-testid="cancel-run-button"
             >
               <Icon name="ban" size={16} />
-              Cancelar
+              Cancel
             </button>
           </div>
         </div>
@@ -291,30 +291,30 @@ export function ResultsPanel({
             <div className="empty-icon">
               <Icon name="sparkles" size={26} />
             </div>
-            <h3>Aún no hay resultados</h3>
+            <h3>No results yet</h3>
             <p>
-              Carga un ejemplo o escribe un modelo MAST, elige una herramienta
-              (por ejemplo <code>default</code> o <code>classic_rm</code>) y pulsa{' '}
-              <strong>Ejecutar análisis</strong>. Todo se calcula en tu navegador.
+              Load an example or write a MAST model, choose a tool
+              (for example <code>default</code> or <code>classic_rm</code>), and press{' '}
+              <strong>Run analysis</strong>. Everything is computed in your browser.
             </p>
             <div className="empty-actions">
               {onQuickExample && (
                 <button type="button" className="btn btn-secondary btn-small" onClick={onQuickExample}>
                   <Icon name="folderOpen" size={15} />
-                  Probar con caseva_example
+                  Try caseva_example
                 </button>
               )}
               {onNewTemplate && (
                 <button type="button" className="btn btn-ghost btn-small" onClick={onNewTemplate}>
                   <Icon name="fileText" size={15} />
-                  Usar plantilla monoprocesador
+                  Use single-processor template
                 </button>
               )}
             </div>
             <ul className="empty-hints">
-              <li>El motor es el código Ada real de MAST compilado a WebAssembly.</li>
-              <li>Sin servidor ni red: el modelo nunca sale de tu equipo.</li>
-              <li>El historial y los modelos se guardan en este navegador.</li>
+              <li>The engine is MAST's real Ada code compiled to WebAssembly.</li>
+              <li>No server or network: the model never leaves your device.</li>
+              <li>History and models are stored in this browser.</li>
             </ul>
           </div>
         </div>
@@ -322,7 +322,7 @@ export function ResultsPanel({
 
       {!running && run && parsed && (
         <>
-          <div className="result-view-tabs" role="tablist" aria-label="Vista de resultados">
+          <div className="result-view-tabs" role="tablist" aria-label="Results view">
             <button
               type="button"
               role="tab"
@@ -332,7 +332,7 @@ export function ResultsPanel({
               data-testid="result-tab-summary"
             >
               <Icon name="list" size={15} />
-              Resumen
+              Summary
             </button>
             <button
               type="button"
@@ -343,7 +343,7 @@ export function ResultsPanel({
               data-testid="result-tab-raw"
             >
               <Icon name="code" size={15} />
-              Salida MAST en bruto
+              Raw MAST output
               <span className="tab-count">
                 {run.outcome.stdout ? run.outcome.stdout.split('\n').length : 0}
               </span>
@@ -354,16 +354,16 @@ export function ResultsPanel({
             <div className="results-body">
               <div className="raw-meta">
                 <span>
-                  <strong>{run.tool}</strong> {run.options.length > 0 && `· ${run.options.join(' ')}`} · modelo{' '}
+                  <strong>{run.tool}</strong> {run.options.length > 0 && `· ${run.options.join(' ')}`} · model{' '}
                   <code>{run.modelName}</code>
                 </span>
                 <span>
                   {formatDateTime(run.createdAt)} · {formatDuration(parsed.durationMs)} ·
-                  código de salida {parsed.exitCode ?? '—'}
+                  exit code {parsed.exitCode ?? '—'}
                 </span>
               </div>
               <pre className="raw-output" data-testid="raw-output">
-                {run.outcome.stdout || '(sin salida en stdout)'}
+                {run.outcome.stdout || '(no stdout output)'}
               </pre>
               {run.outcome.stderr.trim() && (
                 <>
@@ -375,7 +375,7 @@ export function ResultsPanel({
               )}
               {!run.outcome.stdout && run.outcome.error && (
                 <>
-                  <h3 className="subsection-title">Error del motor</h3>
+                  <h3 className="subsection-title">Engine error</h3>
                   <pre className="raw-output raw-stderr">{run.outcome.error}</pre>
                 </>
               )}
@@ -383,7 +383,7 @@ export function ResultsPanel({
           ) : (
             <div className="results-body">
               <div className="result-meta">
-                <span className="chip" title="Herramienta ejecutada">
+                <span className="chip" title="Tool run">
                   <Icon name="cpu" size={13} /> {run.tool}
                 </span>
                 {run.options.map((option) => (
@@ -395,7 +395,7 @@ export function ResultsPanel({
                   <Icon name="fileText" size={13} /> {run.modelName}
                 </span>
                 <span className="meta-text">
-                  {formatDateTime(run.createdAt)} · {formatDuration(parsed.durationMs)} · salida{' '}
+                  {formatDateTime(run.createdAt)} · {formatDuration(parsed.durationMs)} · exit{' '}
                   {parsed.exitCode ?? '—'}
                 </span>
               </div>
@@ -419,23 +419,23 @@ export function ResultsPanel({
                     </p>
                     {parsed.parseError?.line !== undefined && (
                       <p className="alert-detail">
-                        Error de sintaxis en la línea {parsed.parseError.line}, columna{' '}
-                        {parsed.parseError.col}. Revisa paréntesis, comas, punto y coma y
-                        campos obligatorios en esa zona del modelo.
+                        Syntax error at line {parsed.parseError.line}, column{' '}
+                        {parsed.parseError.col}. Check parentheses, commas, semicolons,
+                        and required fields in that part of the model.
                       </p>
                     )}
                     {parsed.status === 'ERROR' && extractRestrictionId(parsed.errorMessage) && (
                       <p className="alert-detail">
-                        Restricción incumplida: <code>{extractRestrictionId(parsed.errorMessage)}</code>.
-                        Prueba otra herramienta o adapta el modelo (por ejemplo,{' '}
-                        <code>default</code> suele aceptar más modelos que las herramientas
-                        específicas).
+                        Restriction not met: <code>{extractRestrictionId(parsed.errorMessage)}</code>.
+                        Try another tool or adapt the model (for example,{' '}
+                        <code>default</code> usually accepts more models than specific
+                        tools).
                       </p>
                     )}
                     {parsed.status === 'TIMEOUT' && (
                       <p className="alert-detail">
-                        Puedes aumentar el tiempo máximo en la barra de configuración o
-                        probar una herramienta más ligera.
+                        You can increase the maximum time in the configuration bar or
+                        try a lighter tool.
                       </p>
                     )}
                   </div>
@@ -446,10 +446,10 @@ export function ResultsPanel({
                 <div className="alert alert-success" role="status">
                   <Icon name="checkCircle" size={20} />
                   <div>
-                    <p className="alert-title">El modelo es válido</p>
+                    <p className="alert-title">The model is valid</p>
                     <p className="alert-text">
-                      MAST {parsed.version ? `(${parsed.version})` : ''} ha leído el modelo sin
-                      errores. Ya puedes ejecutar el análisis que quieras.
+                      MAST {parsed.version ? `(${parsed.version})` : ''} read the model without
+                      errors. You can now run any analysis.
                     </p>
                   </div>
                 </div>
@@ -459,10 +459,10 @@ export function ResultsPanel({
                 <div className="alert alert-warning" role="status">
                   <Icon name="info" size={20} />
                   <div>
-                    <p className="alert-title">La ejecución no terminó</p>
+                    <p className="alert-title">The run did not finish</p>
                     <p className="alert-text">
-                      No hay resultados estructurados que mostrar. Consulta la pestaña de
-                      salida en bruto si necesitas más detalle.
+                      There are no structured results to display. See the raw output tab
+                      if you need more detail.
                     </p>
                   </div>
                 </div>
@@ -472,11 +472,11 @@ export function ResultsPanel({
                 <div className="alert alert-warning" role="status">
                   <Icon name="alertTriangle" size={20} />
                   <div>
-                    <p className="alert-title">Requisitos de tiempo no cumplidos</p>
+                    <p className="alert-title">Timing requirements not met</p>
                     <p className="alert-text">
-                      MAST ha analizado el modelo, pero el sistema no es schedulable con la
-                      herramienta y opciones seleccionadas. Revisa los tiempos de respuesta,
-                      la utilización y los avisos.
+                      MAST analyzed the model, but the system is not schedulable with the
+                      selected tool and options. Check response times, utilization, and
+                      warnings.
                     </p>
                   </div>
                 </div>
@@ -486,11 +486,10 @@ export function ResultsPanel({
                 <div className="alert alert-info" role="status">
                   <Icon name="info" size={20} />
                   <div>
-                    <p className="alert-title">No se pudo interpretar la salida estructurada</p>
+                    <p className="alert-title">Could not parse structured output</p>
                     <p className="alert-text">
-                      La ejecución terminó correctamente, pero el formato de resultados no
-                      se pudo leer. La salida completa está disponible en «Salida MAST en
-                      bruto».
+                      The run finished successfully, but the results format could not be
+                      read. The complete output is available in "Raw MAST output".
                     </p>
                   </div>
                 </div>
@@ -500,48 +499,48 @@ export function ResultsPanel({
                 <>
                   <div className="metrics-grid">
                     <div className="metric-card" data-testid="result-metric-slack">
-                      <span className="metric-label">Slack del sistema</span>
+                      <span className="metric-label">System slack</span>
                       <span className="metric-value">
                         {parsed.system.slack ?? '—'}
                       </span>
                       <span className="metric-sub">
                         {parsed.system.slack
-                          ? 'Holgura global (opción -s)'
-                          : 'Activa «Slack» en opciones para calcularlo'}
+                          ? 'Global slack (option -s)'
+                          : 'Enable "Slack" in options to calculate it'}
                       </span>
                     </div>
                     <div className="metric-card" data-testid="result-metric-utilization">
-                      <span className="metric-label">Utilización</span>
+                      <span className="metric-label">Utilization</span>
                       <span className="metric-value">
                         {parsed.resources.find((r) => r.utilization)?.utilization ?? '—'}
                       </span>
                       <span className="metric-sub">
                         {parsed.resources.find((r) => r.utilization)?.name
-                          ? `Procesador ${parsed.resources.find((r) => r.utilization)?.name}`
-                          : 'Sin dato de utilización'}
+                          ? `Processor ${parsed.resources.find((r) => r.utilization)?.name}`
+                          : 'No utilization data'}
                       </span>
                     </div>
                     <div className="metric-card">
-                      <span className="metric-label">Transacciones</span>
+                      <span className="metric-label">Transactions</span>
                       <span className="metric-value">{parsed.transactions.length}</span>
                       <span className="metric-sub">
                         {parsed.transactions.reduce(
                           (count, tx) => count + tx.timingResults.length,
                           0,
                         )}{' '}
-                        resultados de tiempos
+                        timing results
                       </span>
                     </div>
                     <div className="metric-card">
-                      <span className="metric-label">Peor tiempo de respuesta</span>
+                      <span className="metric-label">Worst response time</span>
                       <span className="metric-value">{maxWorstResponse(parsed)}</span>
-                      <span className="metric-sub">Máximo de todos los eventos</span>
+                      <span className="metric-sub">Maximum over all events</span>
                     </div>
                   </div>
 
                   {parsed.system.extra.length > 0 && (
                     <div className="extra-results">
-                      <strong>Otros resultados del sistema:</strong>{' '}
+                      <strong>Other system results:</strong>{' '}
                       {extraItems(parsed.system.extra)}
                     </div>
                   )}
@@ -550,11 +549,10 @@ export function ResultsPanel({
                     <div className="alert alert-info" role="status">
                       <Icon name="info" size={20} />
                       <div>
-                        <p className="alert-title">Sin resultados estructurados</p>
+                        <p className="alert-title">No structured results</p>
                         <p className="alert-text">
-                          MAST no ha devuelto transacciones ni recursos para esta herramienta.
-                          Puedes consultar la salida completa en la pestaña «Salida MAST en
-                          bruto».
+                          MAST did not return transactions or resources for this tool.
+                          You can view the complete output in the "Raw MAST output" tab.
                         </p>
                       </div>
                     </div>
@@ -563,19 +561,19 @@ export function ResultsPanel({
                   {parsed.transactions.length > 0 && (
                     <div className="table-section">
                       <h3 className="subsection-title">
-                        Tiempos de respuesta por transacción
+                        Response times by transaction
                         <span className="count-pill">{parsed.transactions.length}</span>
                       </h3>
                       <div className="table-scroll">
                         <table className="data-table" data-testid="transactions-table">
                           <thead>
                             <tr>
-                              <th>Transacción</th>
-                              <th>Evento</th>
-                              <th>Resp. peor</th>
-                              <th>Resp. mejor</th>
+                              <th>Transaction</th>
+                              <th>Event</th>
+                              <th>Worst resp.</th>
+                              <th>Best resp.</th>
                               <th>Jitter</th>
-                              <th>Bloqueo</th>
+                              <th>Blocking</th>
                               <th>Susp.</th>
                             </tr>
                           </thead>
@@ -642,17 +640,17 @@ export function ResultsPanel({
                   {parsed.resources.length > 0 && (
                     <div className="table-section">
                       <h3 className="subsection-title">
-                        Recursos de procesamiento
+                        Processing resources
                         <span className="count-pill">{parsed.resources.length}</span>
                       </h3>
                       <div className="table-scroll">
                         <table className="data-table" data-testid="resources-table">
                           <thead>
                             <tr>
-                              <th>Recurso</th>
-                              <th>Utilización</th>
+                              <th>Resource</th>
+                              <th>Utilization</th>
                               <th>Slack</th>
-                              <th>Otros</th>
+                              <th>Other</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -703,7 +701,7 @@ export function ResultsPanel({
                 <div className="alert alert-warning" role="status">
                   <Icon name="alertTriangle" size={20} />
                   <div>
-                    <p className="alert-title">Avisos de MAST</p>
+                    <p className="alert-title">MAST warnings</p>
                     <ul className="alert-list">
                       {warnings.map((warning) => (
                         <li key={warning}>{warning}</li>
@@ -717,7 +715,7 @@ export function ResultsPanel({
                 <details className="details-box">
                   <summary>
                     <Icon name="list" size={15} />
-                    Registro de MAST ({extraMessages.length} líneas)
+                    MAST log ({extraMessages.length} lines)
                   </summary>
                   <pre className="log-output">{extraMessages.join('\n')}</pre>
                 </details>

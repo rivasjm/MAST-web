@@ -1,10 +1,10 @@
 /**
- * Generador de modelos MAST para el editor visual (MVP monoprocesador).
+ * MAST model generator for the visual editor (single-processor MVP).
  *
- * Alcance: un único recurso de procesamiento Regular_Processor, un planificador
- * Fixed_Priority o EDF, y N tareas periódicas simples (una operación, un
- * servidor Regular y una transacción por tarea, sin recursos compartidos).
- * Para modelos arbitrarios se usa siempre el editor de texto libre.
+ * Scope: a single Regular_Processor resource, a Fixed_Priority or EDF
+ * scheduler, and N simple periodic tasks (one operation, one Regular server,
+ * and one transaction per task, without shared resources). For arbitrary
+ * models always use the free-text editor.
  */
 
 export type SchedulerPolicy = 'fixed_priority' | 'edf';
@@ -29,7 +29,7 @@ export interface VisualValidation {
   valid: boolean;
   errors: string[];
   warnings: string[];
-  /** Utilización total en porcentaje (suma de C/T). */
+  /** Total utilization as a percentage (sum of C/T). */
   utilization: number;
 }
 
@@ -53,7 +53,7 @@ export function makeId(prefix = 'id'): string {
 export function createVisualTask(overrides: Partial<VisualTask> = {}): VisualTask {
   return {
     id: makeId('task'),
-    name: 'tarea',
+    name: 'task',
     period: '20',
     execution: '2',
     deadline: '20',
@@ -83,7 +83,7 @@ export function createDefaultVisualModel(): VisualModel {
         priority: '2',
       }),
       createVisualTask({
-        name: 'registro',
+        name: 'logging',
         period: '50',
         execution: '5',
         deadline: '50',
@@ -138,17 +138,17 @@ export function validateVisualModel(model: VisualModel): VisualValidation {
   const processorName = model.processorName.trim();
   if (!IDENTIFIER_RE.test(processorName)) {
     errors.push(
-      'El nombre del procesador debe empezar por una letra y contener solo letras, dígitos o guion bajo (sin espacios ni tildes).',
+      'The processor name must start with a letter and contain only letters, digits, or underscores (no spaces or accents).',
     );
   }
 
   const contextSwitch = parseNumber(model.contextSwitch);
   if (!Number.isFinite(contextSwitch) || contextSwitch < 0) {
-    errors.push('El coste de cambio de contexto debe ser un número mayor o igual que 0.');
+    errors.push('The context switch cost must be a number greater than or equal to 0.');
   }
 
   if (model.tasks.length === 0) {
-    errors.push('Añade al menos una tarea periódica.');
+    errors.push('Add at least one periodic task.');
   }
 
   const identifiers = new Map<string, string>();
@@ -157,37 +157,37 @@ export function validateVisualModel(model: VisualModel): VisualValidation {
     const existing = identifiers.get(key);
     if (existing) {
       errors.push(
-        `El identificador "${identifier}" (${owner}) coincide con otro identificador generado (${existing}). Cambia el nombre de alguna tarea.`,
+        `The identifier "${identifier}" (${owner}) collides with another generated identifier (${existing}). Rename one of the tasks.`,
       );
     } else {
       identifiers.set(key, owner);
     }
   };
 
-  registerIdentifier(processorName, 'procesador');
-  registerIdentifier(`sched_${processorName}`, 'planificador');
+  registerIdentifier(processorName, 'processor');
+  registerIdentifier(`sched_${processorName}`, 'scheduler');
 
   const taskNames = new Map<string, string>();
   for (const [index, task] of model.tasks.entries()) {
-    const label = task.name.trim() || `tarea ${index + 1}`;
+    const label = task.name.trim() || `task ${index + 1}`;
     const name = task.name.trim();
     if (!IDENTIFIER_RE.test(name)) {
       errors.push(
-        `Tarea ${index + 1}: el nombre "${name || '(vacío)'}" debe empezar por una letra y contener solo letras, dígitos o guion bajo.`,
+        `Task ${index + 1}: the name "${name || '(empty)'}" must start with a letter and contain only letters, digits, or underscores.`,
       );
     } else {
       const key = name.toLowerCase();
       if (taskNames.has(key)) {
-        errors.push(`Tarea ${index + 1}: el nombre "${name}" está repetido.`);
+        errors.push(`Task ${index + 1}: the name "${name}" is duplicated.`);
       } else {
         taskNames.set(key, label);
       }
-      registerIdentifier(name, `transacción ${label}`);
+      registerIdentifier(name, `transaction ${label}`);
       const derived = derivedIdentifiers(task);
-      registerIdentifier(derived.server, `servidor de ${label}`);
-      registerIdentifier(derived.operation, `operación de ${label}`);
-      registerIdentifier(derived.event, `evento de ${label}`);
-      registerIdentifier(derived.output, `salida de ${label}`);
+      registerIdentifier(derived.server, `server of ${label}`);
+      registerIdentifier(derived.operation, `operation of ${label}`);
+      registerIdentifier(derived.event, `event of ${label}`);
+      registerIdentifier(derived.output, `output of ${label}`);
     }
 
     const period = parseNumber(task.period);
@@ -195,13 +195,13 @@ export function validateVisualModel(model: VisualModel): VisualValidation {
     const deadline = parseNumber(task.deadline);
 
     if (!Number.isFinite(period) || period <= 0) {
-      errors.push(`Tarea "${label}": el periodo T debe ser un número positivo.`);
+      errors.push(`Task "${label}": period T must be a positive number.`);
     }
     if (!Number.isFinite(execution) || execution <= 0) {
-      errors.push(`Tarea "${label}": la ejecución C debe ser un número positivo.`);
+      errors.push(`Task "${label}": execution time C must be a positive number.`);
     }
     if (!Number.isFinite(deadline) || deadline <= 0) {
-      errors.push(`Tarea "${label}": el plazo D debe ser un número positivo.`);
+      errors.push(`Task "${label}": deadline D must be a positive number.`);
     }
     if (
       Number.isFinite(period) &&
@@ -209,7 +209,7 @@ export function validateVisualModel(model: VisualModel): VisualValidation {
       deadline > period
     ) {
       errors.push(
-        `Tarea "${label}": el plazo D (${fmt(deadline)}) no puede superar el periodo T (${fmt(period)}) en este editor.`,
+        `Task "${label}": deadline D (${fmt(deadline)}) cannot exceed period T (${fmt(period)}) in this editor.`,
       );
     }
     if (
@@ -218,7 +218,7 @@ export function validateVisualModel(model: VisualModel): VisualValidation {
       execution > deadline
     ) {
       warnings.push(
-        `Tarea "${label}": la ejecución C (${fmt(execution)}) supera su plazo D (${fmt(deadline)}); probablemente no sea schedulable.`,
+        `Task "${label}": execution time C (${fmt(execution)}) exceeds its deadline D (${fmt(deadline)}); it is probably not schedulable.`,
       );
     }
 
@@ -226,7 +226,7 @@ export function validateVisualModel(model: VisualModel): VisualValidation {
       const priority = parseNumber(task.priority);
       if (!Number.isInteger(priority) || priority < 1 || priority > 1000) {
         errors.push(
-          `Tarea "${label}": la prioridad debe ser un entero entre 1 y 1000 (un número mayor indica mayor prioridad).`,
+          `Task "${label}": priority must be an integer between 1 and 1000 (a larger number means higher priority).`,
         );
       }
     }
@@ -235,7 +235,7 @@ export function validateVisualModel(model: VisualModel): VisualValidation {
   const utilization = computeUtilization(model);
   if (utilization > 100) {
     warnings.push(
-      `La utilización total es ${utilization.toFixed(2)} %, mayor que el 100 %; el sistema no será schedulable.`,
+      `Total utilization is ${utilization.toFixed(2)} %, greater than 100 %; the system will not be schedulable.`,
     );
   }
 
@@ -243,8 +243,8 @@ export function validateVisualModel(model: VisualModel): VisualValidation {
 }
 
 /**
- * Asigna prioridades por Rate Monotonic: a menor periodo, mayor prioridad
- * (los números de prioridad más altos se ejecutan antes en MAST).
+ * Assigns Rate Monotonic priorities: shorter period means higher priority
+ * (higher priority numbers run first in MAST).
  */
 export function assignRateMonotonicPriorities(tasks: VisualTask[]): VisualTask[] {
   const sorted = [...tasks].sort((a, b) => {
@@ -275,11 +275,11 @@ export function generateMastModel(
   const isEdf = model.schedulerPolicy === 'edf';
   const contextSwitch = parseNumber(model.contextSwitch);
   const cs = Number.isFinite(contextSwitch) && contextSwitch >= 0 ? contextSwitch : 0;
-  const safeModelName = modelName.trim() || 'modelo_visual';
+  const safeModelName = modelName.trim() || 'visual_model';
 
   const blocks: string[] = [];
-  blocks.push(`-- Modelo generado por el editor visual de MAST-web
--- Planificador: ${isEdf ? 'EDF' : 'Fixed_Priority'} · Procesador: ${processor}
+  blocks.push(`-- Model generated by the MAST-web visual editor
+-- Scheduler: ${isEdf ? 'EDF' : 'Fixed_Priority'} · Processor: ${processor}
 Model (
    Model_Name => ${safeModelName},
    Model_Date => ${modelDate});`);
@@ -314,7 +314,7 @@ Model (
   }
 
   for (const task of model.tasks) {
-    const name = task.name.trim() || 'tarea';
+    const name = task.name.trim() || 'task';
     const deadline = parseNumber(task.deadline);
     const d = Number.isFinite(deadline) && deadline > 0 ? deadline : 1;
     if (isEdf) {
@@ -341,7 +341,7 @@ Model (
   }
 
   for (const task of model.tasks) {
-    const name = task.name.trim() || 'tarea';
+    const name = task.name.trim() || 'task';
     const execution = parseNumber(task.execution);
     const c = Number.isFinite(execution) && execution > 0 ? execution : 1;
     blocks.push(`Operation (
@@ -351,7 +351,7 @@ Model (
   }
 
   for (const task of model.tasks) {
-    const name = task.name.trim() || 'tarea';
+    const name = task.name.trim() || 'task';
     const period = parseNumber(task.period);
     const deadline = parseNumber(task.deadline);
     const t = Number.isFinite(period) && period > 0 ? period : 1;
@@ -386,7 +386,7 @@ Model (
   };
 }
 
-export function slugifyModelName(name: string, fallback = 'modelo'): string {
+export function slugifyModelName(name: string, fallback = 'model'): string {
   const slug = name
     .trim()
     .replace(/[^A-Za-z0-9_-]+/g, '_')

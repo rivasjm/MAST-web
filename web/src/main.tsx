@@ -5,7 +5,7 @@ import './styles.css';
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
-  throw new Error('No se encontró el elemento #root');
+  throw new Error('Root element #root was not found');
 }
 
 createRoot(rootElement).render(
@@ -19,7 +19,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
     navigator.serviceWorker
       .register(`${import.meta.env.BASE_URL}sw.js`)
       .catch((error) => {
-        console.warn('No se pudo registrar el service worker', error);
+        console.warn('Could not register the service worker', error);
       });
   });
 }

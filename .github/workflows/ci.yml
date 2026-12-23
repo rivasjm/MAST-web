@@ -1,4 +1,4 @@
-name: CI y GitHub Pages
+name: CI and GitHub Pages
 
 on:
   push:
@@ -22,32 +22,32 @@ env:
 
 jobs:
   ci:
-    name: WASM, tests de paridad, tests unitarios, build web y E2E
+    name: WASM, parity tests, unit tests, web build, and E2E
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - name: Checkout con submódulo MAST
+      - name: Checkout with MAST submodule
         uses: actions/checkout@v7
         with:
           submodules: recursive
           fetch-depth: 1
 
-      - name: Verificar el commit fijado de MAST
+      - name: Verify pinned MAST commit
         shell: bash
         run: |
           set -euo pipefail
           actual="$(git -C third_party/mast rev-parse HEAD)"
-          echo "Submódulo MAST en: $actual"
+          echo "MAST submodule at: $actual"
           test "$actual" = "$MAST_PINNED_COMMIT"
 
-      - name: Configurar Node.js 24
+      - name: Set up Node.js 24
         uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Cache del toolchain GNAT-LLVM y gprbuild
+      - name: Cache GNAT-LLVM and gprbuild toolchain
         id: toolchain-cache
         uses: actions/cache@v6
         with:
@@ -56,7 +56,7 @@ jobs:
             ${{ runner.temp }}/gprbuild
           key: mast-web-toolchain-${{ runner.os }}-${{ hashFiles('wasm/toolchain.lock') }}
 
-      - name: Descargar GNAT-LLVM 16.1.5 (x86_64-linux, URL y SHA256 fijados)
+      - name: Download GNAT-LLVM 16.1.5 (x86_64-linux, pinned URL and SHA256)
         if: steps.toolchain-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
@@ -71,7 +71,7 @@ jobs:
           test -d "$RUNNER_TEMP/gnat-llvm/share/wasi-sysroot"
           rm -f "$RUNNER_TEMP/gnat-llvm.tar.gz"
 
-      - name: Descargar gprbuild 26.0.1 (x86_64-linux, URL y SHA256 fijados)
+      - name: Download gprbuild 26.0.1 (x86_64-linux, pinned URL and SHA256)
         if: steps.toolchain-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
@@ -83,7 +83,7 @@ jobs:
           test -x "$RUNNER_TEMP/gprbuild/bin/gprbuild"
           rm -f "$RUNNER_TEMP/gprbuild.tar.gz"
 
-      - name: Configurar entorno del toolchain
+      - name: Configure toolchain environment
         shell: bash
         run: |
           set -euo pipefail
@@ -92,35 +92,35 @@ jobs:
           echo "$RUNNER_TEMP/gnat-llvm/bin" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/gprbuild/bin" >> "$GITHUB_PATH"
 
-      - name: Instalar dependencias web
+      - name: Install web dependencies
         working-directory: web
         run: npm ci --no-audit --no-fund
 
-      - name: Compilar mast_analysis (Ada de MAST) a WebAssembly
+      - name: Compile mast_analysis (MAST Ada) to WebAssembly
         run: ./scripts/build-wasm.sh
 
-      - name: Tests de paridad WASM frente a golden tests de MAST nativo
+      - name: WASM vs native MAST parity tests against golden tests
         run: node tests/parity/run-parity.mjs
 
-      - name: Tests unitarios (Vitest)
+      - name: Unit tests (Vitest)
         working-directory: web
         run: npm test
 
-      - name: Build de producción (Vite + service worker)
+      - name: Production build (Vite + service worker)
         working-directory: web
         run: npm run build
         env:
           NODE_ENV: production
 
-      - name: Instalar Chromium para Playwright
+      - name: Install Chromium for Playwright
         working-directory: web
         run: npx playwright install --with-deps chromium
 
-      - name: Tests E2E (Playwright, Chromium)
+      - name: E2E tests (Playwright, Chromium)
         working-directory: web
         run: npx playwright test
 
-      - name: Guardar informe de Playwright si algo falla
+      - name: Save Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -131,7 +131,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Publicar el build web como artefacto
+      - name: Publish web build as artifact
         uses: actions/upload-artifact@v7
         with:
           name: mast-web-dist
@@ -140,7 +140,7 @@ jobs:
           retention-days: 7
 
   deploy:
-    name: Desplegar en GitHub Pages
+    name: Deploy to GitHub Pages
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main')
@@ -158,20 +158,20 @@ jobs:
       group: pages
       cancel-in-progress: false
     steps:
-      - name: Descargar el build web
+      - name: Download web build
         uses: actions/download-artifact@v8
         with:
           name: mast-web-dist
           path: dist
 
-      - name: Configurar GitHub Pages
+      - name: Configure GitHub Pages
         uses: actions/configure-pages@v6
 
-      - name: Empaquetar artefacto de GitHub Pages
+      - name: Package GitHub Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
-      - name: Desplegar en GitHub Pages
+      - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5

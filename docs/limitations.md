@@ -1,66 +1,66 @@
-# Limitaciones conocidas y alcance del MVP
+# Known limitations and MVP scope
 
-Este documento recoge de forma explícita qué cubre MAST-web y qué queda fuera, para evitar expectativas incorrectas.
+This document explicitly records what MAST-web covers and what it leaves out, to avoid incorrect expectations.
 
-## Formato de entrada
+## Input format
 
-- **Solo texto MAST (`.txt`)**. La entrada XML de MAST requiere lanzar el programa externo `mast_xml_convert` mediante un *spawn*, algo que no está disponible en el entorno WASI de un navegador. La aplicación muestra un error claro si el contenido no es texto MAST válido.
-- El editor de texto acepta modelos MAST completos (cualquier construcción que entienda el parser de MAST 1.7.0.1). El límite práctico de tamaño para abrir ficheros desde la UI es 5 MB.
-- El nombre del fichero de entrada que ve MAST es siempre `model.txt` (dentro del sistema de ficheros virtual); la línea `Parsing input file: model.txt` de la salida refleja ese nombre.
+- **MAST text only (`.txt`)**. MAST XML input requires launching the external `mast_xml_convert` program via a *spawn*, which is not available in the browser WASI environment. The application shows a clear error if the content is not valid MAST text.
+- The text editor accepts complete MAST models (any construct understood by the MAST 1.7.0.1 parser). The practical size limit for opening files from the UI is 5 MB.
+- The input file name seen by MAST is always `model.txt` (inside the virtual filesystem); the `Parsing input file: model.txt` line in the output reflects that name.
 
-## Herramientas de análisis
+## Analysis tools
 
-Se exponen y validan estas herramientas: `parse`, `default`, `classic_rm`, `non_preemptive_rm`, `edf_monoprocessor`, `offset_based_approx` y `holistic`.
+These tools are exposed and validated: `parse`, `default`, `classic_rm`, `non_preemptive_rm`, `edf_monoprocessor`, `offset_based_approx`, and `holistic`.
 
-- **No se exponen** las herramientas de asignación de prioridades/parámetros que usan `Ada.Numerics.Discrete_Random` o `select ... then abort` (`annealing`, `hospa`, y las técnicas que dependen del mismo cuerpo). El binario WASM incluye stubs que lanzan `Program_Error` con el mensaje «... is not available in the WebAssembly build»; la interfaz no ofrece `-t annealing`/`hospa`.
-- El binario conserva otras herramientas del CLI de MAST (`offset_based`, `offset_based_slanted`, `offset_based_approx_w_pr`, `offset_based_brute_force`, `varying_priorities`, `non_preemptive_regions`, `edf_within_priorities`), pero **no están expuestas ni cubiertas por los golden tests** en este MVP.
-- Las restricciones propias de cada herramienta se muestran tal cual las devuelve MAST (por ejemplo `Fixed_Priority_Only`, `EDF_Only`, `Simple_Transactions_Only`). No se intenta «arreglar» automáticamente el modelo para cumplirlas.
-- Opciones de línea de comandos expuestas en la UI: `-v`, `-c`, `-s`. No se exponen `-l`/`-local`, `-t`, `-a`, `-d`, `-os`, `-f`, `-gsd`, `-ds`, salida a fichero, etc.
-- El tiempo máximo de ejecución se fija en 10 s, 30 s, 60 s o 2 min; al superarlo se termina el worker (no hay cancelación cooperativa dentro de MAST). La cancelación manual también termina el worker.
+- Priority/parameter assignment tools that use `Ada.Numerics.Discrete_Random` or `select ... then abort` (`annealing`, `hospa`, and techniques depending on the same body) are **not exposed**. The WASM binary includes stubs that raise `Program_Error` with the message "... is not available in the WebAssembly build"; the interface does not offer `-t annealing`/`hospa`.
+- The binary retains other CLI tools from MAST (`offset_based`, `offset_based_slanted`, `offset_based_approx_w_pr`, `offset_based_brute_force`, `varying_priorities`, `non_preemptive_regions`, `edf_within_priorities`), but they are **not exposed or covered by the golden tests** in this MVP.
+- Tool-specific restrictions are shown exactly as returned by MAST (for example `Fixed_Priority_Only`, `EDF_Only`, `Simple_Transactions_Only`). The app does not try to "fix" the model automatically to satisfy them.
+- Command-line options exposed in the UI: `-v`, `-c`, `-s`. Options `-l`/`-local`, `-t`, `-a`, `-d`, `-os`, `-f`, `-gsd`, `-ds`, file output, etc. are not exposed.
+- The maximum execution time is 10 s, 30 s, 60 s, or 2 min; when exceeded, the worker is terminated (there is no cooperative cancellation inside MAST). Manual cancellation also terminates the worker.
 
-## Editor visual
+## Visual editor
 
-El editor visual no pretende cubrir toda la gramática de MAST; es un generador de modelos monoprocesador sencillos:
+The visual editor is not intended to cover the entire MAST grammar; it is a generator for simple single-processor models:
 
-- Un único `Regular_Processor` y un `Primary_Scheduler` con política `Fixed_Priority` o `EDF`.
-- Tareas periódicas simples: cada tarea genera una transacción `regular` con un evento periódico, una operación `Simple` (`Worst_Case_Execution_Time = C`), un `Scheduling_Server` `Regular` y un `Event_Handler` `Activity`.
-- En `Fixed_Priority` se usa `Fixed_Priority_Policy` con la prioridad indicada y `Preassigned => YES`; en `EDF` se usa `EDF_Policy` con `Deadline = D` y `Preassigned => NO`. Los límites de prioridad del modelo generado son 1..1000.
-- No se modelan recursos compartidos, secciones críticas, offsets/fases distintas de cero, jitter, tareas esporádicas o aperiódicas, servidores no regulares (esporádicos, de polling, etc.), operaciones compuestas, redes, procesadores múltiples ni sistemas distribuidos.
-- Validaciones del formulario: identificadores `[A-Za-z][A-Za-z0-9_]*`, unicidad de nombres e identificadores derivados (`<tarea>_server`, `<tarea>_op`, `e_<tarea>`, `o_<tarea>`), números positivos, `D <= T` y prioridad entera 1..1000. Se avisa si `C > D` o si la utilización total `Σ C/T` supera el 100 %.
-- El modelo generado incluye una cabecera de comentario con la fecha `Model_Date` del día de generación. No hay importación inversa de un `.txt` arbitrario al formulario visual: al abrir un modelo se usa el editor de texto.
+- A single `Regular_Processor` and a `Primary_Scheduler` with `Fixed_Priority` or `EDF` policy.
+- Simple periodic tasks: each task generates a `regular` transaction with a periodic event, a `Simple` operation (`Worst_Case_Execution_Time = C`), a `Regular` `Scheduling_Server`, and an `Activity` `Event_Handler`.
+- With `Fixed_Priority`, it uses `Fixed_Priority_Policy` with the given priority and `Preassigned => YES`; with `EDF`, it uses `EDF_Policy` with `Deadline = D` and `Preassigned => NO`. The generated model's priority limits are 1..1000.
+- Shared resources, critical sections, nonzero offsets/phases, jitter, sporadic or aperiodic tasks, non-regular servers (sporadic, polling, etc.), composite operations, networks, multiple processors, and distributed systems are not modeled.
+- Form validations: identifiers `[A-Za-z][A-Za-z0-9_]*`, uniqueness of names and derived identifiers (`<task>_server`, `<task>_op`, `e_<task>`, `o_<task>`), positive numbers, `D <= T`, and integer priority 1..1000. A warning is shown if `C > D` or if total utilization `Σ C/T` exceeds 100%.
+- The generated model includes a comment header with the current `Model_Date` generation date. There is no reverse import from an arbitrary `.txt` into the visual form: opening a model uses the text editor.
 
-## Motor WebAssembly y runtime
+## WebAssembly engine and runtime
 
-- El `.wasm` está compilado para `wasm32-wasip1` con el runtime `rts-wasm-wasi-eh` (excepciones nativas de WebAssembly) y una pila de 16 MiB. Requiere un navegador moderno con soporte de WebAssembly y excepciones WASM; las pruebas E2E de CI se ejecutan únicamente en **Chromium**. Firefox y WebKit no se validan en CI (aunque deberían funcionar en versiones recientes).
-- El binario pesa ~7,2 MB sin comprimir; el service worker lo precachea. La primera carga en frío necesita descargarlo.
-- Todo el procesamiento ocurre en un único hilo (WASM); la UI no se bloquea porque se ejecuta en un Web Worker, pero no hay paralelismo dentro de MAST.
-- Los stubs de `Simulated_Annealing` y `HOSPA` son la única alteración funcional respecto al código nativo. `HOSPA` también se usa internamente en algunas técnicas de asignación de prioridades, por lo que esas técnicas no están disponibles.
-- El parser de MAST escribe `mast_parser.lis` en el FS virtual; la UI no lo muestra (los errores de sintaxis se muestran con línea/columna y mensaje).
+- The `.wasm` is compiled for `wasm32-wasip1` with the `rts-wasm-wasi-eh` runtime (native WebAssembly exceptions) and a 16 MiB stack. It requires a modern browser with WebAssembly and WASM exception support; CI E2E tests run only on **Chromium**. Firefox and WebKit are not validated in CI (although they should work in recent versions).
+- The binary is ~7.2 MB uncompressed; the service worker precaches it. The first cold load must download it.
+- All processing happens on a single thread (WASM); the UI does not block because it runs in a Web Worker, but there is no parallelism inside MAST.
+- The `Simulated_Annealing` and `HOSPA` stubs are the only functional alteration relative to the native code. `HOSPA` is also used internally by some priority assignment techniques, so those techniques are not available.
+- The MAST parser writes `mast_parser.lis` to the virtual FS; the UI does not show it (syntax errors are shown with line/column and message).
 
-## Resultados y paridad
+## Results and parity
 
-- La paridad se ha comprobado en 56 casos (8 modelos × 7 herramientas) comparando con el binario nativo de MAST 1.7.0.1 y normalizando solo `Generation_Profile`, `Generation_Date` y `Generation_Tool`. No se afirma paridad para otros modelos o herramientas no incluidas en la matriz.
-- El parser de resultados de la UI reconoce el formato de MAST 1.7.0.1 (`Real_Time_Situation`, `Transaction`, `Processing_Resource`, `Timing_Result`, `Slack`, `Utilization` y campos extra sencillos). Si MAST cambia el formato o aparecen bloques no contemplados, la UI marca «No se pudo interpretar la salida estructurada» y deja la salida en bruto disponible.
-- Los valores `1.000E+100` (sin cota) se muestran como `∞`; los cálculos de «peor tiempo de respuesta» los tratan como no acotados.
-- No se dibujan gráficas (diagramas de Gantt, curvas de respuesta, etc.); la visualización es tabular y de tarjetas.
-- Los resultados mostrados corresponden a la herramienta y opciones seleccionadas; cambiar el modelo en el editor no invalida los resultados ya mostrados (el panel indica el modelo y la herramienta de la ejecución).
+- Parity has been verified on 56 cases (8 models × 7 tools) against the native MAST 1.7.0.1 binary, normalizing only `Generation_Profile`, `Generation_Date`, and `Generation_Tool`. No parity claim is made for other models or tools not included in the matrix.
+- The UI result parser recognizes MAST 1.7.0.1 output (`Real_Time_Situation`, `Transaction`, `Processing_Resource`, `Timing_Result`, `Slack`, `Utilization`, and simple extra fields). If MAST changes its format or unexpected blocks appear, the UI marks "Could not parse structured output" and leaves the raw output available.
+- Values of `1.000E+100` (unbounded) are shown as `∞`; "worst response time" calculations treat them as unbounded.
+- No charts are drawn (Gantt charts, response-time curves, etc.); visualization is table- and card-based.
+- Displayed results correspond to the selected tool and options; changing the model in the editor does not invalidate already displayed results (the panel shows the model and tool of the run).
 
-## Almacenamiento y offline
+## Storage and offline
 
-- El historial (máximo 100 ejecuciones) y los modelos guardados viven en IndexedDB del navegador; las preferencias y el borrador en localStorage. Si el navegador bloquea IndexedDB se usa localStorage como respaldo, con menor capacidad.
-- No hay sincronización entre pestañas ni entre dispositivos. Limpiar los datos del sitio borra el historial local; para conservarlo hay que exportar el JSON.
-- Los modelos se guardan automáticamente al validar/ejecutar y al pulsar Guardar, con un identificador derivado del nombre: dos modelos con el mismo nombre se sobrescriben. El borrador se autoguarda con un retardo de 400 ms.
-- El modo offline funciona **después de la primera carga completa con red** y en un contexto seguro (HTTPS o localhost), porque el service worker debe instalarse y precachear todos los artefactos (incluido el `.wasm`). En navegación privada o con almacenamiento bloqueado el service worker puede no persistir.
-- Si se publica una nueva versión, la caché usa un hash de los ficheros del build; la pestaña abierta puede seguir usando la versión anterior hasta recargar/cerrar.
-- La PWA es instalable básicamente (manifest e iconos), sin características nativas adicionales.
+- History (maximum 100 runs) and saved models live in the browser's IndexedDB; preferences and draft live in localStorage. If the browser blocks IndexedDB, localStorage is used as a fallback with less capacity.
+- There is no synchronization between tabs or devices. Clearing site data deletes local history; export the JSON to keep it.
+- Models are saved automatically on validate/run and when pressing Save, with an identifier derived from the name: two models with the same name overwrite each other. The draft auto-saves with a 400 ms debounce.
+- Offline mode works **after the first complete load with network** and in a secure context (HTTPS or localhost), because the service worker must install and precache all artifacts (including the `.wasm`). In private browsing or with blocked storage the service worker may not persist.
+- When a new version is published, the cache uses a hash of build files; an open tab may keep using the previous version until reloaded/closed.
+- The PWA is basically installable (manifest and icons), without additional native features.
 
-## Accesibilidad y diseño
+## Accessibility and design
 
-- La interfaz usa HTML semántico, etiquetas visibles, `aria-label` en controles relevantes, foco visible y contraste alto en temas claro y oscuro. No se ha auditado formalmente con un lector de pantalla.
-- El editor CodeMirror es contenido editable con etiqueta ARIA; el resto de formularios usan controles nativos.
-- Se respeta `prefers-reduced-motion` para animaciones.
+- The interface uses semantic HTML, visible labels, `aria-label` on relevant controls, visible focus, and high contrast in light and dark themes. It has not been formally audited with a screen reader.
+- The CodeMirror editor is editable content with an ARIA label; the rest of the forms use native controls.
+- `prefers-reduced-motion` is respected for animations.
 
-## Licencia
+## License
 
-- MAST-web es GPL-3.0-or-later. El binario generado es código compilado derivado de MAST (GPL) y se distribuye junto con el código fuente y los scripts de build en este repositorio; véase `NOTICE`.
-- Las dependencias npm tienen sus propias licencias (MIT/Apache-2.0); no se modifican.
+- MAST-web is GPL-3.0-or-later. The generated binary is compiled code derived from MAST (GPL) and is distributed together with the source code and build scripts in this repository; see `NOTICE`.
+- npm dependencies have their own licenses (MIT/Apache-2.0); they are not modified.

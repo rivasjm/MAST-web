@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// Ejecuta mast_analysis.wasm bajo Node/WASI (node:wasi) sobre un directorio
-// de trabajo que debe contener model.txt. Uso:
-//   node run-wasi.mjs <wasm> <tool> [opciones...] model.txt
+// Runs mast_analysis.wasm under Node/WASI (node:wasi) in a working directory
+// that must contain model.txt. Usage:
+//   node run-wasi.mjs <wasm> <tool> [options...] model.txt
 import { readFileSync } from 'node:fs';
 import { WASI } from 'node:wasi';
 
 const [wasmPath, tool, ...rest] = process.argv.slice(2);
 if (!wasmPath || !tool) {
-  console.error('Uso: node run-wasi.mjs <mast_analysis.wasm> <tool> [opciones...] model.txt');
+  console.error('Usage: node run-wasi.mjs <mast_analysis.wasm> <tool> [options...] model.txt');
   process.exit(2);
 }
 

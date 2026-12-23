@@ -9,8 +9,8 @@ import {
   type VisualModel,
 } from './mastModel';
 
-describe('editor visual: generación de modelos MAST', () => {
-  it('genera un modelo Fixed_Priority válido con las tareas por defecto', () => {
+describe('visual editor: MAST model generation', () => {
+  it('generates a valid Fixed_Priority model with the default tasks', () => {
     const model = createDefaultVisualModel();
     const generated = generateMastModel(model, 'demo_fp', '2026-12-23');
     expect(generated.validation.valid).toBe(true);
@@ -35,7 +35,7 @@ describe('editor visual: generación de modelos MAST', () => {
     }
   });
 
-  it('genera un modelo EDF con EDF_Policy y plazos, sin prioridades', () => {
+  it('generates an EDF model with EDF_Policy and deadlines, without priorities', () => {
     const model: VisualModel = {
       processorName: 'cpu',
       schedulerPolicy: 'edf',
@@ -60,31 +60,31 @@ describe('editor visual: generación de modelos MAST', () => {
     expect(generated.text).not.toContain('Fixed_Priority');
   });
 
-  it('detecta nombres inválidos, duplicados, colisiones y números fuera de rango', () => {
+  it('detects invalid names, duplicates, collisions, and out-of-range numbers', () => {
     const model: VisualModel = {
       processorName: 'cpu 1',
       schedulerPolicy: 'fixed_priority',
       contextSwitch: '-1',
       tasks: [
-        createVisualTask({ name: '1tarea', period: '0', execution: '-1', deadline: '5', priority: '0' }),
-        createVisualTask({ name: 'repetida' }),
-        createVisualTask({ name: 'repetida' }),
-        createVisualTask({ name: 'otra', deadline: '50', priority: '1001' }),
+        createVisualTask({ name: '1task', period: '0', execution: '-1', deadline: '5', priority: '0' }),
+        createVisualTask({ name: 'duplicate' }),
+        createVisualTask({ name: 'duplicate' }),
+        createVisualTask({ name: 'other', deadline: '50', priority: '1001' }),
       ],
     };
     const validation = validateVisualModel(model);
     expect(validation.valid).toBe(false);
     const joined = validation.errors.join('\n');
-    expect(joined).toMatch(/procesador/);
-    expect(joined).toMatch(/cambio de contexto/);
-    expect(joined).toMatch(/periodo T/);
-    expect(joined).toMatch(/ejecución C/);
-    expect(joined).toMatch(/plazo D/);
-    expect(joined).toMatch(/repetido/);
-    expect(joined).toMatch(/prioridad/);
+    expect(joined).toMatch(/processor/);
+    expect(joined).toMatch(/context switch/);
+    expect(joined).toMatch(/period T/);
+    expect(joined).toMatch(/execution time C/);
+    expect(joined).toMatch(/deadline D/);
+    expect(joined).toMatch(/duplicated/);
+    expect(joined).toMatch(/priority/);
   });
 
-  it('detecta D > T y colisiones entre identificadores derivados', () => {
+  it('detects D > T and collisions between derived identifiers', () => {
     const model: VisualModel = {
       processorName: 'cpu',
       schedulerPolicy: 'fixed_priority',
@@ -96,11 +96,11 @@ describe('editor visual: generación de modelos MAST', () => {
     };
     const validation = validateVisualModel(model);
     expect(validation.valid).toBe(false);
-    expect(validation.errors.join('\n')).toMatch(/no puede superar el periodo/);
-    expect(validation.errors.join('\n')).toMatch(/coincide con otro identificador/);
+    expect(validation.errors.join('\n')).toMatch(/cannot exceed period/);
+    expect(validation.errors.join('\n')).toMatch(/collides with another generated identifier/);
   });
 
-  it('avisa si la utilización supera el 100 % o C > D', () => {
+  it('warns when utilization exceeds 100 % or C > D', () => {
     const model: VisualModel = {
       processorName: 'cpu',
       schedulerPolicy: 'fixed_priority',
@@ -113,22 +113,22 @@ describe('editor visual: generación de modelos MAST', () => {
     const validation = validateVisualModel(model);
     expect(validation.valid).toBe(true);
     expect(validation.utilization).toBeGreaterThan(100);
-    expect(validation.warnings.join('\n')).toMatch(/utilización total/);
+    expect(validation.warnings.join('\n')).toMatch(/Total utilization/);
   });
 
-  it('asigna prioridades RM: menor periodo, mayor prioridad', () => {
+  it('assigns RM priorities: shorter period, higher priority', () => {
     const tasks = [
-      createVisualTask({ name: 'lenta', period: '50', priority: '9' }),
-      createVisualTask({ name: 'rápida', period: '10', priority: '9' }),
-      createVisualTask({ name: 'media', period: '20', priority: '9' }),
+      createVisualTask({ name: 'slow', period: '50', priority: '9' }),
+      createVisualTask({ name: 'fast', period: '10', priority: '9' }),
+      createVisualTask({ name: 'medium', period: '20', priority: '9' }),
     ];
     const assigned = assignRateMonotonicPriorities(tasks);
-    expect(assigned.find((task) => task.name === 'rápida')?.priority).toBe('3');
-    expect(assigned.find((task) => task.name === 'media')?.priority).toBe('2');
-    expect(assigned.find((task) => task.name === 'lenta')?.priority).toBe('1');
+    expect(assigned.find((task) => task.name === 'fast')?.priority).toBe('3');
+    expect(assigned.find((task) => task.name === 'medium')?.priority).toBe('2');
+    expect(assigned.find((task) => task.name === 'slow')?.priority).toBe('1');
   });
 
-  it('calcula utilización ignorando valores no numéricos', () => {
+  it('computes utilization ignoring non-numeric values', () => {
     const model: VisualModel = {
       processorName: 'cpu',
       schedulerPolicy: 'fixed_priority',

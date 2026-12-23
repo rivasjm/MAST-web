@@ -1,11 +1,11 @@
 /**
- * Interpretación de la salida textual de mast_analysis.
+ * Parsing of the textual output of mast_analysis.
  *
- * MAST escribe una cabecera legible, opcionalmente un bloque de resultados con
- * su propio formato de texto (Real_Time_Situation / Transaction /
- * Processing_Resource) y una línea final "Final analysis status: ...".
- * Este módulo convierte esa salida en una estructura que la interfaz puede
- * mostrar en tablas y tarjetas, sin dejar de conservar la salida en bruto.
+ * MAST writes a readable header, optionally a results block in its own text
+ * format (Real_Time_Situation / Transaction / Processing_Resource), and a
+ * final line "Final analysis status: ...".
+ * This module converts that output into a structure the UI can display in
+ * tables and cards while still preserving the raw output.
  */
 
 export type RunStatus =
@@ -19,7 +19,7 @@ export type RunStatus =
 
 export type FailureKind = 'timeout' | 'cancelled' | 'crash';
 
-/** Resultado tal y como lo devuelve el worker (sin interpretar). */
+/** Raw result as returned by the worker (before parsing). */
 export interface RawRunResult {
   exitCode: number | null;
   stdout: string;
@@ -96,7 +96,7 @@ export interface ParsedRun {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Parser genérico del formato de resultados de MAST                         */
+/*  Generic MAST results-format parser                                        */
 /* -------------------------------------------------------------------------- */
 
 interface MastRecord {
@@ -123,7 +123,7 @@ function tokenize(text: string): string[] {
     re.lastIndex = i;
     const match = re.exec(text);
     if (!match) {
-      // Carácter inesperado: lo ignoramos para no romper el resto.
+      // Unexpected character: skip it to avoid breaking the rest.
       i += 1;
       continue;
     }
@@ -145,7 +145,7 @@ class ResultsParser {
 
   private next(): string {
     const token = this.tokens[this.pos];
-    if (token === undefined) throw new Error('Fin de tokens inesperado');
+    if (token === undefined) throw new Error('Unexpected end of tokens');
     this.pos += 1;
     return token;
   }
@@ -153,7 +153,7 @@ class ResultsParser {
   private expect(expected: string): void {
     const token = this.next();
     if (token !== expected) {
-      throw new Error(`Se esperaba "${expected}" y se encontró "${token}"`);
+      throw new Error(`Expected "${expected}" but found "${token}"`);
     }
   }
 
@@ -170,12 +170,12 @@ class ResultsParser {
         this.next();
         const value = this.parseParen();
         if (!isRecord(value)) {
-          throw new Error(`El elemento ${token} no contiene un registro`);
+          throw new Error(`Element ${token} does not contain a record`);
         }
         if (this.peek() === ';') this.next();
         elements.push({ kind: token, value });
       } else {
-        // Tokens sueltos entre elementos: los descartamos.
+        // Stray tokens between elements: discard them.
         this.next();
       }
     }
@@ -220,7 +220,7 @@ class ResultsParser {
       }
       const key = this.next();
       if (key === '(' || key === ')' || key === ',' || key === '=>') {
-        throw new Error(`Clave de campo inválida: ${key}`);
+        throw new Error(`Invalid field key: ${key}`);
       }
       this.expect('=>');
       fields[key] = this.parseValue();
@@ -237,7 +237,7 @@ class ResultsParser {
 
   private parseValue(): MastValue {
     const token = this.peek();
-    if (token === undefined) throw new Error('Valor inesperado al final');
+    if (token === undefined) throw new Error('Unexpected value at end');
     if (token === '(') return this.parseParen();
     this.next();
     if (token.startsWith('"') && token.endsWith('"')) {
@@ -252,7 +252,7 @@ class ResultsParser {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Utilidades de conversión                                                  */
+/*  Conversion utilities                                                      */
 /* -------------------------------------------------------------------------- */
 
 function field(record: MastRecord, name: string): MastValue | undefined {
@@ -278,7 +278,7 @@ function parseResponseTimes(value: MastValue | undefined): ResponseTime[] {
 }
 
 function describeExtra(record: MastRecord): ResultItem {
-  const type = strField(record, 'Type') ?? 'Resultado';
+  const type = strField(record, 'Type') ?? 'Result';
   for (const [key, value] of Object.entries(record.fields)) {
     if (key === 'Type') continue;
     if (typeof value === 'string') {
@@ -343,7 +343,7 @@ function extractResultsText(
     const end = finalLineIdx > resultsLineIdx ? finalLineIdx : lines.length;
     return lines.slice(resultsLineIdx + 1, end).join('\n');
   }
-  // Algunos volcados pueden no incluir la línea "Results:".
+  // Some dumps may omit the "Results:" line.
   const match = /^(Real_Time_Situation|Transaction|Processing_Resource)\s*\(/m.exec(
     normalized,
   );
@@ -354,7 +354,7 @@ function extractResultsText(
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Parser principal                                                          */
+/*  Main parser                                                               */
 /* -------------------------------------------------------------------------- */
 
 const BOILERPLATE_PATTERNS: RegExp[] = [
@@ -429,14 +429,14 @@ export function parseMastOutput(
     const line = rawLine.trim();
     if (!line) continue;
     if (BOILERPLATE_PATTERNS.some((pattern) => pattern.test(line))) continue;
-    // Las líneas de error de sintaxis se tratan aparte.
+    // Syntax error lines are handled separately.
     if (/^Error at line\s+/i.test(line)) continue;
     if (/^Error list output in file:/i.test(line)) continue;
     if (/^In:\s/.test(line)) continue;
     messages.push(line);
   }
-  // Si venían en la cola tras la última línea conocida (por ejemplo, un error
-  // de parseo sin "Final analysis status"), añadimos lo que quede.
+  // If they appear in the tail after the last known line (for example, a parse
+  // error without "Final analysis status"), append whatever remains.
   if (finalLineIdx < 0 && resultsLineIdx < 0) {
     for (const rawLine of lines) {
       const line = rawLine.trim();
@@ -463,12 +463,12 @@ export function parseMastOutput(
     parseError = {
       line: Number(syntaxMatch[1]),
       col: Number(syntaxMatch[2]),
-      message: syntaxMatch[3].trim() || 'Error de sintaxis',
+      message: syntaxMatch[3].trim() || 'Syntax error',
     };
   } else if (/Input file has unrecognizable format/i.test(normalized)) {
-    parseError = { message: 'El fichero no tiene un formato MAST reconocible.' };
+    parseError = { message: 'The file does not have a recognizable MAST format.' };
   } else if (/Input file not found/i.test(normalized)) {
-    parseError = { message: 'No se encontró el fichero de entrada.' };
+    parseError = { message: 'The input file was not found.' };
   }
 
   let errorTitle: string | undefined;
@@ -479,10 +479,10 @@ export function parseMastOutput(
   );
   if (restrictionIdx >= 0) {
     const detail = collectUntilBlank(lines, restrictionIdx + 1).join(' ');
-    errorTitle = 'Restricción de MAST no cumplida';
+    errorTitle = 'MAST restriction not met';
     errorMessage =
       detail ||
-      'La herramienta seleccionada no admite este modelo (restricción no cumplida).';
+      'The selected tool does not accept this model (restriction not met).';
   }
 
   const toolFailureIdx = lines.findIndex((line) =>
@@ -490,9 +490,9 @@ export function parseMastOutput(
   );
   if (toolFailureIdx >= 0) {
     const detail = collectUntilBlank(lines, toolFailureIdx + 1).join(' ');
-    errorTitle = 'Fallo de la herramienta de análisis';
+    errorTitle = 'Analysis tool failure';
     errorMessage =
-      detail || 'La herramienta de análisis de MAST ha notificado un fallo.';
+      detail || 'The MAST analysis tool reported a failure.';
   }
 
   const internalIdx = lines.findIndex((line) =>
@@ -500,8 +500,8 @@ export function parseMastOutput(
   );
   if (internalIdx >= 0) {
     const detail = collectUntilBlank(lines, internalIdx + 1).join(' ');
-    errorTitle = 'Error interno de MAST';
-    errorMessage = detail || 'MAST ha lanzado una excepción inesperada.';
+    errorTitle = 'MAST internal error';
+    errorMessage = detail || 'MAST raised an unexpected exception.';
   }
 
   const schedulable = /^The system is schedulable$/m.test(preambleText)
@@ -513,25 +513,25 @@ export function parseMastOutput(
   let status: RunStatus;
   if (result.failure === 'timeout') {
     status = 'TIMEOUT';
-    errorTitle = 'Tiempo de ejecución agotado';
+    errorTitle = 'Execution timed out';
     errorMessage =
       result.error ??
-      'La ejecución superó el tiempo máximo permitido y se detuvo el motor.';
+      'The run exceeded the maximum allowed time and the engine was stopped.';
   } else if (result.failure === 'cancelled') {
     status = 'CANCELLED';
-    errorTitle = 'Ejecución cancelada';
-    errorMessage = 'La ejecución se canceló a petición del usuario.';
+    errorTitle = 'Run cancelled';
+    errorMessage = 'The run was cancelled at the user\'s request.';
   } else if (result.failure === 'crash' || result.exitCode === null) {
     status = 'CRASH';
-    errorTitle = 'Error del motor WebAssembly';
+    errorTitle = 'WebAssembly engine error';
     errorMessage =
       result.error ??
-      'El motor WebAssembly se detuvo de forma inesperada. Revisa el modelo o vuelve a intentarlo.';
+      'The WebAssembly engine stopped unexpectedly. Check the model or try again.';
   } else if (syntaxMatch || /Input file (has unrecognizable format|not found)/i.test(normalized)) {
     status = 'PARSE_ERROR';
-    errorTitle = 'Error al leer el modelo';
+    errorTitle = 'Error reading the model';
     if (parseError && parseError.line !== undefined) {
-      errorMessage = `Línea ${parseError.line}, columna ${parseError.col}: ${parseError.message}`;
+      errorMessage = `Line ${parseError.line}, column ${parseError.col}: ${parseError.message}`;
     } else {
       errorMessage = parseError?.message;
     }
@@ -542,9 +542,9 @@ export function parseMastOutput(
     else status = 'ERROR';
   } else if (result.exitCode === 0) {
     status = 'ERROR';
-    errorTitle = 'Salida incompleta de MAST';
+    errorTitle = 'Incomplete MAST output';
     errorMessage =
-      'MAST terminó sin errores pero no devolvió una línea de estado final reconocible.';
+      'MAST exited without errors but did not return a recognizable final status line.';
   } else {
     status = 'ERROR';
   }
@@ -556,10 +556,10 @@ export function parseMastOutput(
     const stderr = result.stderr.trim();
     const detail = stderr || messages.slice(-3).join(' ');
     errorTitle =
-      status === 'PARSE_ERROR' ? 'Error al leer el modelo' : 'La ejecución ha fallado';
+      status === 'PARSE_ERROR' ? 'Error reading the model' : 'The run failed';
     errorMessage =
       detail ||
-      `MAST terminó con código de salida ${result.exitCode ?? 'desconocido'} sin un mensaje adicional.`;
+      `MAST exited with code ${result.exitCode ?? 'unknown'} without an additional message.`;
   }
 
   const system: ParsedRun['system'] = {
@@ -600,7 +600,7 @@ export function parseMastOutput(
           system.slack = parsed.slack;
           system.extra.push(...parsed.extra);
         } else if (element.kind === 'Transaction') {
-          const name = strField(record, 'Name') ?? 'Transacción';
+          const name = strField(record, 'Name') ?? 'Transaction';
           const parsed = parseResultList(field(record, 'Results'));
           transactions.push({
             name,
@@ -609,7 +609,7 @@ export function parseMastOutput(
             extra: parsed.extra,
           });
         } else if (element.kind === 'Processing_Resource') {
-          const name = strField(record, 'Name') ?? 'Recurso';
+          const name = strField(record, 'Name') ?? 'Resource';
           const parsed = parseResultList(field(record, 'Results'));
           resources.push({
             name,
@@ -653,38 +653,38 @@ function defaultFinalStatus(status: RunStatus): string {
     case 'NOT_SCHEDULABLE':
       return 'NOT-SCHEDULABLE';
     case 'PARSE_ERROR':
-      return 'ERROR (errores de sintaxis)';
+      return 'ERROR (syntax errors)';
     case 'ERROR':
       return 'ERROR';
     case 'TIMEOUT':
-      return 'ERROR (tiempo agotado)';
+      return 'ERROR (timed out)';
     case 'CANCELLED':
-      return 'ERROR (cancelado)';
+      return 'ERROR (cancelled)';
     case 'CRASH':
-      return 'ERROR (fallo del motor)';
+      return 'ERROR (engine failure)';
   }
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Presentación                                                              */
+/*  Presentation                                                              */
 /* -------------------------------------------------------------------------- */
 
 export function statusLabel(status: RunStatus): string {
   switch (status) {
     case 'DONE':
-      return 'Completado';
+      return 'Completed';
     case 'NOT_SCHEDULABLE':
-      return 'No schedulable';
+      return 'Not schedulable';
     case 'ERROR':
       return 'Error';
     case 'PARSE_ERROR':
-      return 'Error de sintaxis';
+      return 'Syntax error';
     case 'TIMEOUT':
-      return 'Tiempo agotado';
+      return 'Timed out';
     case 'CANCELLED':
-      return 'Cancelado';
+      return 'Cancelled';
     case 'CRASH':
-      return 'Fallo del motor';
+      return 'Engine failure';
   }
 }
 
@@ -714,7 +714,7 @@ export function formatDuration(ms: number): string {
 
 export function formatDateTime(timestamp: number): string {
   try {
-    return new Intl.DateTimeFormat('es-ES', {
+    return new Intl.DateTimeFormat('en-US', {
       dateStyle: 'medium',
       timeStyle: 'short',
     }).format(new Date(timestamp));

@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 /**
- * Web Worker que ejecuta mast_analysis.wasm con @bjorn3/browser_wasi_shim y un
- * sistema de ficheros virtual en memoria. No usa APIs de Node.
+ * Web Worker that runs mast_analysis.wasm with @bjorn3/browser_wasi_shim and
+ * an in-memory virtual filesystem. It does not use Node APIs.
  */
 import {
   ConsoleStdout,
@@ -57,14 +57,14 @@ async function loadModule(wasmUrl: string): Promise<WebAssembly.Module> {
     response = await fetch(wasmUrl);
   } catch (error) {
     throw new Error(
-      `No se pudo descargar el motor WebAssembly (${wasmUrl}): ${
+      `Could not download the WebAssembly engine (${wasmUrl}): ${
         error instanceof Error ? error.message : String(error)
-      }. Comprueba que mast_analysis.wasm se haya generado y publicado.`,
+      }. Check that mast_analysis.wasm has been built and published.`,
     );
   }
   if (!response.ok) {
     throw new Error(
-      `No se pudo cargar el motor WebAssembly (${response.status} ${response.statusText}) desde ${wasmUrl}. Ejecuta scripts/build-wasm.sh o revisa el despliegue.`,
+      `Could not load the WebAssembly engine (${response.status} ${response.statusText}) from ${wasmUrl}. Run scripts/build-wasm.sh or check the deployment.`,
     );
   }
   const bytes = await response.arrayBuffer();

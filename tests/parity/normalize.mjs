@@ -1,6 +1,6 @@
-// Normaliza únicamente los metadatos variables que MAST incluye en la salida
-// (Generation_Profile, Generation_Date y Generation_Tool). El resto de la
-// salida debe coincidir byte a byte (salvo fin de línea y espacios finales).
+// Normalizes only the variable metadata that MAST includes in its output
+// (Generation_Profile, Generation_Date, and Generation_Tool). The rest of the
+// output must match byte for byte (except line endings and trailing spaces).
 export function normalizeMastOutput(text) {
   return text
     .replace(/\r\n?/g, '\n')

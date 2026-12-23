@@ -1,12 +1,12 @@
 -----------------------------------------------------------------------
---  MAST-web: stub para compilar MAST a wasm32-wasip1 con GNAT-LLVM.
+--  MAST-web: stub to compile MAST to wasm32-wasip1 with GNAT-LLVM.
 --
---  El cuerpo original usa "select ... then abort" (restringido en WASI).
---  Este stub sustituye SOLO el cuerpo durante el build en
---  build/mast-src/; el submódulo third_party/mast no se modifica.
+--  The original body uses "select ... then abort" (restricted in WASI).
+--  This stub replaces ONLY the body during the build in
+--  build/mast-src/; the third_party/mast submodule is not modified.
 --
---  La herramienta HOSPA de asignación de parámetros no se expone en la
---  interfaz web. Si se invoca, falla de forma explícita.
+--  The HOSPA parameter assignment tool is not exposed in the web
+--  interface. If invoked, it fails explicitly.
 -----------------------------------------------------------------------
 package body Mast.Linear_Scheduling_Parameters_Assignment_Tools is
 

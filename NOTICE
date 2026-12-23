@@ -2,73 +2,72 @@ MAST-web
 ========
 
 Copyright (C) 2026 MAST-web contributors (rivasjm).
-Licencia del proyecto: GNU General Public License v3.0 o posterior
-(GPL-3.0-or-later). Véase el fichero LICENSE.
+Project license: GNU General Public License v3.0 or later
+(GPL-3.0-or-later). See the LICENSE file.
 
-Este proyecto es una interfaz web independiente para MAST (Modelling and
-Analysis Suite for Real-Time Applications). No es un producto oficial de la
+This project is an independent web interface for MAST (Modelling and
+Analysis Suite for Real-Time Applications). It is not an official product of
 Universidad de Cantabria.
 
-Código compilado derivado de MAST
----------------------------------
+Compiled code derived from MAST
+-------------------------------
 
-MAST-web distribuye y ejecuta en el navegador un binario WebAssembly
-generado a partir del código fuente Ada de MAST:
+MAST-web distributes and runs in the browser a WebAssembly binary generated
+from the Ada source code of MAST:
 
-  Obra original: MAST - Modelling and Analysis Suite for Real-Time Applications
-  Titular:       Universidad de Cantabria, España
-  Autores:       Michael González Harbour, José Javier Gutiérrez García,
-                 José Carlos Palencia Gutiérrez, José María Drake Moyano,
-                 Juan María Rivas Camacho y otros colaboradores.
-  Copyright:     (C) 2001-2026 Universidad de Cantabria
-  Repositorio:   https://github.com/istr-uc/MAST
-  Commit fijado: 8267d1236136adce25557acfe4245dd5a70e697f
-  Licencia:      GNU GPL v3 (LICENSE del repositorio MAST); las cabeceras de
-                 las fuentes declaran "version 2 or later", compatible con
-                 GPL-3.0-or-later
+  Original work:  MAST - Modelling and Analysis Suite for Real-Time Applications
+  Owner:          Universidad de Cantabria, Spain
+  Authors:        Michael González Harbour, José Javier Gutiérrez García,
+                  José Carlos Palencia Gutiérrez, José María Drake Moyano,
+                  Juan María Rivas Camacho, and other contributors.
+  Copyright:      (C) 2001-2026 Universidad de Cantabria
+  Repository:     https://github.com/istr-uc/MAST
+  Pinned commit:  8267d1236136adce25557acfe4245dd5a70e697f
+  License:        GNU GPL v3 (LICENSE in the MAST repository); source headers
+                  state "version 2 or later", compatible with GPL-3.0-or-later
 
-El fichero `mast_analysis.wasm` que se publica en GitHub Pages se compila a
-partir de las fuentes de MAST en ese commit usando GNAT-LLVM 16.1.5
-(objetivo wasm32-wasip1, runtime rts-wasm-wasi-eh). El código fuente completo
-de MAST está disponible en el submódulo `third_party/mast` (mismo commit) y en
-el repositorio upstream indicado. Los scripts de preparación, parches y
-compilación están en `scripts/` y `wasm/` de este mismo repositorio.
+The `mast_analysis.wasm` file published on GitHub Pages is compiled from the
+MAST sources at that commit using GNAT-LLVM 16.1.5 (target wasm32-wasip1,
+runtime rts-wasm-wasi-eh). The complete MAST source code is available in the
+`third_party/mast` submodule (same commit) and in the upstream repository
+indicated above. Preparation, patch, and build scripts are in `scripts/` and
+`wasm/` of this repository.
 
-Adaptaciones realizadas para WebAssembly (sin modificar el submódulo)
----------------------------------------------------------------------
+WebAssembly adaptations (without modifying the submodule)
+-----------------------------------------------------------
 
-- Nuevo proyecto GPR `wasm/mast_analysis_wasm.gpr` (Target llvm, runtime
-  rts-wasm-wasi-eh, pila de 16 MiB).
-- Stubs en `wasm/stubs/` para los cuerpos de
-  `Mast.Linear_Priority_Assignment_Tools` (Simulated_Annealing) y
-  `Mast.Linear_Scheduling_Parameters_Assignment_Tools` (HOSPA), que usan
-  construcciones no soportadas por el runtime WASI. Las herramientas
-  correspondientes no se exponen en la interfaz web.
-- La conversión de entrada XML de MAST (que lanza un proceso externo) no está
-  disponible en WebAssembly; la aplicación trabaja con modelos en texto (.txt).
+- New GPR project `wasm/mast_analysis_wasm.gpr` (Target llvm, runtime
+  rts-wasm-wasi-eh, 16 MiB stack).
+- Stubs in `wasm/stubs/` for the bodies of
+  `Mast.Linear_Priority_Assignment_Tools` (Simulated_Annealing) and
+  `Mast.Linear_Scheduling_Parameters_Assignment_Tools` (HOSPA), which use
+  constructs unsupported by the WASI runtime. The corresponding tools are not
+  exposed in the web interface.
+- MAST's XML input conversion (which spawns an external process) is not
+  available in WebAssembly; the application works with text models (.txt).
 
-Estas modificaciones se distribuyen bajo GPL-3.0-or-later, de forma compatible
-con la licencia de MAST. El binario WebAssembly generado se ofrece sin ninguna
-garantía, según los términos de la GPL. El código fuente correspondiente y los
-scripts para reproducir el binario están en:
+These modifications are distributed under GPL-3.0-or-later, compatibly with
+the MAST license. The generated WebAssembly binary is provided with no
+warranty, under the terms of the GPL. The corresponding source code and the
+scripts to reproduce the binary are available at:
 
   https://github.com/rivasjm/MAST-web
 
-Componentes de terceros del proyecto web
-----------------------------------------
+Third-party components of the web project
+-----------------------------------------
 
-- GNAT-LLVM 16.1.5 y runtime GNAT para WASI (ovenpasta/gnat-llvm):
-  GPL-3.0-or-later con la excepción de runtime de GCC (GCC-exception-3.1).
-- LLVM/Clang 21 (incluidos en el paquete de toolchain): Apache-2.0 con
-  excepción LLVM.
+- GNAT-LLVM 16.1.5 and GNAT runtime for WASI (ovenpasta/gnat-llvm):
+  GPL-3.0-or-later with the GCC runtime exception (GCC-exception-3.1).
+- LLVM/Clang 21 (included in the toolchain package): Apache-2.0 with LLVM
+  exception.
 - @bjorn3/browser_wasi_shim 0.4.2: MIT OR Apache-2.0.
 - React 19: MIT.
 - CodeMirror 6 (@codemirror/*, @lezer/highlight, codemirror): MIT.
-- Vite, TypeScript, Vitest y Playwright (herramientas de desarrollo): MIT y
-  Apache-2.0 según el paquete.
-- Los modelos de ejemplo de `web/public/examples/` proceden de
-  `third_party/mast/examples/` y conservan la licencia de MAST.
+- Vite, TypeScript, Vitest, and Playwright (development tools): MIT and
+  Apache-2.0 depending on the package.
+- Example models in `web/public/examples/` come from
+  `third_party/mast/examples/` and retain the MAST license.
 
-Los textos completos de las licencias de las dependencias npm están en sus
-respectivos paquetes bajo `web/node_modules/` tras `npm ci`; no se incluyen en
-el repositorio.
+The full license texts of npm dependencies are in their respective packages
+under `web/node_modules/` after `npm ci`; they are not included in the
+repository.

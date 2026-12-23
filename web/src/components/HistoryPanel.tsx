@@ -26,9 +26,9 @@ interface HistoryPanelProps {
 
 function runHeadline(run: RunRecord, status: ReturnType<typeof parseMastOutput>['status']): string {
   if (status === 'DONE') {
-    return run.tool === 'parse' ? 'Sintaxis válida' : 'Schedulable';
+    return run.tool === 'parse' ? 'Valid syntax' : 'Schedulable';
   }
-  if (status === 'NOT_SCHEDULABLE') return 'No schedulable';
+  if (status === 'NOT_SCHEDULABLE') return 'Not schedulable';
   return statusLabel(status);
 }
 
@@ -55,7 +55,7 @@ function HistoryRunItem({
           >
             {runHeadline(run, parsed.status)}
           </span>
-          <strong className="history-model-name">{run.modelName || 'modelo'}</strong>
+          <strong className="history-model-name">{run.modelName || 'model'}</strong>
         </div>
         <div className="history-item-meta">
           <span className="chip">
@@ -73,17 +73,17 @@ function HistoryRunItem({
           type="button"
           className="btn btn-secondary btn-small"
           onClick={onOpen}
-          title="Abrir el modelo en el editor y mostrar sus resultados"
+          title="Open the model in the editor and show its results"
         >
           <Icon name="arrowRight" size={15} />
-          Abrir
+          Open
         </button>
         <button
           type="button"
           className="btn btn-ghost btn-icon btn-small"
           onClick={onDelete}
-          aria-label={`Eliminar ejecución de ${run.modelName}`}
-          title="Eliminar del historial"
+          aria-label={`Delete run for ${run.modelName}`}
+          title="Delete from history"
         >
           <Icon name="trash" size={15} />
         </button>
@@ -115,11 +115,11 @@ export function HistoryPanel({
             <Icon name="history" size={18} />
           </span>
           <div>
-            <p className="eyebrow">Persistencia local</p>
-            <h2>Historial y modelos guardados</h2>
+            <p className="eyebrow">Local persistence</p>
+            <h2>History and saved models</h2>
             <p className="section-subtitle">
-              Todo se almacena en IndexedDB dentro de este navegador. No se envía nada a
-              ningún servidor. Puedes exportar o importar el historial como JSON.
+              Everything is stored in IndexedDB inside this browser. Nothing is sent to
+              any server. You can export or import the history as JSON.
             </p>
           </div>
         </div>
@@ -130,7 +130,7 @@ export function HistoryPanel({
             onClick={onBackToEditor}
           >
             <Icon name="arrowRight" size={15} />
-            Volver al editor
+            Back to editor
           </button>
           <button
             type="button"
@@ -139,7 +139,7 @@ export function HistoryPanel({
             data-testid="export-history-button"
           >
             <Icon name="download" size={15} />
-            Exportar historial JSON
+            Export history JSON
           </button>
           <button
             type="button"
@@ -148,14 +148,14 @@ export function HistoryPanel({
             data-testid="import-history-button"
           >
             <Icon name="upload" size={15} />
-            Importar JSON
+            Import JSON
           </button>
           <input
             ref={importInputRef}
             type="file"
             accept=".json,application/json"
             className="visually-hidden"
-            aria-label="Importar historial JSON"
+            aria-label="Import history JSON"
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (file) onImportHistory(file);
@@ -173,8 +173,8 @@ export function HistoryPanel({
                 <Icon name="list" size={18} />
               </span>
               <div>
-                <h2>Ejecuciones</h2>
-                <p className="eyebrow">{runs.length} guardadas</p>
+                <h2>Runs</h2>
+                <p className="eyebrow">{runs.length} saved</p>
               </div>
             </div>
             {runs.length > 0 && (
@@ -182,16 +182,16 @@ export function HistoryPanel({
                 type="button"
                 className="btn btn-ghost btn-small"
                 onClick={onClearRuns}
-                title="Vaciar el historial de ejecuciones"
+                title="Clear run history"
               >
                 <Icon name="trash" size={15} />
-                Vaciar
+                Clear
               </button>
             )}
           </div>
           {runs.length === 0 ? (
             <div className="inline-empty">
-              Todavía no hay ejecuciones guardadas. Lanza un análisis y aparecerá aquí.
+              No saved runs yet. Run an analysis and it will appear here.
             </div>
           ) : (
             <ul className="history-list" data-testid="history-runs-list">
@@ -214,8 +214,8 @@ export function HistoryPanel({
                 <Icon name="database" size={18} />
               </span>
               <div>
-                <h2>Modelos guardados</h2>
-                <p className="eyebrow">{models.length} guardados</p>
+                <h2>Saved models</h2>
+                <p className="eyebrow">{models.length} saved</p>
               </div>
             </div>
             {models.length > 0 && (
@@ -223,17 +223,17 @@ export function HistoryPanel({
                 type="button"
                 className="btn btn-ghost btn-small"
                 onClick={onClearModels}
-                title="Vaciar los modelos guardados"
+                title="Clear saved models"
               >
                 <Icon name="trash" size={15} />
-                Vaciar
+                Clear
               </button>
             )}
           </div>
           {models.length === 0 ? (
             <div className="inline-empty">
-              Los modelos se guardan automáticamente al validar o ejecutar, o cuando
-              pulsas «Guardar». Aquí verás tus modelos recientes.
+              Models are saved automatically when you validate or run, or when you
+              press "Save". Your recent models will appear here.
             </div>
           ) : (
             <ul className="history-list" data-testid="history-models-list">
@@ -242,19 +242,19 @@ export function HistoryPanel({
                   <div className="history-item-main">
                     <div className="history-item-title">
                       <Icon name="fileText" size={15} />
-                      <strong className="history-model-name">{model.name || 'modelo'}</strong>
+                      <strong className="history-model-name">{model.name || 'model'}</strong>
                       <span className="chip chip-soft">
                         {model.source === 'visual'
                           ? 'Visual'
-                          : model.source === 'ejemplo'
-                            ? 'Ejemplo'
-                            : 'Texto'}
+                          : model.source === 'example'
+                            ? 'Example'
+                            : 'Text'}
                       </span>
                     </div>
                     <div className="history-item-meta">
                       <span>{formatDateTime(model.updatedAt)}</span>
-                      <span>{model.content.split('\n').length} líneas</span>
-                      <span>{model.content.length} caracteres</span>
+                      <span>{model.content.split('\n').length} lines</span>
+                      <span>{model.content.length} characters</span>
                     </div>
                   </div>
                   <div className="history-item-actions">
@@ -264,14 +264,14 @@ export function HistoryPanel({
                       onClick={() => onOpenModel(model)}
                     >
                       <Icon name="arrowRight" size={15} />
-                      Abrir
+                      Open
                     </button>
                     <button
                       type="button"
                       className="btn btn-ghost btn-icon btn-small"
                       onClick={() => onDeleteModel(model.id)}
-                      aria-label={`Eliminar modelo ${model.name}`}
-                      title="Eliminar modelo"
+                      aria-label={`Delete model ${model.name}`}
+                      title="Delete model"
                     >
                       <Icon name="trash" size={15} />
                     </button>

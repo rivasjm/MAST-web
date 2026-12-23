@@ -1,8 +1,8 @@
 {
-  "name": "MAST-web · Análisis de tiempo real",
+  "name": "MAST-web · Real-time analysis",
   "short_name": "MAST-web",
-  "description": "Modela, valida y analiza sistemas de tiempo real con MAST en el navegador, sin servidor.",
-  "lang": "es",
+  "description": "Model, validate, and analyze real-time systems with MAST in the browser, with no server.",
+  "lang": "en",
   "dir": "ltr",
   "start_url": "./",
   "scope": "./",

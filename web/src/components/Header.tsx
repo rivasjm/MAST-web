@@ -1,8 +1,8 @@
 import { Icon } from './Icon';
 
 interface HeaderProps {
-  view: 'editor' | 'historial';
-  onNavigate: (view: 'editor' | 'historial') => void;
+  view: 'editor' | 'history';
+  onNavigate: (view: 'editor' | 'history') => void;
   historyCount: number;
   theme: 'light' | 'dark' | 'system';
   onCycleTheme: () => void;
@@ -10,9 +10,9 @@ interface HeaderProps {
 }
 
 const THEME_LABEL: Record<HeaderProps['theme'], string> = {
-  system: 'Tema: sistema',
-  light: 'Tema: claro',
-  dark: 'Tema: oscuro',
+  system: 'Theme: system',
+  light: 'Theme: light',
+  dark: 'Theme: dark',
 };
 
 export function Header({
@@ -59,11 +59,11 @@ export function Header({
             <h1>
               MAST<span>-web</span>
             </h1>
-            <p>Análisis de tiempo real en el navegador</p>
+            <p>Real-time analysis in the browser</p>
           </div>
         </div>
 
-        <nav className="header-nav" aria-label="Secciones principales">
+        <nav className="header-nav" aria-label="Main sections">
           <button
             type="button"
             className={`nav-tab ${view === 'editor' ? 'active' : ''}`}
@@ -75,19 +75,19 @@ export function Header({
           </button>
           <button
             type="button"
-            className={`nav-tab ${view === 'historial' ? 'active' : ''}`}
-            onClick={() => onNavigate('historial')}
-            aria-current={view === 'historial' ? 'page' : undefined}
+            className={`nav-tab ${view === 'history' ? 'active' : ''}`}
+            onClick={() => onNavigate('history')}
+            aria-current={view === 'history' ? 'page' : undefined}
             data-testid="nav-history"
           >
             <Icon name="history" size={16} />
-            Historial
+            History
             {historyCount > 0 && <span className="nav-count">{historyCount}</span>}
           </button>
         </nav>
 
         <div className="header-status">
-          <span className="header-chip" title="El motor MAST se ejecuta en tu navegador con WebAssembly">
+          <span className="header-chip" title="The MAST engine runs in your browser with WebAssembly">
             <Icon name="cpu" size={14} />
             <span className="chip-long">MAST 1.7.0.1 · WebAssembly</span>
             <span className="chip-short">WASM</span>
@@ -96,24 +96,24 @@ export function Header({
             className={`header-chip ${online ? '' : 'chip-offline'}`}
             title={
               online
-                ? 'La aplicación funciona sin conexión una vez cargada'
-                : 'Sin conexión: la aplicación sigue funcionando en local'
+                ? 'The application works offline once loaded'
+                : 'Offline: the application keeps working locally'
             }
             data-testid="connection-chip"
           >
             <Icon name={online ? 'database' : 'wifiOff'} size={14} />
-            <span className="chip-long">{online ? 'Local · offline listo' : 'Sin conexión'}</span>
+            <span className="chip-long">{online ? 'Local · offline ready' : 'Offline'}</span>
           </span>
           <button
             type="button"
             className="header-icon-btn"
             onClick={onCycleTheme}
-            title={`${THEME_LABEL[theme]} (pulsa para cambiar)`}
-            aria-label="Cambiar tema de color"
+            title={`${THEME_LABEL[theme]} (click to change)`}
+            aria-label="Change color theme"
             data-testid="theme-toggle"
           >
             <Icon name={themeIcon} size={17} />
-            <span className="theme-label">{theme === 'system' ? 'Sistema' : theme === 'dark' ? 'Oscuro' : 'Claro'}</span>
+            <span className="theme-label">{theme === 'system' ? 'System' : theme === 'dark' ? 'Dark' : 'Light'}</span>
           </button>
         </div>
       </div>

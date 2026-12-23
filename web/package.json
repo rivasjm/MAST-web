@@ -2,7 +2,7 @@
   "name": "mast-web",
   "private": true,
   "version": "0.1.0",
-  "description": "MAST (Modelling and Analysis Suite for Real-Time Applications) en el navegador mediante WebAssembly",
+  "description": "MAST (Modelling and Analysis Suite for Real-Time Applications) in the browser via WebAssembly",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {

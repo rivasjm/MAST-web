@@ -1,8 +1,8 @@
 /**
- * Persistencia local: IndexedDB para ejecuciones y modelos, localStorage para
- * preferencias y borrador. Todo ocurre en el navegador; no hay backend ni
- * telemetría. Si IndexedDB no está disponible se usa localStorage como
- * respaldo.
+ * Local persistence: IndexedDB for runs and models, localStorage for
+ * preferences and draft. Everything happens in the browser; there is no
+ * backend or telemetry. If IndexedDB is unavailable, localStorage is used as
+ * a fallback.
  */
 
 import type { RawRunResult } from './mastOutput';
@@ -24,7 +24,7 @@ export interface SavedModelRecord {
   id: string;
   name: string;
   content: string;
-  source: 'texto' | 'visual' | 'ejemplo';
+  source: 'text' | 'visual' | 'example';
   createdAt: number;
   updatedAt: number;
 }
@@ -41,8 +41,8 @@ export interface Preferences {
 }
 
 export interface DraftState {
-  tab: 'texto' | 'visual';
-  view: 'editor' | 'historial';
+  tab: 'text' | 'visual';
+  view: 'editor' | 'history';
   modelName: string;
   textContent: string;
   visualModel: VisualModel;
@@ -104,7 +104,7 @@ export function savePreferences(prefs: Preferences): void {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
   } catch {
-    // Almacenamiento lleno o bloqueado: no es crítico.
+    // Storage full or blocked: not critical.
   }
 }
 
@@ -116,8 +116,9 @@ export function loadDraft(): DraftState | null {
   );
   if (!parsed || typeof parsed !== 'object') return null;
   if (typeof parsed.textContent !== 'string') return null;
-  const tab = parsed.tab === 'visual' ? 'visual' : 'texto';
-  const view = parsed.view === 'historial' ? 'historial' : 'editor';
+  const tab = parsed.tab === 'visual' ? 'visual' : 'text';
+  const rawView = parsed.view as string | undefined;
+  const view = rawView === 'history' || rawView === 'historial' ? 'history' : 'editor';
   const visualModel =
     parsed.visualModel && Array.isArray(parsed.visualModel.tasks)
       ? (parsed.visualModel as VisualModel)
@@ -137,7 +138,7 @@ export function saveDraft(draft: DraftState): void {
   try {
     localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
   } catch {
-    // Ignorado: el borrador es una comodidad, no un requisito.
+    // Ignored: the draft is a convenience, not a requirement.
   }
 }
 
@@ -145,7 +146,7 @@ export function saveDraft(draft: DraftState): void {
 
 function openDb(): Promise<IDBDatabase> {
   if (typeof indexedDB === 'undefined') {
-    return Promise.reject(new Error('IndexedDB no disponible'));
+    return Promise.reject(new Error('IndexedDB not available'));
   }
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
@@ -159,8 +160,8 @@ function openDb(): Promise<IDBDatabase> {
       }
     };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Error abriendo IndexedDB'));
-    request.onblocked = () => reject(new Error('IndexedDB bloqueada'));
+    request.onerror = () => reject(request.error ?? new Error('Error opening IndexedDB'));
+    request.onblocked = () => reject(new Error('IndexedDB blocked'));
   });
 }
 
@@ -174,7 +175,7 @@ function fallbackWrite<T>(store: string, items: T[]): void {
   try {
     localStorage.setItem(FALLBACK_PREFIX + store, JSON.stringify(items));
   } catch {
-    // Ignorado.
+    // Ignored.
   }
 }
 
@@ -336,7 +337,7 @@ export async function importHistoryPayload(payload: unknown): Promise<{
   models: number;
 }> {
   if (!payload || typeof payload !== 'object') {
-    throw new Error('El fichero no contiene un historial válido.');
+    throw new Error('The file does not contain a valid history.');
   }
   const data = payload as { runs?: unknown; models?: unknown };
   const incomingRuns = Array.isArray(data.runs)
@@ -346,12 +347,12 @@ export async function importHistoryPayload(payload: unknown): Promise<{
     ? data.models.filter(isSavedModel)
     : [];
   if (incomingRuns.length === 0 && incomingModels.length === 0) {
-    throw new Error('El fichero no contiene ejecuciones ni modelos reconocibles.');
+    throw new Error('The file does not contain recognizable runs or models.');
   }
   for (const run of incomingRuns) {
     const normalized: RunRecord = {
       ...run,
-      modelName: run.modelName ?? 'modelo',
+      modelName: run.modelName ?? 'model',
       options: Array.isArray(run.options) ? run.options : [],
       timeoutMs: typeof run.timeoutMs === 'number' ? run.timeoutMs : 30000,
       kind: run.kind === 'validate' ? 'validate' : 'analysis',
@@ -362,9 +363,11 @@ export async function importHistoryPayload(payload: unknown): Promise<{
     const normalized: SavedModelRecord = {
       ...model,
       source:
-        model.source === 'visual' || model.source === 'ejemplo'
-          ? model.source
-          : 'texto',
+        model.source === 'visual'
+          ? 'visual'
+          : model.source === 'example' || (model.source as string) === 'ejemplo'
+            ? 'example'
+            : 'text',
       createdAt: typeof model.createdAt === 'number' ? model.createdAt : Date.now(),
       updatedAt: typeof model.updatedAt === 'number' ? model.updatedAt : Date.now(),
     };

@@ -7,7 +7,7 @@ async function waitForRunToFinish(page: Page): Promise<void> {
     () => {
       const badge = document.querySelector('[data-testid="result-status-badge"]');
       const text = badge?.textContent?.trim() ?? '';
-      return text.length > 0 && !text.includes('Ejecutando');
+      return text.length > 0 && !text.includes('Running');
     },
     null,
     { timeout: 30_000 },
@@ -40,17 +40,17 @@ function trackErrors(page: Page): string[] {
   return errors;
 }
 
-test.describe('MAST-web en escritorio', () => {
-  test('carga un ejemplo, ejecuta classic_rm y exporta resultados', async ({ page }) => {
+test.describe('MAST-web on desktop', () => {
+  test('loads an example, runs classic_rm, and exports results', async ({ page }) => {
     const errors = trackErrors(page);
     await page.goto(APP_URL);
 
     await expect(page.getByRole('heading', { name: /MAST-web/i })).toBeVisible();
-    await expect(page.getByTestId('connection-chip')).toContainText('offline listo');
+    await expect(page.getByTestId('connection-chip')).toContainText('offline ready');
 
     await loadExample(page, 'caseva_example');
     await expect(page.locator('.example-banner')).toContainText('Caseva');
-    await expect(page.locator('.editor-status')).toContainText('617 líneas');
+    await expect(page.locator('.editor-status')).toContainText('617 lines');
 
     await runTool(page, 'classic_rm');
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
@@ -87,29 +87,29 @@ test.describe('MAST-web en escritorio', () => {
     );
     await page.click('[data-testid="result-tab-summary"]');
 
-    // Opción -s: slacks y utilización, sin bloquear la interfaz.
+    // Option -s: slacks and utilization, without blocking the interface.
     await page.check('[data-testid="opt-slacks"]');
     await page.click('[data-testid="run-button"]');
     await waitForRunToFinish(page);
     await expect(page.getByTestId('result-metric-slack')).toContainText('%');
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
 
-    // Validar con parse.
+    // Validate with parse.
     await page.click('[data-testid="validate-button"]');
     await waitForRunToFinish(page);
-    await expect(page.getByTestId('result-status-badge')).toContainText('Sintaxis válida');
-    await expect(page.locator('.results-body')).toContainText('El modelo es válido');
+    await expect(page.getByTestId('result-status-badge')).toContainText('Valid syntax');
+    await expect(page.locator('.results-body')).toContainText('The model is valid');
 
-    // Descargar el modelo como .txt.
+    // Download the model as .txt.
     const [modelDownload] = await Promise.all([
       page.waitForEvent('download'),
-      page.click('button:has-text("Descargar .txt")'),
+      page.click('button:has-text("Download .txt")'),
     ]);
     expect(modelDownload.suggestedFilename()).toBe('caseva_example.txt');
     expect(errors).toEqual([]);
   });
 
-  test('muestra restricciones no cumplidas y errores de sintaxis', async ({ page }) => {
+  test('shows restrictions not met and syntax errors', async ({ page }) => {
     const errors = trackErrors(page);
     await page.goto(APP_URL);
 
@@ -117,7 +117,7 @@ test.describe('MAST-web en escritorio', () => {
     await runTool(page, 'classic_rm');
     await expect(page.getByTestId('result-status-badge')).toContainText('Error');
     const errorBox = page.getByTestId('result-error');
-    await expect(errorBox).toContainText('Restricción de MAST no cumplida');
+    await expect(errorBox).toContainText('MAST restriction not met');
     await expect(errorBox).toContainText('Fixed_Priority_Only');
     await expect(errorBox).toContainText('Classic Rate Monotonic Analysis');
     await page.click('[data-testid="result-tab-raw"]');
@@ -126,7 +126,7 @@ test.describe('MAST-web en escritorio', () => {
       'Final analysis status: ERROR (Restriction not met)',
     );
 
-    // Modelo con error de sintaxis subido como fichero.
+    // Model with a syntax error uploaded as a file.
     await page.click('[data-testid="result-tab-summary"]');
     await page
       .getByTestId('text-editor')
@@ -139,16 +139,16 @@ test.describe('MAST-web en escritorio', () => {
     await expect(page.getByTestId('model-name-input')).toHaveValue('roto');
     await page.click('[data-testid="validate-button"]');
     await waitForRunToFinish(page);
-    await expect(page.getByTestId('result-status-badge')).toContainText('Error de sintaxis');
-    await expect(page.getByTestId('result-error')).toContainText('Línea 1');
-    await expect(page.getByTestId('result-error')).toContainText('columna');
-    await expect(page.getByTestId('result-error')).toContainText('Error de sintaxis en la línea 1');
+    await expect(page.getByTestId('result-status-badge')).toContainText('Syntax error');
+    await expect(page.getByTestId('result-error')).toContainText('Line 1');
+    await expect(page.getByTestId('result-error')).toContainText('column');
+    await expect(page.getByTestId('result-error')).toContainText('Syntax error at line 1');
     await page.click('[data-testid="result-tab-raw"]');
     await expect(page.getByTestId('raw-output')).toContainText('Syntax Error');
     expect(errors).toEqual([]);
   });
 
-  test('el editor visual genera, valida y ejecuta modelos monoprocesador', async ({
+  test('the visual editor generates, validates, and runs single-processor models', async ({
     page,
   }) => {
     const errors = trackErrors(page);
@@ -161,27 +161,27 @@ test.describe('MAST-web en escritorio', () => {
     await expect(preview).toContainText('Name => sensor');
     await expect(page.locator('.utilization-value')).toContainText('50.00 %');
 
-    // Validación de campos: un nombre inválido bloquea la ejecución.
-    await page.getByTestId('task-name-0').fill('1nombre');
-    await expect(page.getByText('Corrige los campos del formulario')).toBeVisible();
+    // Field validation: an invalid name blocks execution.
+    await page.getByTestId('task-name-0').fill('1name');
+    await expect(page.getByText('Fix the form fields')).toBeVisible();
     await expect(page.getByTestId('run-button')).toBeDisabled();
     await page.getByTestId('task-name-0').fill('sensor');
     await expect(page.getByTestId('run-button')).toBeEnabled();
 
     await page.click('[data-testid="visual-validate-button"]');
-    await expect(page.getByTestId('visual-parse-state')).toContainText('Modelo válido');
+    await expect(page.getByTestId('visual-parse-state')).toContainText('Valid model');
 
     await runTool(page, 'classic_rm');
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
     await expect(page.getByTestId('transactions-table').locator('tbody tr')).toHaveCount(3);
 
-    // Añadir una tarea y reasignar prioridades RM.
+    // Add a task and reassign RM priorities.
     await page.click('[data-testid="add-task-button"]');
     await page.getByTestId('task-name-3').fill('extra');
     await page.getByTestId('task-period-3').fill('100');
     await page.getByTestId('task-execution-3').fill('5');
     await page.getByTestId('task-deadline-3').fill('100');
-    await page.click('button:has-text("Prioridades RM")');
+    await page.click('button:has-text("RM priorities")');
     await expect(page.getByTestId('task-priority-0')).toHaveValue('4');
     await expect(page.getByTestId('task-priority-1')).toHaveValue('3');
     await expect(page.getByTestId('task-priority-2')).toHaveValue('2');
@@ -189,7 +189,7 @@ test.describe('MAST-web en escritorio', () => {
     await expect(preview).toContainText('Name => extra');
     await expect(preview).toContainText('Period => 100.00');
 
-    // Cambiar a EDF: el modelo generado usa EDF_Policy y plazos.
+    // Switch to EDF: the generated model uses EDF_Policy and deadlines.
     await page.locator('.visual-editor select').first().selectOption('edf');
     await expect(preview).toContainText('Type => EDF,');
     await expect(preview).toContainText('Type => EDF_Policy');
@@ -197,16 +197,16 @@ test.describe('MAST-web en escritorio', () => {
     await runTool(page, 'edf_monoprocessor');
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
 
-    // Llevar el modelo generado al editor de texto y validarlo allí.
+    // Move the generated model to the text editor and validate it there.
     await page.click('[data-testid="use-in-text-button"]');
     await expect(page.getByTestId('tab-text')).toHaveAttribute('aria-selected', 'true');
     await page.click('[data-testid="validate-button"]');
     await waitForRunToFinish(page);
-    await expect(page.getByTestId('result-status-badge')).toContainText('Sintaxis válida');
+    await expect(page.getByTestId('result-status-badge')).toContainText('Valid syntax');
     expect(errors).toEqual([]);
   });
 
-  test('persistencia local del historial, exportación e importación', async ({
+  test('local history persistence, export, and import', async ({
     page,
     browser,
   }) => {
@@ -219,7 +219,7 @@ test.describe('MAST-web en escritorio', () => {
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
     await expect(page.getByTestId('result-metric-utilization')).toContainText('%');
 
-    // Recargar: el borrador (autoguardado con debounce) y el historial persisten.
+    // Reload: the draft (autosaved with debounce) and history persist.
     await page.waitForFunction(() => {
       try {
         return JSON.parse(localStorage.getItem('mast-web.draft') || '{}').modelName === 'e1';
@@ -235,22 +235,22 @@ test.describe('MAST-web en escritorio', () => {
     await expect(page.getByTestId('history-run-item')).toContainText('Schedulable');
     await expect(page.getByTestId('history-run-item')).toContainText('default');
 
-    // Abrir la ejecución desde el historial restaura modelo y resultados.
+    // Opening the run from history restores model and results.
     await page
       .getByTestId('history-run-item')
-      .locator('button', { hasText: 'Abrir' })
+      .locator('button', { hasText: 'Open' })
       .click();
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
     await expect(page.getByTestId('model-name-input')).toHaveValue('e1');
     await expect(page.getByTestId('result-tab-raw')).toBeVisible();
 
-    // Exportar historial JSON.
+    // Export history JSON.
     await page.click('[data-testid="nav-history"]');
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       page.click('[data-testid="export-history-button"]'),
     ]);
-    expect(download.suggestedFilename()).toMatch(/^mast-web-historial-\d{4}-\d{2}-\d{2}\.json$/);
+    expect(download.suggestedFilename()).toMatch(/^mast-web-history-\d{4}-\d{2}-\d{2}\.json$/);
     const exportPath = await download.path();
     const fs = await import('node:fs');
     const exported = JSON.parse(fs.readFileSync(exportPath!, 'utf8'));
@@ -261,7 +261,7 @@ test.describe('MAST-web en escritorio', () => {
     expect(exported.models).toHaveLength(1);
     expect(exported.models[0].name).toBe('e1');
 
-    // Importar en un contexto limpio (otro navegador sin datos).
+    // Import into a clean context (another browser with no data).
     const context = await browser.newContext();
     const freshPage = await context.newPage();
     await freshPage.goto(APP_URL);
@@ -274,12 +274,12 @@ test.describe('MAST-web en escritorio', () => {
     await expect(freshPage.getByTestId('history-run-item')).toHaveCount(1);
     await expect(freshPage.getByTestId('history-model-item')).toHaveCount(1);
     await expect(freshPage.getByTestId('history-run-item')).toContainText('Schedulable');
-    await expect(freshPage.getByTestId('toast')).toContainText('Historial importado');
+    await expect(freshPage.getByTestId('toast')).toContainText('History imported');
     await context.close();
     expect(errors).toEqual([]);
   });
 
-  test('cancela una ejecución larga terminando el worker', async ({ browser }) => {
+  test('cancels a long run by terminating the worker', async ({ browser }) => {
     const context = await browser.newContext({ serviceWorkers: 'block' });
     const page = await context.newPage();
     await page.route('**/mast_analysis.wasm', async (route) => {
@@ -288,25 +288,25 @@ test.describe('MAST-web en escritorio', () => {
     });
     await page.goto(APP_URL);
     await page.click('[data-testid="validate-button"]');
-    await expect(page.getByTestId('result-status-badge')).toContainText('Ejecutando');
+    await expect(page.getByTestId('result-status-badge')).toContainText('Running');
     await expect(page.getByTestId('cancel-button')).toBeVisible();
-    await expect(page.locator('.running-card')).toContainText('Tiempo transcurrido');
+    await expect(page.locator('.running-card')).toContainText('Elapsed time');
     await page.click('[data-testid="cancel-button"]');
     await waitForRunToFinish(page);
-    await expect(page.getByTestId('result-status-badge')).toContainText('Cancelado');
-    await expect(page.getByTestId('result-error')).toContainText('Ejecución cancelada');
+    await expect(page.getByTestId('result-status-badge')).toContainText('Cancelled');
+    await expect(page.getByTestId('result-error')).toContainText('Run cancelled');
     await expect(page.getByTestId('cancel-button')).toHaveCount(0);
-    // El worker terminado no impide volver a ejecutar.
+    // The terminated worker does not prevent running again.
     await page.unroute('**/mast_analysis.wasm');
     await page.click('[data-testid="validate-button"]');
     await waitForRunToFinish(page);
-    await expect(page.getByTestId('result-status-badge')).toContainText('Sintaxis válida');
+    await expect(page.getByTestId('result-status-badge')).toContainText('Valid syntax');
     await context.close();
   });
 });
 
-test.describe('PWA y funcionamiento sin conexión', () => {
-  test('funciona offline tras la primera carga con el service worker', async ({
+test.describe('PWA and offline operation', () => {
+  test('works offline after the first load with the service worker', async ({
     page,
     context,
   }) => {
@@ -321,7 +321,7 @@ test.describe('PWA y funcionamiento sin conexión', () => {
 
     await context.setOffline(true);
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.getByTestId('connection-chip')).toContainText('Sin conexión');
+    await expect(page.getByTestId('connection-chip')).toContainText('Offline');
     await loadExample(page, 'caseva_example');
     await runTool(page, 'classic_rm');
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
@@ -329,10 +329,10 @@ test.describe('PWA y funcionamiento sin conexión', () => {
   });
 });
 
-test.describe('Diseño responsive', () => {
+test.describe('Responsive design', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test('la interfaz móvil no desborda y permite editar y ejecutar', async ({ page }) => {
+  test('the mobile interface does not overflow and allows editing and running', async ({ page }) => {
     const errors = trackErrors(page);
     await page.goto(APP_URL);
     await expect(page.getByRole('heading', { name: /MAST-web/i })).toBeVisible();
@@ -344,9 +344,9 @@ test.describe('Diseño responsive', () => {
     await page.click('[data-testid="tab-visual"]');
     await expect(page.getByTestId('visual-preview')).toBeVisible();
     await page.click('[data-testid="visual-validate-button"]');
-    await expect(page.getByTestId('visual-parse-state')).toContainText('Modelo válido');
+    await expect(page.getByTestId('visual-parse-state')).toContainText('Valid model');
 
-    // En móvil los resultados quedan debajo del editor; se puede ejecutar.
+    // On mobile, results appear below the editor; execution still works.
     await runTool(page, 'classic_rm');
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
     await page.getByTestId('results-panel').scrollIntoViewIfNeeded();

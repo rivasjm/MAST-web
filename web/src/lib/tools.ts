@@ -10,56 +10,56 @@ export const TOOLS: ToolInfo[] = [
   {
     id: 'default',
     name: 'default',
-    summary: 'Análisis por defecto',
+    summary: 'Default analysis',
     description:
-      'Selecciona automáticamente el análisis adecuado para el modelo (EDF, prioridades fijas, servidores, etc.). Es la opción más segura para empezar.',
+      'Automatically selects the appropriate analysis for the model (EDF, fixed priorities, servers, etc.). It is the safest option to start with.',
   },
   {
     id: 'classic_rm',
     name: 'classic_rm',
-    summary: 'Rate Monotonic clásico',
+    summary: 'Classic Rate Monotonic',
     description:
-      'Análisis de tasa monotónica para tareas periódicas con prioridades fijas.',
+      'Rate Monotonic analysis for periodic tasks with fixed priorities.',
     restrictionHint:
-      'Requiere planificador Fixed_Priority y transacciones simples (sin servidores complejos ni eventos aperiódicos).',
+      'Requires a Fixed_Priority scheduler and simple transactions (no complex servers or aperiodic events).',
   },
   {
     id: 'non_preemptive_rm',
     name: 'non_preemptive_rm',
-    summary: 'RM no preemptivo',
+    summary: 'Non-preemptive RM',
     description:
-      'Análisis de tasa monotónica no preemptiva para prioridades fijas.',
+      'Non-preemptive Rate Monotonic analysis for fixed priorities.',
     restrictionHint:
-      'Requiere planificador Fixed_Priority; consulta la restricción concreta si MAST la rechaza.',
+      'Requires a Fixed_Priority scheduler; check the specific restriction if MAST rejects the model.',
   },
   {
     id: 'edf_monoprocessor',
     name: 'edf_monoprocessor',
-    summary: 'EDF monoprocesador',
+    summary: 'Single-processor EDF',
     description:
-      'Análisis EDF para un único procesador con servidores EDF_Policy.',
-    restrictionHint: 'Requiere planificador EDF (EDF_Only).',
+      'EDF analysis for a single processor with EDF_Policy servers.',
+    restrictionHint: 'Requires an EDF scheduler (EDF_Only).',
   },
   {
     id: 'offset_based_approx',
     name: 'offset_based_approx',
-    summary: 'Offset-based aproximado',
+    summary: 'Approximate offset-based',
     description:
-      'Análisis basado en offsets (aproximado) para sistemas monoprocesador o distribuidos.',
+      'Approximate offset-based analysis for single-processor or distributed systems.',
   },
   {
     id: 'holistic',
     name: 'holistic',
     summary: 'Holistic',
     description:
-      'Análisis holístico para sistemas distribuidos y monoprocesador con prioridades fijas o EDF.',
+      'Holistic analysis for distributed and single-processor systems with fixed priorities or EDF.',
   },
   {
     id: 'parse',
     name: 'parse',
-    summary: 'Validar sintaxis (parse)',
+    summary: 'Validate syntax (parse)',
     description:
-      'Solo lee y valida el modelo MAST; no ejecuta ningún análisis de tiempos.',
+      'Only reads and validates the MAST model; it does not run any timing analysis.',
   },
 ];
 

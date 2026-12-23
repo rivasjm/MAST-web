@@ -57,11 +57,11 @@ export function VisualEditor({
   const handleAddTask = () => {
     const count = model.tasks.length + 1;
     const existing = new Set(model.tasks.map((task) => task.name.toLowerCase()));
-    let name = `tarea_${count}`;
+    let name = `task_${count}`;
     let suffix = count;
     while (existing.has(name.toLowerCase())) {
       suffix += 1;
-      name = `tarea_${suffix}`;
+      name = `task_${suffix}`;
     }
     const task = createVisualTask({
       name,
@@ -92,15 +92,15 @@ export function VisualEditor({
       <section className="form-section">
         <div className="section-title">
           <div>
-            <h3>Procesador y planificador</h3>
+            <h3>Processor and scheduler</h3>
             <p className="section-subtitle">
-              Un recurso <code>Regular_Processor</code> y un planificador primario.
+              One <code>Regular_Processor</code> resource and a primary scheduler.
             </p>
           </div>
         </div>
         <div className="form-grid form-grid-3">
           <label className="field">
-            <span>Nombre del procesador</span>
+            <span>Processor name</span>
             <input
               type="text"
               value={model.processorName}
@@ -113,7 +113,7 @@ export function VisualEditor({
             />
           </label>
           <label className="field">
-            <span>Planificador</span>
+            <span>Scheduler</span>
             <select
               value={model.schedulerPolicy}
               onChange={(event) =>
@@ -123,12 +123,12 @@ export function VisualEditor({
                 })
               }
             >
-              <option value="fixed_priority">Fixed_Priority (prioridades fijas)</option>
-              <option value="edf">EDF (plazo como prioridad)</option>
+              <option value="fixed_priority">Fixed_Priority (fixed priorities)</option>
+              <option value="edf">EDF (deadline as priority)</option>
             </select>
           </label>
           <label className="field">
-            <span>Cambio de contexto (peor caso)</span>
+            <span>Context switch (worst case)</span>
             <input
               type="number"
               min="0"
@@ -146,12 +146,12 @@ export function VisualEditor({
       <section className="form-section">
         <div className="section-title">
           <div>
-            <h3>Tareas periódicas</h3>
+            <h3>Periodic tasks</h3>
             <p className="section-subtitle">
-              Cada tarea genera una transacción periódica, una operación{' '}
-              <code>Simple</code> y un servidor <code>Regular</code>.
+              Each task generates a periodic transaction, a{' '}
+              <code>Simple</code> operation, and a <code>Regular</code> server.
               {!isEdf &&
-                ' En Fixed_Priority, un número mayor indica mayor prioridad.'}
+                ' In Fixed_Priority, a larger number means higher priority.'}
             </p>
           </div>
           <div className="section-actions">
@@ -161,10 +161,10 @@ export function VisualEditor({
                 className="btn btn-secondary btn-small"
                 onClick={handleAssignRm}
                 disabled={model.tasks.length === 0}
-                title="Ordena por periodo: a menor periodo, mayor prioridad"
+                title="Sort by period: shorter period, higher priority"
               >
                 <Icon name="sparkles" size={15} />
-                Prioridades RM
+                RM priorities
               </button>
             )}
             <button
@@ -174,37 +174,37 @@ export function VisualEditor({
               data-testid="add-task-button"
             >
               <Icon name="plus" size={15} />
-              Añadir tarea
+              Add task
             </button>
           </div>
         </div>
 
         {model.tasks.length === 0 ? (
           <div className="inline-empty">
-            No hay tareas. Pulsa «Añadir tarea» para crear la primera.
+            No tasks yet. Click "Add task" to create the first one.
           </div>
         ) : (
           <div className="task-list">
             {model.tasks.map((task, index) => {
-              const label = task.name.trim() || `Tarea ${index + 1}`;
+              const label = task.name.trim() || `Task ${index + 1}`;
               return (
                 <div className="task-card" key={task.id} data-testid={`task-card-${index}`}>
                   <div className="task-card-head">
-                    <span className="task-index">Tarea {index + 1}</span>
+                    <span className="task-index">Task {index + 1}</span>
                     <span className="task-derived">{label}</span>
                     <button
                       type="button"
                       className="btn btn-ghost btn-icon btn-small"
                       onClick={() => handleDeleteTask(task.id)}
-                      aria-label={`Eliminar ${label}`}
-                      title="Eliminar tarea"
+                      aria-label={`Delete ${label}`}
+                      title="Delete task"
                     >
                       <Icon name="trash" size={15} />
                     </button>
                   </div>
                   <div className={`task-fields ${isEdf ? 'task-fields-edf' : ''}`}>
                     <label className="field">
-                      <span>Nombre</span>
+                      <span>Name</span>
                       <input
                         type="text"
                         value={task.name}
@@ -213,13 +213,13 @@ export function VisualEditor({
                         onChange={(event) =>
                           updateTask(task.id, { name: event.target.value })
                         }
-                        placeholder="tarea"
+                        placeholder="task"
                         data-testid={`task-name-${index}`}
                       />
                     </label>
                     <label className="field">
                       <span>
-                        Periodo <em>T</em>
+                        Period <em>T</em>
                       </span>
                       <input
                         type="number"
@@ -235,7 +235,7 @@ export function VisualEditor({
                     </label>
                     <label className="field">
                       <span>
-                        Ejecución <em>C</em>
+                        Execution <em>C</em>
                       </span>
                       <input
                         type="number"
@@ -251,7 +251,7 @@ export function VisualEditor({
                     </label>
                     <label className="field">
                       <span>
-                        Plazo <em>D</em>
+                        Deadline <em>D</em>
                       </span>
                       <input
                         type="number"
@@ -267,7 +267,7 @@ export function VisualEditor({
                     </label>
                     {!isEdf && (
                       <label className="field">
-                        <span>Prioridad</span>
+                        <span>Priority</span>
                         <input
                           type="number"
                           min="1"
@@ -292,7 +292,7 @@ export function VisualEditor({
         <div className="utilization-box">
           <div className="utilization-head">
             <span>
-              Utilización total <strong>U = Σ C/T</strong>
+              Total utilization <strong>U = Σ C/T</strong>
             </span>
             <span className={`utilization-value tone-${utilTone}`}>
               {Number.isFinite(utilization) ? `${utilization.toFixed(2)} %` : '—'}
@@ -304,7 +304,7 @@ export function VisualEditor({
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.min(100, Math.round(utilization || 0))}
-            aria-label="Utilización total del procesador"
+            aria-label="Total processor utilization"
           >
             <div
               className={`bar-fill bar-${utilTone}`}
@@ -317,7 +317,7 @@ export function VisualEditor({
           <div className="alert alert-danger" role="alert">
             <Icon name="alertOctagon" size={18} />
             <div>
-              <p className="alert-title">Corrige los campos del formulario</p>
+              <p className="alert-title">Fix the form fields</p>
               <ul className="alert-list">
                 {validation.errors.map((error) => (
                   <li key={error}>{error}</li>
@@ -330,7 +330,7 @@ export function VisualEditor({
           <div className="alert alert-warning">
             <Icon name="alertTriangle" size={18} />
             <div>
-              <p className="alert-title">Avisos</p>
+              <p className="alert-title">Warnings</p>
               <ul className="alert-list">
                 {validation.warnings.map((warning) => (
                   <li key={warning}>{warning}</li>
@@ -344,10 +344,10 @@ export function VisualEditor({
       <section className="form-section preview-section">
         <div className="section-title">
           <div>
-            <h3>Vista previa del modelo MAST</h3>
+            <h3>MAST model preview</h3>
             <p className="section-subtitle">
-              Este es el <code>.txt</code> que se ejecutará y que puedes llevar al
-              editor de texto libre.
+              This is the <code>.txt</code> that will run and that you can move to
+              the free-text editor.
             </p>
           </div>
           <div className="section-actions">
@@ -357,7 +357,7 @@ export function VisualEditor({
               onClick={onCopy}
             >
               <Icon name="copy" size={15} />
-              Copiar
+              Copy
             </button>
             <button
               type="button"
@@ -365,7 +365,7 @@ export function VisualEditor({
               onClick={onDownload}
             >
               <Icon name="download" size={15} />
-              Descargar .txt
+              Download .txt
             </button>
             <button
               type="button"
@@ -374,7 +374,7 @@ export function VisualEditor({
               data-testid="use-in-text-button"
             >
               <Icon name="arrowRight" size={15} />
-              Usar en editor de texto
+              Use in text editor
             </button>
             <button
               type="button"
@@ -384,12 +384,12 @@ export function VisualEditor({
               data-testid="visual-validate-button"
               title={
                 validation.valid
-                  ? 'Valida el modelo generado ejecutando parse'
-                  : 'Corrige los errores del formulario antes de validar'
+                  ? 'Validate the generated model by running parse'
+                  : 'Fix the form errors before validating'
               }
             >
               <Icon name={running ? 'loader' : 'shieldCheck'} size={15} className={running ? 'spin' : undefined} />
-              Validar con parse
+              Validate with parse
             </button>
           </div>
         </div>
@@ -403,7 +403,7 @@ export function VisualEditor({
             <Icon name={parseState.ok ? 'checkCircle' : 'alertOctagon'} size={18} />
             <div>
               <p className="alert-title">
-                {parseState.ok ? 'Modelo válido' : 'MAST ha rechazado el modelo'}
+                {parseState.ok ? 'Valid model' : 'MAST rejected the model'}
               </p>
               <p className="alert-text">{parseState.message}</p>
             </div>

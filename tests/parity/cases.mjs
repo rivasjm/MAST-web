@@ -1,4 +1,4 @@
-// Matriz de paridad WASM vs MAST nativo fijada en el spike.
+// Parity matrix WASM vs native MAST pinned in the spike.
 export const MODELS = [
   'e1',
   'e2',

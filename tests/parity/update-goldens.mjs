@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Regenera los golden tests a partir de un binario NATIVO de mast_analysis de
-// MAST 1.7.0.1 (mismo código fuente que third_party/mast). Uso:
-//   MAST_REF_BIN=/ruta/a/mast_analysis node tests/parity/update-goldens.mjs
+// Regenerates the golden tests from a NATIVE mast_analysis binary of
+// MAST 1.7.0.1 (same source code as third_party/mast). Usage:
+//   MAST_REF_BIN=/path/to/mast_analysis node tests/parity/update-goldens.mjs
 //
-// Los golden se guardan normalizados (solo Generation_Profile, Generation_Date
-// y Generation_Tool) y se ejecutan con el fichero copiado como model.txt para
-// que la línea "Parsing input file:" coincida con la ejecución WASM.
+// Goldens are stored normalized (only Generation_Profile, Generation_Date,
+// and Generation_Tool) and are run with the file copied as model.txt so that
+// the "Parsing input file:" line matches the WASM run.
 import { spawnSync } from 'node:child_process';
 import {
   copyFileSync,
@@ -26,11 +26,11 @@ const ROOT = path.resolve(HERE, '..', '..');
 const REF_BIN = process.env.MAST_REF_BIN;
 
 if (!REF_BIN) {
-  console.error('ERROR: define MAST_REF_BIN apuntando al binario nativo de mast_analysis.');
+  console.error('ERROR: set MAST_REF_BIN to the native mast_analysis binary.');
   process.exit(1);
 }
 if (!existsSync(REF_BIN)) {
-  console.error(`ERROR: no existe ${REF_BIN}`);
+  console.error(`ERROR: ${REF_BIN} does not exist`);
   process.exit(1);
 }
 
@@ -64,11 +64,11 @@ for (const testCase of ALL_CASES) {
       lines: normalized.split('\n').length - 1,
     });
     console.log(
-      `golden ${fileName} (exit ${result.status}, ${normalized.split('\n').length - 1} líneas)`,
+      `golden ${fileName} (exit ${result.status}, ${normalized.split('\n').length - 1} lines)`,
     );
   } catch (error) {
     failures += 1;
-    console.error(`FALLO generando ${testCase.model}/${testCase.tool}:`, error);
+    console.error(`FAILED generating ${testCase.model}/${testCase.tool}:`, error);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -76,7 +76,7 @@ for (const testCase of ALL_CASES) {
 
 writeFileSync(
   path.join(HERE, 'cases.json'),
-  JSON.stringify({ reference: 'MAST 1.7.0.1 (binario nativo)', cases: manifest }, null, 2) + '\n',
+  JSON.stringify({ reference: 'MAST 1.7.0.1 (native binary)', cases: manifest }, null, 2) + '\n',
 );
-console.log(`${manifest.length} goldens generados, ${failures} fallos.`);
+console.log(`${manifest.length} goldens generated, ${failures} failures.`);
 process.exit(failures === 0 ? 0 : 1);

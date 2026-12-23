@@ -1,131 +1,131 @@
-# Arquitectura de MAST-web
+# MAST-web architecture
 
-## Visión general
+## Overview
 
-MAST-web es una **aplicación de página única estática** pensada para GitHub Pages. No existe backend, API remota, cuentas ni telemetría. Todo el procesamiento ocurre en el navegador:
+MAST-web is a **static single-page application** designed for GitHub Pages. There is no backend, remote API, accounts, or telemetry. All processing happens in the browser:
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ Navegador                                                            │
+│ Browser                                                              │
 │                                                                      │
-│  React + TypeScript (hilo principal)                                 │
-│  ├─ Editor de texto (CodeMirror 6 + StreamLanguage MAST)             │
-│  ├─ Editor visual (formulario → generador de .txt MAST)              │
-│  ├─ Visor de resultados (parser + tablas + salida en bruto)          │
-│  ├─ Historial y preferencias (IndexedDB + localStorage)              │
-│  └─ MastRunner (cliente del worker, timeout y cancelación)           │
+│  React + TypeScript (main thread)                                    │
+│  ├─ Text editor (CodeMirror 6 + MAST StreamLanguage)                 │
+│  ├─ Visual editor (form → MAST .txt generator)                       │
+│  ├─ Results viewer (parser + tables + raw output)                    │
+│  ├─ History and preferences (IndexedDB + localStorage)               │
+│  └─ MastRunner (worker client, timeout, and cancellation)            │
 │                │ postMessage({model, tool, options})                 │
 │                ▼                                                     │
-│  Web Worker dedicado (mast.worker.ts)                                │
-│  ├─ fetch + WebAssembly.compile (módulo cacheado en el worker)       │
+│  Dedicated Web Worker (mast.worker.ts)                               │
+│  ├─ fetch + WebAssembly.compile (module cached in the worker)        │
 │  ├─ @bjorn3/browser_wasi_shim (WASI preview1)                        │
 │  ├─ PreopenDirectory(".", { "model.txt": File(model) })              │
-│  ├─ args: ["mast_analysis.wasm", tool, ...opciones, "model.txt"]     │
-│  └─ captura stdout/stderr y código de salida                         │
+│  ├─ args: ["mast_analysis.wasm", tool, ...options, "model.txt"]      │
+│  └─ capture stdout/stderr and exit code                              │
 │                │                                                     │
 │                ▼                                                     │
-│  mast_analysis.wasm  ← código Ada real de MAST 1.7.0.1               │
+│  mast_analysis.wasm  ← real Ada code of MAST 1.7.0.1                 │
 │                         (GNAT-LLVM 16.1.5, wasm32-wasip1,            │
-│                          rts-wasm-wasi-eh, pila de 16 MiB)           │
+│                          rts-wasm-wasi-eh, 16 MiB stack)             │
 │                                                                      │
-│  Service Worker (sw.js generado en el build)                         │
-│  └─ precache de HTML, JS/CSS, wasm, ejemplos e iconos                │
+│  Service Worker (sw.js generated at build time)                      │
+│  └─ precache HTML, JS/CSS, wasm, examples, and icons                 │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-## Por qué el motor es el Ada real de MAST
+## Why the engine is MAST's real Ada code
 
-El objetivo es que los resultados provengan del mismo código que la herramienta nativa, no de una reimplementación en TypeScript. El submódulo `third_party/mast` fija MAST en el commit `8267d1236136adce25557acfe4245dd5a70e697f`. El build:
+The goal is for results to come from the same code as the native tool, not from a TypeScript reimplementation. The `third_party/mast` submodule pins MAST at commit `8267d1236136adce25557acfe4245dd5a70e697f`. The build:
 
-1. copia el submódulo a `build/mast-src/` (nunca lo modifica);
-2. copia `wasm/mast_analysis_wasm.gpr` y los stubs de `wasm/stubs/` en `build/mast-src/mast_analysis/`;
-3. compila con GNAT-LLVM 16.1.5 y `gprbuild` 26.0.1 usando `--target=llvm --RTS=.../rts-wasm-wasi-eh`;
-4. enlaza con `--sysroot=.../share/wasi-sysroot`, `-resource-dir=.../lib/clang/21` (donde el paquete Linux incluye `libclang_rt.builtins.a`) y `-Wl,-z,stack-size=16777216`.
+1. copies the submodule to `build/mast-src/` (never modifies it);
+2. copies `wasm/mast_analysis_wasm.gpr` and the stubs in `wasm/stubs/` into `build/mast-src/mast_analysis/`;
+3. compiles with GNAT-LLVM 16.1.5 and `gprbuild` 26.0.1 using `--target=llvm --RTS=.../rts-wasm-wasi-eh`;
+4. links with `--sysroot=.../share/wasi-sysroot`, `-resource-dir=.../lib/clang/21` (where the Linux package includes `libclang_rt.builtins.a`), and `-Wl,-z,stack-size=16777216`.
 
-La pila de 16 MiB es imprescindible: con la pila por defecto el parser de MAST falla en `fgetc`. El binario resultante pesa ~7,2 MB.
+The 16 MiB stack is essential: with the default stack the MAST parser fails in `fgetc`. The resulting binary is ~7.2 MB.
 
-### Adaptaciones del código de MAST
+### MAST code adaptations
 
-Solo se sustituyen dos cuerpos Ada que usan construcciones no disponibles en el runtime WASI (`Ada.Numerics.Discrete_Random` y `select ... then abort`/`Ada.Numerics`):
+Only two Ada bodies are replaced because they use constructs unavailable in the WASI runtime (`Ada.Numerics.Discrete_Random` and `select ... then abort`/`Ada.Numerics`):
 
 - `Mast.Linear_Priority_Assignment_Tools.Simulated_Annealing` (`wasm/stubs/mast-linear_priority_assignment_tools.adb`)
 - `Mast.Linear_Scheduling_Parameters_Assignment_Tools.HOSPA` (`wasm/stubs/mast-linear_scheduling_parameters_assignment_tools.adb`)
 
-Los stubs lanzan `Program_Error` con un mensaje explícito si se invocan. Las herramientas asociadas no se ofrecen en la interfaz web. El resto del análisis (parser, `default`, `classic_rm`, `non_preemptive_rm`, `edf_monoprocessor`, `offset_based_approx`, `holistic`, etc.) es código MAST sin modificar.
+The stubs raise `Program_Error` with an explicit message if invoked. The associated tools are not offered in the web interface. The rest of the analysis (parser, `default`, `classic_rm`, `non_preemptive_rm`, `edf_monoprocessor`, `offset_based_approx`, `holistic`, etc.) is unmodified MAST code.
 
-La entrada XML de MAST (`mast_xml_convert`) requiere lanzar un proceso externo, algo que no es posible en el sandbox WASI; por eso la aplicación trabaja con el formato texto `.txt`.
+MAST's XML input (`mast_xml_convert`) requires spawning an external process, which is not possible in the WASI sandbox; therefore the application works with the `.txt` text format.
 
-## Flujo de una ejecución
+## Execution flow
 
-1. La UI obtiene el texto del modelo: contenido del editor de texto o `.txt` generado por el editor visual (con validación previa del formulario).
-2. Se construyen las opciones: `-v`, `-c`, `-s` según las casillas (solo si la herramienta no es `parse`). **Las opciones van antes del fichero de entrada** porque el parser de argumentos de `mast_analysis` interpreta el último argumento como fichero de entrada.
-3. `MastRunner` crea (o reutiliza) el worker y envía `{id, wasmUrl, model, tool, options}`. El worker descarga y compila el `.wasm` una sola vez y lo cachea en memoria.
-4. En el worker se crea un sistema de ficheros virtual nuevo por ejecución con `model.txt`, stdin vacío y `ConsoleStdout` para stdout/stderr. El entorno es `TZ=CET`. `wasi.start(instance)` devuelve el código de salida.
-5. El worker devuelve `{exitCode, stdout, stderr, durationMs, error}`. La UI interpreta la salida con `parseMastOutput` y guarda la ejecución en IndexedDB.
-6. Si el usuario cancela o vence el tiempo máximo, el hilo principal **termina el worker** (`worker.terminate()`) y resuelve la ejecución con estado `CANCELLED` o `TIMEOUT`. El siguiente análisis crea un worker nuevo.
+1. The UI obtains the model text: text editor content or `.txt` generated by the visual editor (after form validation).
+2. Options are built: `-v`, `-c`, `-s` according to the checkboxes (only if the tool is not `parse`). **Options go before the input file** because `mast_analysis`'s argument parser treats the last argument as the input file.
+3. `MastRunner` creates (or reuses) the worker and sends `{id, wasmUrl, model, tool, options}`. The worker downloads and compiles the `.wasm` once and caches it in memory.
+4. In the worker, a fresh virtual filesystem is created per run with `model.txt`, empty stdin, and `ConsoleStdout` for stdout/stderr. The environment is `TZ=CET`. `wasi.start(instance)` returns the exit code.
+5. The worker returns `{exitCode, stdout, stderr, durationMs, error}`. The UI parses the output with `parseMastOutput` and saves the run in IndexedDB.
+6. If the user cancels or the maximum time expires, the main thread **terminates the worker** (`worker.terminate()`) and resolves the run with status `CANCELLED` or `TIMEOUT`. The next analysis creates a new worker.
 
-Detalle importante: MAST devuelve código de salida `0` tanto para `DONE` como para `NOT-SCHEDULABLE`; el estado real se deduce de la línea `Final analysis status:` y de los mensajes de la salida. Los errores de restricción y de sintaxis sí devuelven código distinto de cero.
+Important detail: MAST returns exit code `0` for both `DONE` and `NOT-SCHEDULABLE`; the actual status is inferred from the `Final analysis status:` line and output messages. Restriction and syntax errors return a non-zero code.
 
-## Interpretación de resultados (`web/src/lib/mastOutput.ts`)
+## Result interpretation (`web/src/lib/mastOutput.ts`)
 
-La salida de MAST tiene tres partes:
+MAST output has three parts:
 
-1. **Cabecera legible**: versión, fichero de entrada, mensajes de consistencia, avisos, restricciones no cumplidas, etc.
-2. **Bloque de resultados** opcional con el formato propio de MAST (`Real_Time_Situation (...)`, `Transaction (...)`, `Processing_Resource (...)`).
-3. **Línea final** `Final analysis status: ...`.
+1. **Readable header**: version, input file, consistency messages, warnings, restrictions not met, etc.
+2. **Optional results block** in MAST's own format (`Real_Time_Situation (...)`, `Transaction (...)`, `Processing_Resource (...)`).
+3. **Final line** `Final analysis status: ...`.
 
-El parser:
+The parser:
 
-- extrae la versión y el estado final; detecta `The system is schedulable` / `Timing requirements not met`;
-- reconoce errores de sintaxis (`Error at line N Col: C...`) para mostrar línea y columna;
-- reconoce `Restriction Not Met`, `Tool Failure exception` y errores internos;
-- tokeniza el bloque de resultados con un pequeño parser recursivo de listas y registros `clave => valor` (números, cadenas, porcentajes, identificadores);
-- clasifica los elementos en transacciones (`Timing_Result`, `Slack`, extras), recursos (`Utilization`, `Slack`, extras) y sistema (`Slack`, metadatos);
-- si el bloque no se puede interpretar, activa `resultsParseFailed` y la UI mantiene la salida en bruto como respaldo.
+- extracts the version and final status; detects `The system is schedulable` / `Timing requirements not met`;
+- recognizes syntax errors (`Error at line N Col: C...`) to show line and column;
+- recognizes `Restriction Not Met`, `Tool Failure exception`, and internal errors;
+- tokenizes the results block with a small recursive parser for lists and `key => value` records (numbers, strings, percentages, identifiers);
+- classifies elements into transactions (`Timing_Result`, `Slack`, extras), resources (`Utilization`, `Slack`, extras), and system (`Slack`, metadata);
+- if the block cannot be parsed, sets `resultsParseFailed` and the UI keeps the raw output as a fallback.
 
-La salida en bruto (`stdout`, `stderr`) se conserva siempre en el registro de ejecución y se puede copiar o descargar.
+Raw output (`stdout`, `stderr`) is always preserved in the run record and can be copied or downloaded.
 
-## Módulos web
+## Web modules
 
-| Fichero | Responsabilidad |
+| File | Responsibility |
 | --- | --- |
-| `web/src/App.tsx` | Estado principal, preferencias, borrador, historial, acciones de ejecución/validación, vistas editor/historial |
-| `web/src/components/Header.tsx`, `Footer.tsx` | Cabecera con navegación, estado de conexión y tema; pie con atribución |
-| `web/src/components/TextEditor.tsx` | CodeMirror 6, lenguaje MAST por `StreamLanguage`, resaltado, drag & drop, abrir/descargar |
-| `web/src/components/VisualEditor.tsx` | Formulario monoprocesador, tareas, utilización, vista previa y validación |
-| `web/src/lib/mastModel.ts` | Tipos del modelo visual, validación, generador de `.txt` MAST, prioridades RM |
-| `web/src/components/ResultsPanel.tsx` | Resumen estructurado, tablas, avisos, salida en bruto, copia/exportación |
-| `web/src/components/HistoryPanel.tsx` | Ejecuciones y modelos guardados, exportar/importar historial |
-| `web/src/lib/mastOutput.ts` | Parser de salida MAST y utilidades de formato |
-| `web/src/lib/mastRunner.ts` | Cliente del worker: promesas por id, timeout, cancelación y terminación |
-| `web/src/worker/mast.worker.ts` | Ejecución WASI/WASM con `@bjorn3/browser_wasi_shim` |
-| `web/src/lib/storage.ts` | IndexedDB (`runs`, `models`) con respaldo en localStorage; preferencias y borrador |
-| `web/src/lib/tools.ts` | Catálogo de herramientas, opciones y timeouts |
-| `web/vite.config.ts` | Base `/MAST-web/`, plugin que genera `sw.js` con la lista exacta de artefactos y hash de versión |
+| `web/src/App.tsx` | Main state, preferences, draft, history, run/validate actions, editor/history views |
+| `web/src/components/Header.tsx`, `Footer.tsx` | Header with navigation, connection status, and theme; footer with attribution |
+| `web/src/components/TextEditor.tsx` | CodeMirror 6, MAST language via `StreamLanguage`, highlighting, drag & drop, open/download |
+| `web/src/components/VisualEditor.tsx` | Single-processor form, tasks, utilization, preview, and validation |
+| `web/src/lib/mastModel.ts` | Visual model types, validation, MAST `.txt` generator, RM priorities |
+| `web/src/components/ResultsPanel.tsx` | Structured summary, tables, warnings, raw output, copy/export |
+| `web/src/components/HistoryPanel.tsx` | Saved runs and models, export/import history |
+| `web/src/lib/mastOutput.ts` | MAST output parser and formatting utilities |
+| `web/src/lib/mastRunner.ts` | Worker client: promise per id, timeout, cancellation, and termination |
+| `web/src/worker/mast.worker.ts` | WASI/WASM execution with `@bjorn3/browser_wasi_shim` |
+| `web/src/lib/storage.ts` | IndexedDB (`runs`, `models`) with localStorage fallback; preferences and draft |
+| `web/src/lib/tools.ts` | Tool catalog, options, and timeouts |
+| `web/vite.config.ts` | Base `/MAST-web/`, plugin that generates `sw.js` with the exact artifact list and version hash |
 
-## Persistencia
+## Persistence
 
-- **IndexedDB `mast-web` (versión 1)**:
-  - `runs` (clave `id`): `createdAt`, `modelName`, `modelContent`, `tool`, `options`, `timeoutMs`, `kind` (`analysis`/`validate`), `outcome` (`exitCode`, `stdout`, `stderr`, `durationMs`, `error`, `failure`). Se conservan como máximo las 100 ejecuciones más recientes.
-  - `models` (clave `id`): `name`, `content`, `source` (`texto`/`visual`/`ejemplo`), `createdAt`, `updatedAt`. El `id` se deriva del nombre normalizado para actualizar al re-guardar.
-- **localStorage**: `mast-web.prefs` (herramienta, opciones, timeout, tema) y `mast-web.draft` (pestaña activa, nombre, texto y estado del editor visual), con debounce de 400 ms.
-- Si IndexedDB falla o no está disponible, se usa localStorage como respaldo (`mast-web.fallback.*`).
-- La importación de historial valida la estructura mínima y hace *upsert* por `id`; la exportación genera `{app:"MAST-web", version:1, exportedAt, runs, models}`.
+- **IndexedDB `mast-web` (version 1)**:
+  - `runs` (key `id`): `createdAt`, `modelName`, `modelContent`, `tool`, `options`, `timeoutMs`, `kind` (`analysis`/`validate`), `outcome` (`exitCode`, `stdout`, `stderr`, `durationMs`, `error`, `failure`). At most the 100 most recent runs are kept.
+  - `models` (key `id`): `name`, `content`, `source` (`text`/`visual`/`example`), `createdAt`, `updatedAt`. The `id` is derived from the normalized name so re-saving updates the entry.
+- **localStorage**: `mast-web.prefs` (tool, options, timeout, theme) and `mast-web.draft` (active tab, name, text, and visual editor state), with a 400 ms debounce.
+- If IndexedDB fails or is unavailable, localStorage is used as a fallback (`mast-web.fallback.*`).
+- History import validates the minimum structure and upserts by `id`; export produces `{app:"MAST-web", version:1, exportedAt, runs, models}`.
 
-## PWA y funcionamiento offline
+## PWA and offline operation
 
-No se usa un plugin de PWA externo: un plugin de Vite (`serviceWorkerPlugin`) recorre `web/dist` en `closeBundle`, calcula un hash corto con nombres y tamaños de todos los ficheros y escribe `dist/sw.js` con:
+No external PWA plugin is used: a Vite plugin (`serviceWorkerPlugin`) walks `web/dist` in `closeBundle`, computes a short hash from the names and sizes of all files, and writes `dist/sw.js` with:
 
-- `PRECACHE`: `./` y todos los ficheros del build (HTML, JS/CSS con hash, `mast_analysis.wasm`, `manifest.webmanifest`, iconos y los 8 ejemplos + `index.json`);
+- `PRECACHE`: `./` and every build file (HTML, hashed JS/CSS, `mast_analysis.wasm`, `manifest.webmanifest`, icons, and the 8 examples + `index.json`);
 - `install`: `cache.addAll(PRECACHE)` + `skipWaiting()`;
-- `activate`: borra cachés antiguas `mast-web-*` + `clients.claim()`;
-- `fetch`: cache-first para recursos del mismo origen; navegación con red primero y fallback a `index.html` en caché; los aciertos de red se añaden a la caché en tiempo de ejecución.
+- `activate`: deletes old `mast-web-*` caches + `clients.claim()`;
+- `fetch`: cache-first for same-origin assets; network-first navigation with fallback to cached `index.html`; successful network responses are added to the cache at runtime.
 
-El service worker se registra solo en producción (`import.meta.env.PROD`) con la ruta `${BASE_URL}sw.js`. El `manifest.webmanifest` define iconos de 192/512 px, uno *maskable*, `display: standalone` y `start_url: "./"`.
+The service worker is registered only in production (`import.meta.env.PROD`) with the `${BASE_URL}sw.js` path. The `manifest.webmanifest` defines 192/512 px icons, a maskable icon, `display: standalone`, and `start_url: "./"`.
 
-## Seguridad y privacidad
+## Security and privacy
 
-- El modelo y los resultados no salen del navegador; no hay `fetch` a dominios de terceros en ejecución (solo el propio servidor estático).
-- El WASM se ejecuta en un Web Worker con WASI en memoria; no tiene acceso a red ni al sistema de ficheros real.
-- `@bjorn3/browser_wasi_shim` se fija en la versión exacta `0.4.2` y se configura con `debug: false` para no volcar trazas de la librería en la consola.
-- No hay secretos ni tokens en el repositorio; el workflow usa el `GITHUB_TOKEN` implícito.
+- The model and results never leave the browser; there are no runtime `fetch` calls to third-party domains (only the static host itself).
+- WASM runs in a Web Worker with in-memory WASI; it has no network or real filesystem access.
+- `@bjorn3/browser_wasi_shim` is pinned to exact version `0.4.2` and configured with `debug: false` to avoid library traces in the console.
+- There are no secrets or tokens in the repository; the workflow uses the implicit `GITHUB_TOKEN`.

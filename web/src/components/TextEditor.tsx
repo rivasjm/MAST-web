@@ -149,7 +149,7 @@ export function TextEditor({
           syntaxHighlighting(mastHighlight),
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({
-            'aria-label': 'Editor de texto del modelo MAST',
+            'aria-label': 'MAST model text editor',
             spellcheck: 'false',
             autocapitalize: 'off',
           }),
@@ -167,7 +167,7 @@ export function TextEditor({
       view.destroy();
       viewRef.current = null;
     };
-    // El editor se crea una sola vez; los cambios externos se sincronizan abajo.
+    // The editor is created once; external changes are synced below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -229,17 +229,17 @@ export function TextEditor({
             type="button"
             className="btn btn-secondary btn-small"
             onClick={() => fileInputRef.current?.click()}
-            title="Abrir un modelo MAST desde un fichero .txt"
+            title="Open a MAST model from a .txt file"
           >
             <Icon name="folderOpen" size={16} />
-            Abrir .txt
+            Open .txt
           </button>
           <input
             ref={fileInputRef}
             type="file"
             accept=".txt,.mast,.mst,text/plain"
             className="visually-hidden"
-            aria-label="Abrir fichero de modelo MAST"
+            aria-label="Open MAST model file"
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (file) onOpenFile(file);
@@ -250,37 +250,37 @@ export function TextEditor({
             type="button"
             className="btn btn-secondary btn-small"
             onClick={onDownload}
-            title="Descargar el contenido actual como .txt"
+            title="Download the current content as .txt"
           >
             <Icon name="download" size={16} />
-            Descargar .txt
+            Download .txt
           </button>
           <button
             type="button"
             className="btn btn-ghost btn-small"
             onClick={onNewModel}
-            title="Reiniciar con una plantilla monoprocesador válida"
+            title="Reset with a valid single-processor template"
           >
             <Icon name="fileText" size={16} />
-            Nueva plantilla
+            New template
           </button>
         </div>
-        <span className="editor-hint">Arrastra un .txt o pega aquí tu modelo</span>
+        <span className="editor-hint">Drag a .txt here or paste your model</span>
       </div>
       <div className="editor-shell" data-testid="codemirror-shell">
         <div ref={containerRef} className="codemirror-host" />
         {dragging && (
           <div className="drop-overlay">
             <Icon name="upload" size={30} />
-            <span>Suelta el fichero .txt para cargarlo en el editor</span>
+            <span>Drop the .txt file to load it into the editor</span>
           </div>
         )}
       </div>
       <div className="editor-status">
         <span>
-          {stats.lines} líneas · {stats.chars} caracteres
+          {stats.lines} lines · {stats.chars} characters
         </span>
-        <span>Formato MAST · texto plano</span>
+        <span>MAST format · plain text</span>
       </div>
     </div>
   );

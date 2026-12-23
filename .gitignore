@@ -1,4 +1,4 @@
-# Dependencias y artefactos de build
+# Dependencies and build artifacts
 node_modules/
 web/node_modules/
 web/dist/
@@ -7,11 +7,11 @@ web/playwright-report/
 web/blob-report/
 build/
 
-# Artefactos generados por scripts (se reconstruyen en CI)
+# Script-generated artifacts (rebuilt in CI)
 web/public/mast_analysis.wasm
 web/public/examples/
 
-# Sistema / editor / logs
+# OS / editor / logs
 .DS_Store
 *.log
 *.tmp

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Ejecuta todos los casos de paridad con el .wasm bajo Node/WASI y compara la
-// salida normalizada y el código de salida con los golden tests de MAST nativo.
+// Runs all parity cases with the .wasm under Node/WASI and compares the
+// normalized output and exit code against the native MAST golden tests.
 import { spawnSync } from 'node:child_process';
 import {
   copyFileSync,
@@ -26,7 +26,7 @@ const wasmCandidates = [
 const WASM = wasmCandidates.find((candidate) => existsSync(candidate));
 if (!WASM) {
   console.error(
-    'ERROR: no se encontró mast_analysis.wasm. Ejecuta antes scripts/build-wasm.sh.',
+    'ERROR: mast_analysis.wasm not found. Run scripts/build-wasm.sh first.',
   );
   process.exit(1);
 }
@@ -68,7 +68,7 @@ for (const testCase of cases) {
     } else {
       failures += 1;
       console.error(
-        `FAIL ${testCase.model} / ${testCase.tool} (exit ${result.status}, esperado ${testCase.exitCode})`,
+        `FAIL ${testCase.model} / ${testCase.tool} (exit ${result.status}, expected ${testCase.exitCode})`,
       );
       if (!outputOk) {
         const expectedLines = expected.split('\n');
@@ -77,9 +77,9 @@ for (const testCase of cases) {
         let shown = 0;
         for (let i = 0; i < max && shown < 8; i += 1) {
           if (expectedLines[i] !== actualLines[i]) {
-            console.error(`  línea ${i + 1}:`);
-            console.error(`    esperado: ${expectedLines[i] ?? '<EOF>'}`);
-            console.error(`    obtenido: ${actualLines[i] ?? '<EOF>'}`);
+            console.error(`  line ${i + 1}:`);
+            console.error(`    expected: ${expectedLines[i] ?? '<EOF>'}`);
+            console.error(`    actual:   ${actualLines[i] ?? '<EOF>'}`);
             shown += 1;
           }
         }
@@ -94,5 +94,5 @@ for (const testCase of cases) {
   }
 }
 
-console.log(`\nParidad: ${passed}/${cases.length} casos correctos, ${failures} fallos.`);
+console.log(`\nParity: ${passed}/${cases.length} cases passed, ${failures} failures.`);
 process.exit(failures === 0 ? 0 : 1);

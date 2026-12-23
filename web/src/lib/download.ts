@@ -22,7 +22,7 @@ export async function copyToClipboard(text: string): Promise<boolean> {
       return true;
     }
   } catch {
-    // Probar el método clásico.
+    // Fall back to the legacy method.
   }
   try {
     const textarea = document.createElement('textarea');
@@ -44,7 +44,7 @@ export function readFileAsText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(reader.error ?? new Error('No se pudo leer el fichero'));
+    reader.onerror = () => reject(reader.error ?? new Error('Could not read the file'));
     reader.readAsText(file);
   });
 }
