@@ -58,7 +58,51 @@ const EXAMPLES = [
     description: 'Model with aperiodic events and fixed priorities for comparing analysis tools.',
     tools: ['classic_rm', 'non_preemptive_rm', 'default', 'offset_based_approx', 'holistic'],
   },
+  {
+    id: 'example_5_2_4_1',
+    title: 'example_5_2_4_1 · Assignment with shared resources',
+    description:
+      'Six periodic fixed-priority transactions sharing resources; a good model for priority assignment with classic_rm (annealing) or holistic.',
+    tools: ['classic_rm', 'default', 'holistic'],
+  },
+  {
+    id: 'example_5_3_5_2',
+    title: 'example_5_3_5_2 · Assignment with sporadic loads',
+    description:
+      'Fixed-priority processors with periodic and sporadic transactions and interrupt servers; suitable for holistic assignment (HOSPA).',
+    tools: ['holistic', 'default'],
+  },
 ];
+
+function deriveMetadata(content) {
+  const countMatches = (re) => (content.match(re) || []).length;
+  const fixedPolicies = countMatches(/(?:Fixed_Priority|Non_Preemptible_FP)_policy/gi);
+  const edfPolicies = countMatches(/EDF_Policy/gi);
+  const scheduler = edfPolicies > 0 && fixedPolicies > 0
+    ? 'mixed'
+    : edfPolicies > 0
+      ? 'edf'
+      : fixedPolicies > 0
+        ? 'fixed_priority'
+        : 'unknown';
+  const processors = Math.max(1, countMatches(/\bProcessing_Resource\s*\(/gi));
+  const transactions = countMatches(/\bTransaction\s*\(/gi);
+  const assignableServers = countMatches(/Preassigned\s*=>\s*(?:NO|No|no|FALSE|false)/g);
+  const tags = [];
+  if (scheduler === 'edf') tags.push('EDF');
+  else if (scheduler === 'fixed_priority') tags.push('fixed-priority');
+  else if (scheduler === 'mixed') tags.push('mixed-policy');
+  tags.push(processors > 1 ? 'multi-processor' : 'single-processor');
+  if (assignableServers > 0) tags.push('assignment-friendly');
+  return {
+    scheduler,
+    processors,
+    transactions,
+    assignableServers,
+    assignmentRecommended: assignableServers > 0,
+    tags,
+  };
+}
 
 if (!existsSync(SRC)) {
   console.error(`ERROR: ${SRC} does not exist. Run: git submodule update --init --recursive`);
@@ -83,6 +127,7 @@ for (const example of EXAMPLES) {
     title: example.title,
     description: example.description,
     tools: example.tools,
+    ...deriveMetadata(content),
     lines: content.split('\n').length,
     bytes: statSync(source).size,
   });

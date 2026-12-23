@@ -16,6 +16,12 @@ export interface VisualTask {
   execution: string;
   deadline: string;
   priority: string;
+  /**
+   * Fixed-priority models only: true keeps the given priority
+   * (Preassigned => YES); false lets MAST assign it (Preassigned => NO).
+   * Missing values are treated as true for backward compatibility with old drafts.
+   */
+  preassigned?: boolean;
 }
 
 export interface VisualModel {
@@ -58,6 +64,7 @@ export function createVisualTask(overrides: Partial<VisualTask> = {}): VisualTas
     execution: '2',
     deadline: '20',
     priority: '1',
+    preassigned: true,
     ...overrides,
   };
 }
@@ -232,6 +239,16 @@ export function validateVisualModel(model: VisualModel): VisualValidation {
     }
   }
 
+  if (
+    model.schedulerPolicy === 'fixed_priority' &&
+    model.tasks.length > 0 &&
+    model.tasks.every((task) => task.preassigned !== false)
+  ) {
+    warnings.push(
+      'All tasks are Fixed (Preassigned => YES). Priority assignment (-p) will not change their priorities; set at least one task to "Let MAST assign" if you want MAST to assign it.',
+    );
+  }
+
   const utilization = computeUtilization(model);
   if (utilization > 100) {
     warnings.push(
@@ -329,13 +346,14 @@ Model (
     } else {
       const priority = parseNumber(task.priority);
       const p = Number.isInteger(priority) ? priority : 1;
+      const preassigned = task.preassigned === false ? 'NO' : 'YES';
       blocks.push(`Scheduling_Server (
    Type => Regular,
    Name => ${name}_server,
    Server_Sched_Parameters =>
       ( Type => Fixed_Priority_Policy,
         The_Priority => ${p},
-        Preassigned => YES),
+        Preassigned => ${preassigned}),
    Scheduler => ${scheduler});`);
     }
   }

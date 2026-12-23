@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vitest/config';
@@ -35,8 +35,14 @@ function serviceWorkerPlugin(): Plugin {
 
       const hash = createHash('sha256');
       for (const file of files) {
+        const bytes = readFileSync(join(outDir, file));
+        // Hash the file contents (and path length) so same-size edits still
+        // produce a new service worker version and deploy correctly.
         hash.update(file);
-        hash.update(String(statSync(join(outDir, file)).size));
+        hash.update('\0');
+        hash.update(String(bytes.length));
+        hash.update('\0');
+        hash.update(bytes);
       }
       const version = hash.digest('hex').slice(0, 12);
 

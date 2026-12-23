@@ -748,6 +748,114 @@ export interface AssignedParameter {
   policy: string;
   priority?: string;
   deadline?: string;
+  preassigned?: string;
+  scheduler?: string;
+}
+
+/**
+ * Extracts balanced parenthesized blocks introduced by a MAST keyword (for
+ * example Scheduling_Server or Transaction). Comments (--) and quoted strings
+ * are ignored while scanning parentheses.
+ */
+export function extractParenBlock(text: string, openIndex: number): string | undefined {
+  if (openIndex < 0) return undefined;
+  let depth = 0;
+  let inString = false;
+  for (let i = openIndex; i < text.length; i += 1) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inString) {
+      if (ch === '\\') {
+        i += 1;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '-' && next === '-') {
+      const newline = text.indexOf('\n', i);
+      if (newline < 0) break;
+      i = newline - 1;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        return text.slice(openIndex, i + 1);
+      }
+    }
+  }
+  return undefined;
+}
+
+export function extractMastBlocks(text: string, keyword: string): string[] {
+  const blocks: string[] = [];
+  const re = new RegExp(`\\b${keyword}\\s*\\(`, 'g');
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    const openIndex = text.indexOf('(', match.index);
+    const block = extractParenBlock(text, openIndex);
+    if (!block) break;
+    blocks.push(block);
+    re.lastIndex = openIndex + block.length;
+  }
+  return blocks;
+}
+
+function cleanMastValue(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const cleaned = value.trim().replace(/[;,]$/, '').trim();
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function parseServerBlock(block: string): AssignedParameter | null {
+  const name = cleanMastValue(
+    /(?:^|[\s,(])Name\s*=>\s*([^,\n\)]+)/i.exec(block)?.[1],
+  );
+  if (!name) return null;
+  // Look inside Server_Sched_Parameters when present so we do not confuse a
+  // server-level Type (Regular, Fixed_Priority) with the scheduling policy.
+  const paramsIndex = block.search(/Server_Sched_Parameters\s*=>/i);
+  let paramsBlock = block;
+  if (paramsIndex >= 0) {
+    const openIndex = block.indexOf('(', paramsIndex);
+    paramsBlock = extractParenBlock(block, openIndex) ?? block.slice(paramsIndex);
+  }
+  const policyMatch = /Type\s*=>\s*([A-Za-z0-9_]+_Policy)\b/i.exec(paramsBlock);
+  if (!policyMatch) return null;
+  const policy = policyMatch[1];
+  const priority = cleanMastValue(
+    /The_Priority\s*=>\s*([^,\n\)]+)/i.exec(paramsBlock)?.[1],
+  );
+  const deadline = cleanMastValue(
+    /Deadline\s*=>\s*([^,\n\)]+)/i.exec(paramsBlock)?.[1],
+  );
+  const preassigned = cleanMastValue(
+    /Preassigned\s*=>\s*(YES|NO|TRUE|FALSE)/i.exec(paramsBlock)?.[1],
+  );
+  const scheduler = cleanMastValue(
+    /(?:Scheduler|Server_Processing_Resource)\s*=>\s*([^,\n\)]+)/i.exec(
+      block,
+    )?.[1],
+  );
+  return { name, policy, priority, deadline, preassigned, scheduler };
+}
+
+/**
+ * Extracts the scheduling parameters of every Scheduling_Server in a MAST
+ * model (original or the normalized model dumped with -d).
+ */
+export function parseModelServers(text: string): AssignedParameter[] {
+  const result: AssignedParameter[] = [];
+  for (const block of extractMastBlocks(text, 'Scheduling_Server')) {
+    const parsed = parseServerBlock(block);
+    if (parsed) result.push(parsed);
+  }
+  return result;
 }
 
 /**
@@ -755,21 +863,93 @@ export interface AssignedParameter {
  * description produced with `-d`.
  */
 export function parseAssignedModel(text: string): AssignedParameter[] {
-  const result: AssignedParameter[] = [];
-  const blockRe =
-    /Scheduling_Server\s*\(([\s\S]*?)\n\s*Scheduler\s*=>/g;
-  let match: RegExpExecArray | null;
-  while ((match = blockRe.exec(text)) !== null) {
-    const block = match[1];
-    const name = /(?:^|\n)\s*Name\s*=>\s*([^,\n]+)/.exec(block)?.[1]?.trim();
-    const policyMatch = /Type\s*=>\s*(Fixed_Priority_Policy|EDF_Policy)/.exec(block);
-    if (!name || !policyMatch) continue;
-    const policy = policyMatch[1];
-    const priority = /The_Priority\s*=>\s*([^,\n)]+)/.exec(block)?.[1]?.trim();
-    const deadline = /Deadline\s*=>\s*([^,\n)]+)/.exec(block)?.[1]?.trim();
-    result.push({ name, policy, priority, deadline });
+  return parseModelServers(text);
+}
+
+function normalizeParamValue(value: string | undefined): string {
+  if (value === undefined) return '';
+  const trimmed = value.trim();
+  const numeric = Number(trimmed.replace(',', '.'));
+  if (trimmed !== '' && Number.isFinite(numeric)) {
+    return String(numeric);
   }
-  return result;
+  return trimmed.toUpperCase();
+}
+
+export type ParameterField = 'policy' | 'priority' | 'deadline' | 'preassigned';
+
+export interface ParameterChange {
+  field: ParameterField;
+  before: string;
+  after: string;
+}
+
+export interface ParameterDiffRow {
+  server: string;
+  before?: AssignedParameter;
+  after?: AssignedParameter;
+  changes: ParameterChange[];
+  changed: boolean;
+}
+
+export interface ParameterDiff {
+  rows: ParameterDiffRow[];
+  hasChanges: boolean;
+  /** True when both before and after contained at least one server. */
+  compared: boolean;
+}
+
+const DIFF_FIELDS: ParameterField[] = [
+  'policy',
+  'priority',
+  'deadline',
+  'preassigned',
+];
+
+/**
+ * Compares scheduling parameters before and after an assignment run.
+ * Servers are matched by name; numeric values are compared numerically so
+ * formatting differences (60 vs 60.00) are not reported as changes.
+ */
+export function diffServerParameters(
+  before: AssignedParameter[],
+  after: AssignedParameter[],
+): ParameterDiff {
+  const beforeByName = new Map(before.map((item) => [item.name, item]));
+  const afterByName = new Map(after.map((item) => [item.name, item]));
+  const names: string[] = [];
+  for (const item of before) names.push(item.name);
+  for (const item of after) {
+    if (!beforeByName.has(item.name)) names.push(item.name);
+  }
+  const rows: ParameterDiffRow[] = names.map((name) => {
+    const beforeItem = beforeByName.get(name);
+    const afterItem = afterByName.get(name);
+    const changes: ParameterChange[] = [];
+    for (const field of DIFF_FIELDS) {
+      const beforeValue = beforeItem?.[field];
+      const afterValue = afterItem?.[field];
+      if (normalizeParamValue(beforeValue) !== normalizeParamValue(afterValue)) {
+        changes.push({
+          field,
+          before: beforeValue ?? '—',
+          after: afterValue ?? '—',
+        });
+      }
+    }
+    return {
+      server: name,
+      before: beforeItem,
+      after: afterItem,
+      changes,
+      changed: changes.length > 0,
+    };
+  });
+  return {
+    rows,
+    hasChanges: rows.some((row) => row.changed),
+    compared: before.length > 0 && after.length > 0,
+  };
 }
 
 export function extractRestrictionId(message: string | undefined): string | null {

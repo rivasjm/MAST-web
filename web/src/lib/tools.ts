@@ -1,5 +1,6 @@
 export interface ToolInfo {
   id: string;
+  /** Human-friendly label shown in selectors and summaries. */
   name: string;
   summary: string;
   description: string;
@@ -9,14 +10,14 @@ export interface ToolInfo {
 export const TOOLS: ToolInfo[] = [
   {
     id: 'default',
-    name: 'default',
+    name: 'Automatic analysis',
     summary: 'Default analysis',
     description:
-      'Automatically selects the appropriate analysis for the model (EDF, fixed priorities, servers, etc.). It is the safest option to start with.',
+      'Automatically selects the appropriate analysis for the model (EDF, fixed priorities, servers, etc.). It is the safest option to start with. Automatic selection may choose tools that are not exposed in this UI (for example offset_based_slanted).',
   },
   {
     id: 'classic_rm',
-    name: 'classic_rm',
+    name: 'Classic Rate Monotonic',
     summary: 'Classic Rate Monotonic',
     description:
       'Rate Monotonic analysis for periodic tasks with fixed priorities.',
@@ -25,7 +26,7 @@ export const TOOLS: ToolInfo[] = [
   },
   {
     id: 'non_preemptive_rm',
-    name: 'non_preemptive_rm',
+    name: 'Non-preemptive RM',
     summary: 'Non-preemptive RM',
     description:
       'Non-preemptive Rate Monotonic analysis for fixed priorities.',
@@ -34,7 +35,7 @@ export const TOOLS: ToolInfo[] = [
   },
   {
     id: 'edf_monoprocessor',
-    name: 'edf_monoprocessor',
+    name: 'Single-processor EDF',
     summary: 'Single-processor EDF',
     description:
       'EDF analysis for a single processor with EDF_Policy servers.',
@@ -42,44 +43,110 @@ export const TOOLS: ToolInfo[] = [
   },
   {
     id: 'offset_based_approx',
-    name: 'offset_based_approx',
+    name: 'Approximate offset-based',
     summary: 'Approximate offset-based',
     description:
       'Approximate offset-based analysis for single-processor or distributed systems.',
   },
   {
     id: 'holistic',
-    name: 'holistic',
+    name: 'Holistic',
     summary: 'Holistic',
     description:
       'Holistic analysis for distributed and single-processor systems with fixed priorities or EDF.',
   },
   {
     id: 'parse',
-    name: 'parse',
+    name: 'Validate syntax only',
     summary: 'Validate syntax (parse)',
     description:
       'Only reads and validates the MAST model; it does not run any timing analysis.',
   },
 ];
 
-export const ASSIGN_TECHNIQUES = [
-  { id: 'default', label: 'Automatic (model-dependent)' },
-  { id: 'monoprocessor', label: 'Monoprocessor' },
-  { id: 'hospa', label: 'HOSPA' },
-  { id: 'pd', label: 'Proportional distribution (pd)' },
-  { id: 'npd', label: 'Normalized distribution (npd)' },
-  { id: 'ud', label: 'Uniform distribution (ud)' },
-  { id: 'ed', label: 'Equal distribution (ed)' },
-  { id: 'eqs', label: 'EQS' },
-  { id: 'eqf', label: 'EQF' },
-  { id: 'annealing', label: 'Simulated annealing' },
+export interface AssignTechniqueInfo {
+  id: string;
+  label: string;
+  description: string;
+}
+
+export const ASSIGN_TECHNIQUES: AssignTechniqueInfo[] = [
+  {
+    id: 'default',
+    label: 'Automatic (model-dependent)',
+    description:
+      'Let MAST choose the assignment technique based on the model and scheduler.',
+  },
+  {
+    id: 'monoprocessor',
+    label: 'Monoprocessor',
+    description:
+      'Priority assignment for a single processor (rate-monotonic style ordering).',
+  },
+  {
+    id: 'hospa',
+    label: 'HOSPA',
+    description:
+      'Holistic scheduling parameter assignment for distributed fixed-priority systems.',
+  },
+  {
+    id: 'pd',
+    label: 'Proportional Deadline (PD)',
+    description:
+      'Assigns priorities proportional to deadlines.',
+  },
+  {
+    id: 'npd',
+    label: 'Normalized Proportional Deadline (NPD)',
+    description:
+      'Assigns normalized priorities proportional to deadlines.',
+  },
+  {
+    id: 'ud',
+    label: 'Ultimate Deadline (UD)',
+    description:
+      'Assigns priorities using the ultimate deadline.',
+  },
+  {
+    id: 'ed',
+    label: 'Effective Deadline (ED)',
+    description:
+      'Assigns priorities using the effective deadline.',
+  },
+  {
+    id: 'eqs',
+    label: 'EQS',
+    description:
+      'Equal-slack scheduling parameter assignment.',
+  },
+  {
+    id: 'eqf',
+    label: 'EQF',
+    description:
+      'Equal-flexibility scheduling parameter assignment.',
+  },
+  {
+    id: 'annealing',
+    label: 'Simulated annealing',
+    description:
+      'Search-based scheduling parameter assignment (may take longer).',
+  },
 ];
 
 export const TOOL_IDS = TOOLS.map((tool) => tool.id);
 
 export function getToolInfo(id: string): ToolInfo {
   return TOOLS.find((tool) => tool.id === id) ?? TOOLS[0];
+}
+
+export function getTechniqueInfo(id: string): AssignTechniqueInfo {
+  return (
+    ASSIGN_TECHNIQUES.find((item) => item.id === id) ?? ASSIGN_TECHNIQUES[0]
+  );
+}
+
+export function getTechniqueLabel(id: string): string {
+  return getTechniqueInfo(id).label;
 }
 
 export interface RunOptionsState {
@@ -90,11 +157,17 @@ export interface RunOptionsState {
   technique: string;
 }
 
+/**
+ * Builds the CLI options passed to mast_analysis (before the input file).
+ * Assignment implies ceilings: when -p is enabled, -c is always included.
+ */
 export function buildToolOptions(tool: string, options: RunOptionsState): string[] {
   if (tool === 'parse') return [];
   const args: string[] = [];
   if (options.verbose) args.push('-v');
-  if (options.ceilings) args.push('-c');
+  // Assignment implies ceilings; keep the output valid even if a stale state
+  // has ceilings unchecked.
+  if (options.ceilings || options.assign) args.push('-c');
   if (options.slacks) args.push('-s');
   if (options.assign) {
     args.push('-p');
@@ -124,9 +197,22 @@ export function optionsFromArgs(args: string[]): RunOptionsState {
     else if ((arg === '-t' || arg === '-technique') && i + 1 < args.length) {
       options.technique = args[i + 1];
       i += 1;
+    } else if (
+      (arg === '-d' ||
+        arg === '-description' ||
+        arg === '-a' ||
+        arg === '-assign_parameters') &&
+      i + 1 < args.length
+    ) {
+      // These options take a file argument; skip its value.
+      i += 1;
     }
   }
-  if (!options.assign) options.technique = 'default';
+  if (!options.assign) {
+    options.technique = 'default';
+  } else if (!ASSIGN_TECHNIQUES.some((item) => item.id === options.technique)) {
+    options.technique = 'default';
+  }
   return options;
 }
 
@@ -138,23 +224,44 @@ export const TIMEOUT_OPTIONS = [
 ];
 
 export function formatOptions(options: string[]): string {
-  const map: Record<string, string> = {
-    '-v': 'verbose',
-    '-c': 'ceilings',
-    '-s': 'slack',
-    '-p': 'assign',
-  };
   const labels: string[] = [];
   for (let i = 0; i < options.length; i += 1) {
     const option = options[i];
     if ((option === '-t' || option === '-technique') && i + 1 < options.length) {
-      labels.push(`technique=${options[i + 1]}`);
+      labels.push(getTechniqueLabel(options[i + 1]));
       i += 1;
-    } else if ((option === '-d' || option === '-description') && i + 1 < options.length) {
+    } else if (
+      (option === '-d' ||
+        option === '-description' ||
+        option === '-a' ||
+        option === '-assign_parameters') &&
+      i + 1 < options.length
+    ) {
       i += 1;
+    } else if (option === '-v' || option === '-verbose') {
+      labels.push('verbose');
+    } else if (option === '-c' || option === '-ceilings') {
+      labels.push('ceilings');
+    } else if (option === '-s' || option === '-slack') {
+      labels.push('slack');
+    } else if (option === '-p' || option === '-sched_parameters') {
+      labels.push('assign');
     } else {
-      labels.push(map[option] ?? option);
+      labels.push(option);
     }
   }
   return labels.join(', ');
+}
+
+/** Human-readable one-line summary of the run configuration. */
+export function summarizeRunConfig(options: RunOptionsState): string {
+  const parts = [
+    options.assign
+      ? `Assignment: ${getTechniqueLabel(options.technique)}`
+      : 'Assignment: Off',
+    options.slacks ? 'Slack: On' : 'Slack: Off',
+  ];
+  if (options.ceilings || options.assign) parts.push('Ceilings: On');
+  if (options.verbose) parts.push('Verbose');
+  return parts.join(' · ');
 }

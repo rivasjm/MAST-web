@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { basicSetup } from 'codemirror';
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/language';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { Icon } from './Icon';
@@ -113,10 +113,13 @@ const mastHighlight = HighlightStyle.define([
 interface TextEditorProps {
   value: string;
   onChange: (value: string) => void;
-  onOpenFile: (file: File) => void;
-  onDownload: () => void;
-  onNewModel: () => void;
+  onOpenFile?: (file: File) => void;
+  onDownload?: () => void;
+  onNewModel?: () => void;
   disabled?: boolean;
+  readOnly?: boolean;
+  /** Increment token to jump to a 1-based line number. */
+  jumpToLine?: { line: number; token: number } | null;
 }
 
 export function TextEditor({
@@ -126,11 +129,15 @@ export function TextEditor({
   onDownload,
   onNewModel,
   disabled = false,
+  readOnly = false,
+  jumpToLine = null,
 }: TextEditorProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const onChangeRef = useRef(onChange);
+  const syncingRef = useRef(false);
+  const readOnlyCompartment = useRef(new Compartment());
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
 
@@ -148,13 +155,19 @@ export function TextEditor({
           mastLanguage,
           syntaxHighlighting(mastHighlight),
           EditorView.lineWrapping,
+          readOnlyCompartment.current.of([
+            EditorState.readOnly.of(readOnly),
+            EditorView.editable.of(!readOnly),
+          ]),
           EditorView.contentAttributes.of({
-            'aria-label': 'MAST model text editor',
+            'aria-label': readOnly
+              ? 'MAST model read-only preview'
+              : 'MAST model text editor',
             spellcheck: 'false',
             autocapitalize: 'off',
           }),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged) {
+            if (update.docChanged && !syncingRef.current && !readOnly) {
               onChangeRef.current(update.state.doc.toString());
             }
           }),
@@ -174,13 +187,40 @@ export function TextEditor({
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    syncingRef.current = true;
+    view.dispatch({
+      effects: readOnlyCompartment.current.reconfigure([
+        EditorState.readOnly.of(readOnly),
+        EditorView.editable.of(!readOnly),
+      ]),
+    });
+    syncingRef.current = false;
+  }, [readOnly]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
     const current = view.state.doc.toString();
     if (current !== value) {
+      syncingRef.current = true;
       view.dispatch({
         changes: { from: 0, to: current.length, insert: value },
       });
+      syncingRef.current = false;
     }
   }, [value]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !jumpToLine) return;
+    const lineNumber = Math.max(1, Math.min(view.state.doc.lines, jumpToLine.line));
+    const line = view.state.doc.line(lineNumber);
+    view.dispatch({
+      selection: { anchor: line.from },
+      scrollIntoView: true,
+    });
+    view.focus();
+  }, [jumpToLine]);
 
   const stats = useMemo(() => {
     const lines = value.length === 0 ? 0 : value.split('\n').length;
@@ -189,14 +229,14 @@ export function TextEditor({
 
   const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
-    if (disabled) return;
+    if (disabled || readOnly) return;
     dragDepth.current += 1;
     if (event.dataTransfer.types.includes('Files')) setDragging(true);
   };
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = disabled ? 'none' : 'copy';
+    if (event.dataTransfer) event.dataTransfer.dropEffect = disabled || readOnly ? 'none' : 'copy';
   };
 
   const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
@@ -209,9 +249,9 @@ export function TextEditor({
     event.preventDefault();
     dragDepth.current = 0;
     setDragging(false);
-    if (disabled) return;
+    if (disabled || readOnly) return;
     const file = event.dataTransfer.files?.[0];
-    if (file) onOpenFile(file);
+    if (file && onOpenFile) onOpenFile(file);
   };
 
   return (
@@ -223,53 +263,73 @@ export function TextEditor({
       onDrop={handleDrop}
       data-testid="text-editor"
     >
-      <div className="editor-toolbar">
-        <div className="toolbar-group">
-          <button
-            type="button"
-            className="btn btn-secondary btn-small"
-            onClick={() => fileInputRef.current?.click()}
-            title="Open a MAST model from a .txt file"
-          >
-            <Icon name="folderOpen" size={16} />
-            Open .txt
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".txt,.mast,.mst,text/plain"
-            className="visually-hidden"
-            aria-label="Open MAST model file"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) onOpenFile(file);
-              event.target.value = '';
-            }}
-          />
-          <button
-            type="button"
-            className="btn btn-secondary btn-small"
-            onClick={onDownload}
-            title="Download the current content as .txt"
-          >
-            <Icon name="download" size={16} />
-            Download .txt
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-small"
-            onClick={onNewModel}
-            title="Reset with a valid single-processor template"
-          >
-            <Icon name="fileText" size={16} />
-            New template
-          </button>
+      {!readOnly && (
+        <div className="editor-toolbar">
+          <div className="toolbar-group">
+            {onOpenFile && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="Import a MAST model from a .txt file as a new system"
+                >
+                  <Icon name="folderOpen" size={16} />
+                  Import .txt
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".txt,.mast,.mst,text/plain"
+                  className="visually-hidden"
+                  aria-label="Import MAST model file"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file && onOpenFile) onOpenFile(file);
+                    event.target.value = '';
+                  }}
+                />
+              </>
+            )}
+            {onDownload && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                onClick={onDownload}
+                title="Download the current content as .txt"
+              >
+                <Icon name="download" size={16} />
+                Download .txt
+              </button>
+            )}
+            {onNewModel && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-small"
+                onClick={onNewModel}
+                title="Create a new blank text system"
+              >
+                <Icon name="fileText" size={16} />
+                New blank system
+              </button>
+            )}
+          </div>
+          <span className="editor-hint">
+            Drag a .txt here or paste your model · Tab moves focus out of the editor
+          </span>
         </div>
-        <span className="editor-hint">Drag a .txt here or paste your model</span>
-      </div>
+      )}
+      {readOnly && (
+        <div className="editor-toolbar editor-toolbar-readonly">
+          <span className="editor-hint">
+            Read-only preview of the text generated by the visual editor. Use
+            "Convert to text" to edit it.
+          </span>
+        </div>
+      )}
       <div className="editor-shell" data-testid="codemirror-shell">
         <div ref={containerRef} className="codemirror-host" />
-        {dragging && (
+        {dragging && !readOnly && (
           <div className="drop-overlay">
             <Icon name="upload" size={30} />
             <span>Drop the .txt file to load it into the editor</span>
@@ -280,7 +340,7 @@ export function TextEditor({
         <span>
           {stats.lines} lines · {stats.chars} characters
         </span>
-        <span>MAST format · plain text</span>
+        <span>{readOnly ? 'MAST format · read-only' : 'MAST format · plain text'}</span>
       </div>
     </div>
   );

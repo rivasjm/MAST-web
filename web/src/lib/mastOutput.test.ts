@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  diffServerParameters,
   formatDuration,
   formatTimeValue,
   parseAssignedModel,
   parseMastOutput,
+  parseModelServers,
   parsePercent,
   statusLabel,
   type RawRunResult,
@@ -263,12 +265,16 @@ Scheduling_Server (
         policy: 'Fixed_Priority_Policy',
         priority: '27306',
         deadline: undefined,
+        preassigned: 'NO',
+        scheduler: 'cpu_1',
       },
       {
         name: 'task_2',
         policy: 'EDF_Policy',
         priority: undefined,
         deadline: '12.500',
+        preassigned: 'NO',
+        scheduler: 'cpu_1',
       },
     ]);
   });
@@ -281,5 +287,53 @@ Scheduling_Server (
     expect(parsePercent('51.84%')).toBeCloseTo(51.84, 5);
     expect(parsePercent('n/a')).toBeNull();
     expect(statusLabel('NOT_SCHEDULABLE')).toBe('Not schedulable');
+  });
+
+  it('parses servers in arbitrary models, including lowercase policy names', () => {
+    const text = `Scheduling_Server (
+   Type => Fixed_Priority,
+   Name => Task_1,
+   Server_Sched_Parameters => (
+      Type => Fixed_Priority_policy,
+      The_Priority => 60,
+      Preassigned => No),
+   Server_Processing_Resource => CPU_1);`;
+    const servers = parseModelServers(text);
+    expect(servers).toHaveLength(1);
+    expect(servers[0]).toMatchObject({
+      name: 'Task_1',
+      policy: 'Fixed_Priority_policy',
+      priority: '60',
+      preassigned: 'No',
+      scheduler: 'CPU_1',
+    });
+  });
+
+  it('diffs scheduling parameters before and after assignment', () => {
+    const before = [
+      { name: 'a', policy: 'Fixed_Priority_Policy', priority: '1', preassigned: 'NO' },
+      { name: 'b', policy: 'Fixed_Priority_Policy', priority: '2', preassigned: 'YES' },
+    ];
+    const unchanged = [
+      { name: 'a', policy: 'Fixed_Priority_Policy', priority: '1.00', preassigned: 'NO' },
+      { name: 'b', policy: 'Fixed_Priority_Policy', priority: '2', preassigned: 'YES' },
+    ];
+    const same = diffServerParameters(before, unchanged);
+    expect(same.compared).toBe(true);
+    expect(same.hasChanges).toBe(false);
+    expect(same.rows.every((row) => !row.changed)).toBe(true);
+
+    const after = [
+      { name: 'a', policy: 'Fixed_Priority_Policy', priority: '15', preassigned: 'NO' },
+      { name: 'b', policy: 'Fixed_Priority_Policy', priority: '2', preassigned: 'YES' },
+    ];
+    const changed = diffServerParameters(before, after);
+    expect(changed.hasChanges).toBe(true);
+    const row = changed.rows.find((item) => item.server === 'a');
+    expect(row?.changed).toBe(true);
+    expect(row?.changes).toEqual([{ field: 'priority', before: '1', after: '15' }]);
+    expect(changed.rows.find((item) => item.server === 'b')?.changed).toBe(false);
+
+    expect(diffServerParameters([], []).compared).toBe(false);
   });
 });

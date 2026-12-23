@@ -1,12 +1,14 @@
 import { Icon } from './Icon';
 
 interface HeaderProps {
-  view: 'editor' | 'history';
-  onNavigate: (view: 'editor' | 'history') => void;
+  view: 'workspace' | 'history';
+  onNavigate: (view: 'workspace' | 'history') => void;
   historyCount: number;
   theme: 'light' | 'dark' | 'system';
   onCycleTheme: () => void;
   online: boolean;
+  onToggleSidebar?: () => void;
+  sidebarOpen?: boolean;
 }
 
 const THEME_LABEL: Record<HeaderProps['theme'], string> = {
@@ -22,6 +24,8 @@ export function Header({
   theme,
   onCycleTheme,
   online,
+  onToggleSidebar,
+  sidebarOpen = false,
 }: HeaderProps) {
   const themeIcon = theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'monitor';
   return (
@@ -63,15 +67,31 @@ export function Header({
           </div>
         </div>
 
+        {onToggleSidebar && (
+          <button
+            type="button"
+            className="header-icon-btn explorer-toggle"
+            onClick={onToggleSidebar}
+            aria-expanded={sidebarOpen}
+            aria-controls="system-explorer"
+            aria-label={sidebarOpen ? 'Close systems sidebar' : 'Open systems sidebar'}
+            title="Systems"
+            data-testid="explorer-toggle"
+          >
+            <Icon name="list" size={18} />
+          </button>
+        )}
+
         <nav className="header-nav" aria-label="Main sections">
           <button
             type="button"
-            className={`nav-tab ${view === 'editor' ? 'active' : ''}`}
-            onClick={() => onNavigate('editor')}
-            aria-current={view === 'editor' ? 'page' : undefined}
+            className={`nav-tab ${view === 'workspace' ? 'active' : ''}`}
+            onClick={() => onNavigate('workspace')}
+            aria-current={view === 'workspace' ? 'page' : undefined}
+            data-testid="nav-workspace"
           >
             <Icon name="code" size={16} />
-            Editor
+            Workspace
           </button>
           <button
             type="button"

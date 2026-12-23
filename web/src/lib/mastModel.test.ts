@@ -24,6 +24,7 @@ describe('visual editor: MAST model generation', () => {
     expect(generated.text).toContain('The_Priority => 3');
     expect(generated.text).toContain('Preassigned => YES');
     expect(generated.text).toContain('Name => sched_cpu_1');
+    expect(generated.validation.warnings.join('\n')).toMatch(/All tasks are Fixed/);
     for (const task of model.tasks) {
       expect(generated.text).toContain(`Name => ${task.name}`);
       expect(generated.text).toContain(`Name => ${task.name}_server`);
@@ -139,5 +140,70 @@ describe('visual editor: MAST model generation', () => {
       ],
     };
     expect(computeUtilization(model)).toBeCloseTo(10, 5);
+  });
+
+  it('supports per-task preassigned flags and warns only when all tasks are fixed', () => {
+    const model: VisualModel = {
+      processorName: 'cpu',
+      schedulerPolicy: 'fixed_priority',
+      contextSwitch: '0',
+      tasks: [
+        createVisualTask({
+          name: 'fixed_task',
+          period: '10',
+          execution: '2',
+          deadline: '10',
+          priority: '5',
+          preassigned: true,
+        }),
+        createVisualTask({
+          name: 'assigned_task',
+          period: '20',
+          execution: '4',
+          deadline: '20',
+          priority: '1',
+          preassigned: false,
+        }),
+      ],
+    };
+    const generated = generateMastModel(model, 'mixed', '2026-12-23');
+    expect(generated.validation.valid).toBe(true);
+    expect(generated.validation.warnings.join('\n')).not.toMatch(/All tasks are Fixed/);
+    const fixedBlock = generated.text.slice(
+      generated.text.indexOf('Name => fixed_task_server'),
+      generated.text.indexOf('Scheduling_Server (', generated.text.indexOf('Name => fixed_task_server')),
+    );
+    const assignedBlock = generated.text.slice(
+      generated.text.indexOf('Name => assigned_task_server'),
+      generated.text.indexOf('Scheduling_Server (', generated.text.indexOf('Name => assigned_task_server')),
+    );
+    expect(fixedBlock).toContain('Preassigned => YES');
+    expect(assignedBlock).toContain('Preassigned => NO');
+
+    const allFixed = generateMastModel(
+      {
+        ...model,
+        tasks: model.tasks.map((task) => ({ ...task, preassigned: true })),
+      },
+      'all_fixed',
+      '2026-12-23',
+    );
+    expect(allFixed.validation.warnings.join('\n')).toMatch(/All tasks are Fixed/);
+  });
+
+  it('treats old visual tasks without preassigned as fixed', () => {
+    const legacyTask = createVisualTask({ name: 'legacy' });
+    delete legacyTask.preassigned;
+    const generated = generateMastModel(
+      {
+        processorName: 'cpu',
+        schedulerPolicy: 'fixed_priority',
+        contextSwitch: '0',
+        tasks: [legacyTask],
+      },
+      'legacy',
+      '2026-12-23',
+    );
+    expect(generated.text).toContain('Preassigned => YES');
   });
 });

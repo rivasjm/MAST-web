@@ -17,7 +17,7 @@ interface VisualEditorProps {
   validation: VisualValidation;
   parseState: VisualParseState | null;
   running: boolean;
-  onUseInText: () => void;
+  onConvertToText: () => void;
   onDownload: () => void;
   onCopy: () => void;
   onValidate: () => void;
@@ -30,7 +30,7 @@ export function VisualEditor({
   validation,
   parseState,
   running,
-  onUseInText,
+  onConvertToText,
   onDownload,
   onCopy,
   onValidate,
@@ -69,6 +69,7 @@ export function VisualEditor({
       execution: '2',
       deadline: '30',
       priority: '1',
+      preassigned: true,
     });
     onChange({ ...model, tasks: [...model.tasks, task] });
   };
@@ -151,7 +152,10 @@ export function VisualEditor({
               Each task generates a periodic transaction, a{' '}
               <code>Simple</code> operation, and a <code>Regular</code> server.
               {!isEdf &&
-                ' In Fixed_Priority, a larger number means higher priority.'}
+                ' In Fixed_Priority, a larger number means higher priority.'}{' '}
+              For each fixed-priority task choose whether its priority is Fixed
+              (Preassigned =&gt; YES) or left for MAST to assign (Preassigned
+              =&gt; NO).
             </p>
           </div>
           <div className="section-actions">
@@ -266,21 +270,38 @@ export function VisualEditor({
                       />
                     </label>
                     {!isEdf && (
-                      <label className="field">
-                        <span>Priority</span>
-                        <input
-                          type="number"
-                          min="1"
-                          max="1000"
-                          step="1"
-                          value={task.priority}
-                          onChange={(event) =>
-                            updateTask(task.id, { priority: event.target.value })
-                          }
-                          placeholder="1"
-                          data-testid={`task-priority-${index}`}
-                        />
-                      </label>
+                      <>
+                        <label className="field">
+                          <span>Priority</span>
+                          <input
+                            type="number"
+                            min="1"
+                            max="1000"
+                            step="1"
+                            value={task.priority}
+                            onChange={(event) =>
+                              updateTask(task.id, { priority: event.target.value })
+                            }
+                            placeholder="1"
+                            data-testid={`task-priority-${index}`}
+                          />
+                        </label>
+                        <label className="field">
+                          <span>Priority assignment</span>
+                          <select
+                            value={task.preassigned === false ? 'assign' : 'fixed'}
+                            onChange={(event) =>
+                              updateTask(task.id, {
+                                preassigned: event.target.value === 'fixed',
+                              })
+                            }
+                            data-testid={`task-preassigned-${index}`}
+                          >
+                            <option value="fixed">Fixed (Preassigned =&gt; YES)</option>
+                            <option value="assign">Let MAST assign (Preassigned =&gt; NO)</option>
+                          </select>
+                        </label>
+                      </>
                     )}
                   </div>
                 </div>
@@ -346,8 +367,9 @@ export function VisualEditor({
           <div>
             <h3>MAST model preview</h3>
             <p className="section-subtitle">
-              This is the <code>.txt</code> that will run and that you can move to
-              the free-text editor.
+              This is the <code>.txt</code> generated from the form. Converting to
+              text makes the text editor the owner of the model (you can revert
+              until you accept the conversion).
             </p>
           </div>
           <div className="section-actions">
@@ -370,11 +392,11 @@ export function VisualEditor({
             <button
               type="button"
               className="btn btn-secondary btn-small"
-              onClick={onUseInText}
-              data-testid="use-in-text-button"
+              onClick={onConvertToText}
+              data-testid="convert-to-text-button"
             >
               <Icon name="arrowRight" size={15} />
-              Use in text editor
+              Convert to text
             </button>
             <button
               type="button"
