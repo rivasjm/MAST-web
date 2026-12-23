@@ -20,6 +20,21 @@ export const TOOLS = [
   'holistic',
 ];
 
-export const ALL_CASES = MODELS.flatMap((model) =>
+export const BASE_CASES = MODELS.flatMap((model) =>
   TOOLS.map((tool) => ({ model, tool, args: [] })),
 );
+
+export const ASSIGNMENT_CASES = [
+  {
+    model: 'example_5_2_4_1',
+    tool: 'classic_rm',
+    args: ['-p', '-s', '-t', 'annealing'],
+  },
+  {
+    model: 'example_5_3_5_2',
+    tool: 'holistic',
+    args: ['-p', '-s', '-t', 'hospa'],
+  },
+];
+
+export const ALL_CASES = [...BASE_CASES, ...ASSIGNMENT_CASES];

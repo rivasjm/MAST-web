@@ -12,10 +12,10 @@ This document explicitly records what MAST-web covers and what it leaves out, to
 
 These tools are exposed and validated: `parse`, `default`, `classic_rm`, `non_preemptive_rm`, `edf_monoprocessor`, `offset_based_approx`, and `holistic`.
 
-- Priority/parameter assignment tools that use `Ada.Numerics.Discrete_Random` or `select ... then abort` (`annealing`, `hospa`, and techniques depending on the same body) are **not exposed**. The WASM binary includes stubs that raise `Program_Error` with the message "... is not available in the WebAssembly build"; the interface does not offer `-t annealing`/`hospa`.
+- Priority and scheduling parameter assignment is exposed through `-p`: automatic selection or explicit `-t` techniques (`monoprocessor`, `hospa`, `pd`, `npd`, `ud`, `ed`, `eqs`, `eqf`, `annealing`). When `-p` runs, the assigned model is captured from the virtual filesystem and shown/downloadable in the results panel.
 - The binary retains other CLI tools from MAST (`offset_based`, `offset_based_slanted`, `offset_based_approx_w_pr`, `offset_based_brute_force`, `varying_priorities`, `non_preemptive_regions`, `edf_within_priorities`), but they are **not exposed or covered by the golden tests** in this MVP.
 - Tool-specific restrictions are shown exactly as returned by MAST (for example `Fixed_Priority_Only`, `EDF_Only`, `Simple_Transactions_Only`). The app does not try to "fix" the model automatically to satisfy them.
-- Command-line options exposed in the UI: `-v`, `-c`, `-s`. Options `-l`/`-local`, `-t`, `-a`, `-d`, `-os`, `-f`, `-gsd`, `-ds`, file output, etc. are not exposed.
+- Command-line options exposed in the UI: `-v`, `-c`, `-s`, `-p`, and `-t` (assignment technique). `-d assigned_model.txt` is added internally when assignment runs to capture the assigned model. Options `-l`/`-local`, `-a` (assignment parameters file), `-os`, `-f`, `-gsd`, `-ds`, file output, etc. are not exposed.
 - The maximum execution time is 10 s, 30 s, 60 s, or 2 min; when exceeded, the worker is terminated (there is no cooperative cancellation inside MAST). Manual cancellation also terminates the worker.
 
 ## Visual editor
@@ -32,14 +32,14 @@ The visual editor is not intended to cover the entire MAST grammar; it is a gene
 ## WebAssembly engine and runtime
 
 - The `.wasm` is compiled for `wasm32-wasip1` with the `rts-wasm-wasi-eh` runtime (native WebAssembly exceptions) and a 16 MiB stack. It requires a modern browser with WebAssembly and WASM exception support; CI E2E tests run only on **Chromium**. Firefox and WebKit are not validated in CI (although they should work in recent versions).
-- The binary is ~7.2 MB uncompressed; the service worker precaches it. The first cold load must download it.
+- The binary is ~7.8 MB uncompressed; the service worker precaches it. The first cold load must download it.
 - All processing happens on a single thread (WASM); the UI does not block because it runs in a Web Worker, but there is no parallelism inside MAST.
-- The `Simulated_Annealing` and `HOSPA` stubs are the only functional alteration relative to the native code. `HOSPA` is also used internally by some priority assignment techniques, so those techniques are not available.
+- The only source modification relative to the native code is the removal of timed `select ... then abort` blocks (replaced by direct calls; the Web Worker enforces timeouts). The private WASI runtime adds the missing GNAT `Ada.Numerics` units. All tested assignment techniques produce the same output as the native binary.
 - The MAST parser writes `mast_parser.lis` to the virtual FS; the UI does not show it (syntax errors are shown with line/column and message).
 
 ## Results and parity
 
-- Parity has been verified on 56 cases (8 models × 7 tools) against the native MAST 1.7.0.1 binary, normalizing only `Generation_Profile`, `Generation_Date`, and `Generation_Tool`. No parity claim is made for other models or tools not included in the matrix.
+- Parity has been verified on 58 cases (8 models × 7 tools plus 2 assignment cases) against the native MAST 1.7.0.1 binary, normalizing only `Generation_Profile`, `Generation_Date`, and `Generation_Tool`. No parity claim is made for other models or tools not included in the matrix.
 - The UI result parser recognizes MAST 1.7.0.1 output (`Real_Time_Situation`, `Transaction`, `Processing_Resource`, `Timing_Result`, `Slack`, `Utilization`, and simple extra fields). If MAST changes its format or unexpected blocks appear, the UI marks "Could not parse structured output" and leaves the raw output available.
 - Values of `1.000E+100` (unbounded) are shown as `∞`; "worst response time" calculations treat them as unbounded.
 - No charts are drawn (Gantt charts, response-time curves, etc.); visualization is table- and card-based.

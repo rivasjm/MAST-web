@@ -35,6 +35,8 @@ export interface Preferences {
     verbose: boolean;
     slacks: boolean;
     ceilings: boolean;
+    assign: boolean;
+    technique: string;
   };
   timeoutMs: number;
   theme: 'light' | 'dark' | 'system';
@@ -59,7 +61,13 @@ const FALLBACK_PREFIX = 'mast-web.fallback.';
 
 export const DEFAULT_PREFERENCES: Preferences = {
   tool: 'default',
-  options: { verbose: false, slacks: false, ceilings: false },
+  options: {
+    verbose: false,
+    slacks: false,
+    ceilings: false,
+    assign: false,
+    technique: 'default',
+  },
   timeoutMs: 30000,
   theme: 'system',
 };
@@ -82,11 +90,16 @@ export function loadPreferences(): Preferences {
     {},
   );
   const tool = typeof parsed.tool === 'string' ? parsed.tool : DEFAULT_PREFERENCES.tool;
+  const rawOptions =
+    typeof parsed.options === 'object' && parsed.options !== null
+      ? (parsed.options as Partial<Preferences['options']>)
+      : {};
   const options = {
     ...DEFAULT_PREFERENCES.options,
-    ...(typeof parsed.options === 'object' && parsed.options !== null
-      ? parsed.options
-      : {}),
+    ...rawOptions,
+    assign: rawOptions.assign === true,
+    technique:
+      typeof rawOptions.technique === 'string' ? rawOptions.technique : 'default',
   };
   const timeoutMs =
     typeof parsed.timeoutMs === 'number' && parsed.timeoutMs >= 1000

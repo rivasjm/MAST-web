@@ -16,6 +16,7 @@ import {
 import { parseMastOutput, type RawRunResult } from './lib/mastOutput';
 import { MastRunner } from './lib/mastRunner';
 import {
+  ASSIGN_TECHNIQUES,
   buildToolOptions,
   getToolInfo,
   optionsFromArgs,
@@ -599,7 +600,7 @@ export default function App() {
     setTheme(next);
   };
 
-  const cycleOptions = (key: keyof RunOptionsState) => {
+  const cycleOptions = (key: 'verbose' | 'slacks' | 'ceilings' | 'assign') => {
     setOptions((previous) => ({ ...previous, [key]: !previous[key] }));
   };
 
@@ -731,8 +732,44 @@ export default function App() {
                   />
                   <span>-s</span>
                 </label>
+                <label
+                  className="check-pill"
+                  title="Assign priorities or scheduling parameters (-p, sched_parameters)"
+                >
+                  <input
+                    type="checkbox"
+                    checked={options.assign}
+                    onChange={() => cycleOptions('assign')}
+                    disabled={running || tool === 'parse'}
+                    data-testid="opt-assign"
+                  />
+                  <span>-p</span>
+                </label>
               </div>
             </div>
+
+            {options.assign && tool !== 'parse' && (
+              <label className="field field-technique">
+                <span>Assignment technique</span>
+                <select
+                  value={options.technique}
+                  onChange={(event) =>
+                    setOptions((previous) => ({
+                      ...previous,
+                      technique: event.target.value,
+                    }))
+                  }
+                  disabled={running}
+                  data-testid="technique-select"
+                >
+                  {ASSIGN_TECHNIQUES.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
 
             <label className="field field-timeout">
               <span>Max time</span>

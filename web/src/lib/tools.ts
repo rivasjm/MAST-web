@@ -63,6 +63,19 @@ export const TOOLS: ToolInfo[] = [
   },
 ];
 
+export const ASSIGN_TECHNIQUES = [
+  { id: 'default', label: 'Automatic (model-dependent)' },
+  { id: 'monoprocessor', label: 'Monoprocessor' },
+  { id: 'hospa', label: 'HOSPA' },
+  { id: 'pd', label: 'Proportional distribution (pd)' },
+  { id: 'npd', label: 'Normalized distribution (npd)' },
+  { id: 'ud', label: 'Uniform distribution (ud)' },
+  { id: 'ed', label: 'Equal distribution (ed)' },
+  { id: 'eqs', label: 'EQS' },
+  { id: 'eqf', label: 'EQF' },
+  { id: 'annealing', label: 'Simulated annealing' },
+];
+
 export const TOOL_IDS = TOOLS.map((tool) => tool.id);
 
 export function getToolInfo(id: string): ToolInfo {
@@ -73,6 +86,8 @@ export interface RunOptionsState {
   verbose: boolean;
   slacks: boolean;
   ceilings: boolean;
+  assign: boolean;
+  technique: string;
 }
 
 export function buildToolOptions(tool: string, options: RunOptionsState): string[] {
@@ -81,15 +96,38 @@ export function buildToolOptions(tool: string, options: RunOptionsState): string
   if (options.verbose) args.push('-v');
   if (options.ceilings) args.push('-c');
   if (options.slacks) args.push('-s');
+  if (options.assign) {
+    args.push('-p');
+    if (options.technique && options.technique !== 'default') {
+      args.push('-t', options.technique);
+    }
+    // Dump the system after assignment so the UI can show/download it.
+    args.push('-d', 'assigned_model.txt');
+  }
   return args;
 }
 
 export function optionsFromArgs(args: string[]): RunOptionsState {
-  return {
-    verbose: args.includes('-v') || args.includes('-verbose'),
-    ceilings: args.includes('-c') || args.includes('-ceilings'),
-    slacks: args.includes('-s') || args.includes('-slack'),
+  const options: RunOptionsState = {
+    verbose: false,
+    slacks: false,
+    ceilings: false,
+    assign: false,
+    technique: 'default',
   };
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '-v' || arg === '-verbose') options.verbose = true;
+    else if (arg === '-c' || arg === '-ceilings') options.ceilings = true;
+    else if (arg === '-s' || arg === '-slack') options.slacks = true;
+    else if (arg === '-p' || arg === '-sched_parameters') options.assign = true;
+    else if ((arg === '-t' || arg === '-technique') && i + 1 < args.length) {
+      options.technique = args[i + 1];
+      i += 1;
+    }
+  }
+  if (!options.assign) options.technique = 'default';
+  return options;
 }
 
 export const TIMEOUT_OPTIONS = [
@@ -104,6 +142,19 @@ export function formatOptions(options: string[]): string {
     '-v': 'verbose',
     '-c': 'ceilings',
     '-s': 'slack',
+    '-p': 'assign',
   };
-  return options.map((option) => map[option] ?? option).join(', ');
+  const labels: string[] = [];
+  for (let i = 0; i < options.length; i += 1) {
+    const option = options[i];
+    if ((option === '-t' || option === '-technique') && i + 1 < options.length) {
+      labels.push(`technique=${options[i + 1]}`);
+      i += 1;
+    } else if ((option === '-d' || option === '-description') && i + 1 < options.length) {
+      i += 1;
+    } else {
+      labels.push(map[option] ?? option);
+    }
+  }
+  return labels.join(', ');
 }

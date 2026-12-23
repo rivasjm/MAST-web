@@ -9,13 +9,17 @@
 --                           lib/wasm32-unknown-wasip1/libclang_rt.builtins.a
 --                           (defaults to GNAT_LLVM_PREFIX/lib/clang/21, which is
 --                           where the ovenpasta/gnat-llvm release installs it)
+--    MAST_WASM_RTS          path to the prepared WASI runtime tree
+--                           (defaults to the stock rts-wasm-wasi-eh runtime)
 project Mast_Analysis_Wasm is
    Prefix := external ("GNAT_LLVM_PREFIX");
    Resource_Dir := external ("GNAT_LLVM_RESOURCE_DIR",
                              Prefix & "/lib/clang/21");
+   RTS_Dir := external ("MAST_WASM_RTS",
+                        Prefix & "/lib/gnat-llvm/wasm32/rts-wasm-wasi-eh");
 
    for Target use "llvm";
-   for Runtime ("Ada") use Prefix & "/lib/gnat-llvm/wasm32/rts-wasm-wasi-eh";
+   for Runtime ("Ada") use RTS_Dir;
    for Source_Dirs use (".", "../utils");
    for Object_Dir use "obj_wasm";
    for Exec_Dir use "bin_wasm";

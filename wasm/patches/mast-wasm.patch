@@ -1,0 +1,123 @@
+diff -ruN orig/mast_analysis/mast-linear_priority_assignment_tools.adb new/mast_analysis/mast-linear_priority_assignment_tools.adb
+--- orig/mast_analysis/mast-linear_priority_assignment_tools.adb	2026-12-23 13:39:38
++++ new/mast_analysis/mast-linear_priority_assignment_tools.adb	2026-12-23 13:39:38
+@@ -787,21 +787,8 @@
+                         My_Back_Up_System  := My_System;
+                         Counter_Of_Audsley :=
+                            Long_Integer'Succ (Counter_Of_Audsley);
+-                        if ATC_Enabled then
+-                           select
+-                              delay Audsley_Stop_Time;
+-                              My_System                  := My_Back_Up_System;
+-                              Aborted                    := True;
+-                              Counter_Of_Aborted_Audsley :=
+-                                 Long_Integer'Succ
+-                                   (Counter_Of_Aborted_Audsley);
+-                           then abort
+-                              The_Tool (The_System, My_Verbose);
+-                           end select;
+-                        else
+-                           Aborted := False;
+-                           The_Tool (The_System, My_Verbose);
+-                        end if;
++                        Aborted := False;
++                        The_Tool (The_System, My_Verbose);
+                         if not Aborted then
+                            Translation.Translate_Linear_System_With_Results
+                              (The_System,
+@@ -1364,20 +1351,8 @@
+                   Aborted : Boolean := False;
+                begin
+                   My_Back_Up_System := My_System;
+-                  if ATC_Enabled then
+-                     select
+-                        delay Analysis_Stop_Time;
+-                        My_System                   := My_Back_Up_System;
+-                        Aborted                     := True;
+-                        Counter_Of_Aborted_Analysis :=
+-                           Long_Integer'Succ (Counter_Of_Aborted_Analysis);
+-                     then abort
+-                        The_Tool (The_System, My_Verbose);
+-                     end select;
+-                  else
+-                     Aborted := False;
+-                     The_Tool (The_System, My_Verbose);
+-                  end if;
++                  Aborted := False;
++                  The_Tool (The_System, My_Verbose);
+                   if Aborted then
+                      Schedulable := False;
+                   else
+@@ -1437,19 +1412,8 @@
+               ("Starting analysis on iteration: " &
+                Long_Integer'Image (Iters_To_Stop));
+          end if;
+-         if ATC_Enabled then
+-            select
+-               delay Analysis_Stop_Time;
+-               Aborted                     := True;
+-               Counter_Of_Aborted_Analysis :=
+-                  Long_Integer'Succ (Counter_Of_Aborted_Analysis);
+-            then abort
+-               The_Tool (The_System, My_Verbose);
+-            end select;
+-         else
+-            Aborted := False;
+-            The_Tool (The_System, My_Verbose);
+-         end if;
++         Aborted := False;
++         The_Tool (The_System, My_Verbose);
+          if Verbose then
+             if Aborted then
+                Put_Line ("    -> Analysis aborted.");
+@@ -1494,20 +1458,8 @@
+                     ("Starting analysis on iteration: " &
+                      Long_Integer'Image (Iters_To_Stop));
+                end if;
+-               if ATC_Enabled then
+-                  select
+-                     delay Analysis_Stop_Time;
+-                     My_System                   := My_Back_Up_System;
+-                     Aborted                     := True;
+-                     Counter_Of_Aborted_Analysis :=
+-                        Long_Integer'Succ (Counter_Of_Aborted_Analysis);
+-                  then abort
+-                     The_Tool (The_System, My_Verbose);
+-                  end select;
+-               else
+-                  Aborted := False;
+-                  The_Tool (The_System, My_Verbose);
+-               end if;
++               Aborted := False;
++               The_Tool (The_System, My_Verbose);
+                if Verbose then
+                   if Aborted then
+                      Put_Line ("    -> Analysis aborted.");
+diff -ruN orig/mast_analysis/mast-linear_scheduling_parameters_assignment_tools.adb new/mast_analysis/mast-linear_scheduling_parameters_assignment_tools.adb
+--- orig/mast_analysis/mast-linear_scheduling_parameters_assignment_tools.adb	2026-12-23 13:39:38
++++ new/mast_analysis/mast-linear_scheduling_parameters_assignment_tools.adb	2026-12-23 13:39:38
+@@ -2248,22 +2248,8 @@
+                   end if;
+ 
+                   Aborted := False;
+-                  if ATC_Enabled then
+-                     select
+-                        delay Analysis_Stop_Time;
+-                        My_System                   := My_Back_Up_System;
+-                        Aborted                     := True;
+-                        Counter_Of_Aborted_Analysis :=
+-                           Integer'Succ (Counter_Of_Aborted_Analysis);
+-                     then abort
+-                        The_Tool (The_System, Verbose,
+-                                  Stop_Factor_When_not_Schedulable);
+-                     end select;
+-                  else
+-                     Aborted := False;
+-                     The_Tool (The_System, Verbose,
+-                               Stop_Factor_When_not_Schedulable);
+-                  end if;
++                  The_Tool (The_System, Verbose,
++                            Stop_Factor_When_not_Schedulable);
+                   if Verbose then
+                      if Aborted then
+                         Put_Line ("    -> Analysis aborted.");

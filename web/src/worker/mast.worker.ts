@@ -28,6 +28,7 @@ interface RunResponse {
   stderr: string;
   durationMs: number;
   error?: string;
+  files?: Record<string, string>;
 }
 
 const ctx = self as unknown as {
@@ -125,6 +126,14 @@ async function runMast(request: RunRequest): Promise<RunResponse> {
     const stdout = decoder.decode(concatChunks(outChunks));
     const stderr = decoder.decode(concatChunks(errChunks));
 
+    const files: Record<string, string> = {};
+    for (const [name, entry] of virtualRoot.dir.contents.entries()) {
+      if (name === 'model.txt') continue;
+      if (entry instanceof File) {
+        files[name] = decoder.decode(entry.data);
+      }
+    }
+
     return {
       type: 'result',
       id: request.id,
@@ -133,6 +142,7 @@ async function runMast(request: RunRequest): Promise<RunResponse> {
       stderr,
       durationMs: performance.now() - started,
       error: runtimeError,
+      files,
     };
   } catch (error) {
     return {

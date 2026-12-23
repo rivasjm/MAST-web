@@ -27,6 +27,9 @@ Environment variables recognized by `scripts/build-wasm.sh`:
 | `GNAT_LLVM_PREFIX` | GNAT-LLVM root (contains `bin/llvm-gcc`, `lib/gnat-llvm/...`). If unset, inferred from `llvm-gcc` on `PATH`. |
 | `GNAT_LLVM_RESOURCE_DIR` | Clang resource directory containing `lib/wasm32-unknown-wasip1/libclang_rt.builtins.a`. Defaults to `$GNAT_LLVM_PREFIX/lib/clang/21` (Linux package layout). The macOS spike installation used `~/mast-wasm-spike/wasi/resource`. |
 | `GPRBUILD` | Path to the gprbuild executable (`gprbuild` from `PATH` by default). |
+| `LLVM_GCC` | Path to `llvm-gcc` (defaults to `$GNAT_LLVM_PREFIX/bin/llvm-gcc`). |
+| `LLVM_AR` | Path to `llvm-ar` (defaults to `$GNAT_LLVM_PREFIX/bin/llvm-ar` or `PATH`). |
+| `LLVM_RANLIB` | Path to `llvm-ranlib` (optional; falls back to `llvm-ar s`). |
 
 ## Toolchain setup (Linux x86_64)
 
@@ -65,17 +68,19 @@ cd MAST-web
 
 Steps performed:
 
-1. `scripts/prepare-mast.sh` checks that `third_party/mast` is at the pinned commit (can be skipped with `ALLOW_MAST_REV=1`), copies the submodule to `build/mast-src/`, removes its `.git`, and copies `wasm/mast_analysis_wasm.gpr` and `wasm/stubs/*.adb` into `build/mast-src/mast_analysis/`.
-2. Runs:
+1. `scripts/prepare-mast.sh` checks that `third_party/mast` is at the pinned commit (can be skipped with `ALLOW_MAST_REV=1`), copies the submodule to `build/mast-src/`, removes its `.git`, applies `wasm/patches/mast-wasm.patch` (removes timed `select ... then abort` blocks), and copies `wasm/mast_analysis_wasm.gpr` into `build/mast-src/mast_analysis/`.
+2. `scripts/prepare-rts.sh` copies the stock `rts-wasm-wasi-eh` runtime to `build/rts-wasm-wasi-eh/`, installs the missing GNAT `Ada.Numerics` units from `wasm/runtime/`, compiles them for wasm32 with `llvm-gcc`, and appends them to `libgnat.a` with `llvm-ar`.
+3. Runs:
    ```bash
    gprbuild -p -j0 -P build/mast-src/mast_analysis/mast_analysis_wasm.gpr \
      -XGNAT_LLVM_PREFIX="$GNAT_LLVM_PREFIX" \
      -XGNAT_LLVM_RESOURCE_DIR="$GNAT_LLVM_RESOURCE_DIR" \
-     --target=llvm --RTS="$GNAT_LLVM_PREFIX/lib/gnat-llvm/wasm32/rts-wasm-wasi-eh"
+     -XMAST_WASM_RTS="$PWD/build/rts-wasm-wasi-eh" \
+     --target=llvm --RTS="$PWD/build/rts-wasm-wasi-eh"
    ```
-3. Copies `build/mast-src/mast_analysis/bin_wasm/mast_analysis.wasm` to `build/wasm/mast_analysis.wasm` and `web/public/mast_analysis.wasm`.
+4. Copies `build/mast-src/mast_analysis/bin_wasm/mast_analysis.wasm` to `build/wasm/mast_analysis.wasm` and `web/public/mast_analysis.wasm`.
 
-The GPR project uses `for Target use "llvm"`, `--target=wasm32-wasip1`, `-O1`, `-E` in the binder, and `-Wl,-z,stack-size=16777216` in the linker. The `clang: warning: argument unused during compilation: '-static-libgcc'` warning is harmless.
+The GPR project uses `for Target use "llvm"`, `--target=wasm32-wasip1`, `-O1`, `-E` in the binder, and `-Wl,-z,stack-size=16777216` in the linker. The `clang: warning: argument unused during compilation: '-static-libgcc'` warning is harmless. The prebuilt toolchain directory is never modified.
 
 ## WASM vs native MAST parity tests
 
@@ -83,11 +88,11 @@ The GPR project uses `for Target use "llvm"`, `--target=wasm32-wasip1`, `-O1`, `
 node tests/parity/run-parity.mjs
 ```
 
-- Runs 56 cases (`8 models × 7 tools`) under Node/WASI (`node:wasi`, `tests/parity/run-wasi.mjs`), copying each example as `model.txt` into a temporary directory.
+- Runs 58 cases (`8 models × 7 tools` plus 2 assignment cases) under Node/WASI (`node:wasi`, `tests/parity/run-wasi.mjs`), copying each example as `model.txt` into a temporary directory.
 - Compares normalized output and exit code against `tests/parity/golden/*.out` and `tests/parity/cases.json`.
 - `tests/parity/normalize.mjs` normalizes **only** `Generation_Profile`, `Generation_Date`, and `Generation_Tool`, plus line endings and trailing spaces.
-- Models: `e1`, `e2`, `caseva_example`, `edf_example`, `example_5_3_5_4`, `np_example1_mast`, `np_table_16`, `aperiodic_example`.
-- Tools: `parse`, `default`, `classic_rm`, `non_preemptive_rm`, `edf_monoprocessor`, `offset_based_approx`, `holistic`.
+- Models: `e1`, `e2`, `caseva_example`, `edf_example`, `example_5_3_5_4`, `np_example1_mast`, `np_table_16`, `aperiodic_example`, plus `example_5_2_4_1` and `example_5_3_5_2` for assignment parity.
+- Tools: `parse`, `default`, `classic_rm`, `non_preemptive_rm`, `edf_monoprocessor`, `offset_based_approx`, `holistic`; assignment cases use `-p -s -t annealing` and `-p -s -t hospa`.
 
 The goldens were generated with the native MAST 1.7.0.1 binary (same source code) run with the file copied as `model.txt`, so `Parsing input file: model.txt` matches the WASM run. To regenerate them:
 
@@ -118,7 +123,7 @@ npx playwright install chromium   # or --with-deps chromium on Linux
 npm run test:e2e
 ```
 
-The E2E tests cover: loading examples and `classic_rm` with JSON export; restrictions and syntax errors; visual editor FP/EDF with RM priorities and validation; history, reload, export and import; cancelling a long run; offline operation with the service worker; and mobile viewport without horizontal overflow.
+The E2E tests cover: loading examples and `classic_rm` with JSON export; restrictions and syntax errors; visual editor FP/EDF with RM priorities and validation; priority assignment with the assigned-model view and download; history, reload, export and import; cancelling a long run; offline operation with the service worker; and mobile viewport without horizontal overflow.
 
 ## Continuous integration and Pages
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatDuration,
   formatTimeValue,
+  parseAssignedModel,
   parseMastOutput,
   parsePercent,
   statusLabel,
@@ -235,6 +236,41 @@ Final analysis status: DONE
     const parsed = parseMastOutput(base({ stdout }), 'default');
     expect(parsed.status).toBe('DONE');
     expect(parsed.resultsParseFailed).toBe(true);
+  });
+
+  it('parses assigned scheduling parameters from a dumped model', () => {
+    const text = `Scheduling_Server (
+   Type                       => Regular,
+   Name                       => task_1,
+   Server_Sched_Parameters    =>
+      ( Type         => Fixed_Priority_Policy,
+        The_Priority => 27306,
+        Preassigned  => NO),
+   Scheduler                  => cpu_1);
+
+Scheduling_Server (
+   Type                       => Regular,
+   Name                       => task_2,
+   Server_Sched_Parameters    =>
+      ( Type         => EDF_Policy,
+        Deadline     => 12.500,
+        Preassigned  => NO),
+   Scheduler                  => cpu_1);
+`;
+    expect(parseAssignedModel(text)).toEqual([
+      {
+        name: 'task_1',
+        policy: 'Fixed_Priority_Policy',
+        priority: '27306',
+        deadline: undefined,
+      },
+      {
+        name: 'task_2',
+        policy: 'EDF_Policy',
+        priority: undefined,
+        deadline: '12.500',
+      },
+    ]);
   });
 
   it('exposes formatting utilities', () => {

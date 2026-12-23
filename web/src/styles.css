@@ -641,6 +641,10 @@ select:disabled {
   flex: 0 0 110px;
 }
 
+.field-technique {
+  flex: 0 0 210px;
+}
+
 .check-group {
   display: flex;
   align-items: center;

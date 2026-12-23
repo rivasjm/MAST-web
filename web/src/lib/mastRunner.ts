@@ -12,6 +12,7 @@ interface RunResponse {
   stderr: string;
   durationMs: number;
   error?: string;
+  files?: Record<string, string>;
 }
 
 export interface RunnerRequest {
@@ -56,6 +57,7 @@ export class MastRunner {
         durationMs: data.durationMs,
         error: data.error,
         failure: data.error ? 'crash' : undefined,
+        files: data.files,
       });
     };
     worker.onerror = (event: ErrorEvent) => {

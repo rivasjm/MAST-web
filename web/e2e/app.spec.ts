@@ -206,6 +206,30 @@ test.describe('MAST-web on desktop', () => {
     expect(errors).toEqual([]);
   });
 
+  test('assigns priorities and exposes the assigned model', async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+
+    await loadExample(page, 'caseva_example');
+    await page.selectOption('[data-testid="tool-select"]', 'holistic');
+    await page.check('[data-testid="opt-assign"]');
+    await page.selectOption('[data-testid="technique-select"]', 'annealing');
+    await page.click('[data-testid="run-button"]');
+    await waitForRunToFinish(page);
+
+    await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
+    await expect(page.getByTestId('assigned-params-section')).toBeVisible();
+    await expect(page.getByTestId('assigned-params-table').locator('tbody tr')).toHaveCount(5);
+    await page.click('[data-testid="result-tab-assigned"]');
+    await expect(page.getByTestId('assigned-model-output')).toContainText('Fixed_Priority_Policy');
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.click('[data-testid="export-assigned-button"]'),
+    ]);
+    expect(download.suggestedFilename()).toBe('caseva_example-assigned.txt');
+    expect(errors).toEqual([]);
+  });
+
   test('local history persistence, export, and import', async ({
     page,
     browser,

@@ -27,6 +27,7 @@ export interface RawRunResult {
   durationMs: number;
   error?: string;
   failure?: FailureKind;
+  files?: Record<string, string>;
 }
 
 export interface ResponseTime {
@@ -740,6 +741,35 @@ export function parsePercent(value: string | undefined): number | null {
   if (!match) return null;
   const numeric = Number(match[0].replace(',', '.'));
   return Number.isFinite(numeric) ? numeric : null;
+}
+
+export interface AssignedParameter {
+  name: string;
+  policy: string;
+  priority?: string;
+  deadline?: string;
+}
+
+/**
+ * Extracts the scheduling parameters assigned by MAST from the dumped model
+ * description produced with `-d`.
+ */
+export function parseAssignedModel(text: string): AssignedParameter[] {
+  const result: AssignedParameter[] = [];
+  const blockRe =
+    /Scheduling_Server\s*\(([\s\S]*?)\n\s*Scheduler\s*=>/g;
+  let match: RegExpExecArray | null;
+  while ((match = blockRe.exec(text)) !== null) {
+    const block = match[1];
+    const name = /(?:^|\n)\s*Name\s*=>\s*([^,\n]+)/.exec(block)?.[1]?.trim();
+    const policyMatch = /Type\s*=>\s*(Fixed_Priority_Policy|EDF_Policy)/.exec(block);
+    if (!name || !policyMatch) continue;
+    const policy = policyMatch[1];
+    const priority = /The_Priority\s*=>\s*([^,\n)]+)/.exec(block)?.[1]?.trim();
+    const deadline = /Deadline\s*=>\s*([^,\n)]+)/.exec(block)?.[1]?.trim();
+    result.push({ name, policy, priority, deadline });
+  }
+  return result;
 }
 
 export function extractRestrictionId(message: string | undefined): string | null {

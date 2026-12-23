@@ -36,16 +36,19 @@ if ! command -v "$GPRBUILD_BIN" >/dev/null 2>&1; then
   exit 1
 fi
 
-"$ROOT/scripts/prepare-mast.sh"
-
+export GNAT_LLVM_PREFIX
 export PATH="$GNAT_LLVM_PREFIX/bin:$(dirname "$(command -v "$GPRBUILD_BIN")"):$PATH"
 
-RTS_DIR="$GNAT_LLVM_PREFIX/lib/gnat-llvm/wasm32/rts-wasm-wasi-eh"
+"$ROOT/scripts/prepare-mast.sh"
+"$ROOT/scripts/prepare-rts.sh"
+
+RTS_DIR="$ROOT/build/rts-wasm-wasi-eh"
 echo "Compiling mast_analysis.wasm with GNAT-LLVM at $GNAT_LLVM_PREFIX ..."
 "$GPRBUILD_BIN" -p -j0 \
   -P "$ROOT/build/mast-src/mast_analysis/mast_analysis_wasm.gpr" \
   -XGNAT_LLVM_PREFIX="$GNAT_LLVM_PREFIX" \
   -XGNAT_LLVM_RESOURCE_DIR="$RESOURCE_DIR" \
+  -XMAST_WASM_RTS="$RTS_DIR" \
   --target=llvm \
   --RTS="$RTS_DIR"
 

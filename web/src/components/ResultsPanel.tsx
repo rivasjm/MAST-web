@@ -5,6 +5,7 @@ import {
   formatDuration,
   formatTimeValue,
   isUnboundedValue,
+  parseAssignedModel,
   parsePercent,
   statusLabel,
   statusTone,
@@ -111,7 +112,7 @@ export function ResultsPanel({
   onQuickExample,
   onNewTemplate,
 }: ResultsPanelProps) {
-  const [view, setView] = useState<'summary' | 'raw'>('summary');
+  const [view, setView] = useState<'summary' | 'raw' | 'assigned'>('summary');
 
   useEffect(() => {
     setView('summary');
@@ -141,6 +142,14 @@ export function ResultsPanel({
     );
   };
 
+  const handleDownloadAssigned = () => {
+    if (!run || !assignedModel) return;
+    downloadTextFile(
+      `${slugifyModelName(run.modelName)}-assigned.txt`,
+      assignedModel,
+    );
+  };
+
   const handleDownloadJson = () => {
     if (!run || !parsed) return;
     const payload = {
@@ -161,6 +170,11 @@ export function ResultsPanel({
     );
   };
 
+  const assignedModel = run?.outcome.files?.['assigned_model.txt'];
+  const assignedParams = useMemo(
+    () => (assignedModel ? parseAssignedModel(assignedModel) : []),
+    [assignedModel],
+  );
   const toolInfo = getToolInfo(run?.tool ?? runningTool);
   const extraMessages = useMemo(() => {
     if (!parsed) return [];
@@ -348,6 +362,22 @@ export function ResultsPanel({
                 {run.outcome.stdout ? run.outcome.stdout.split('\n').length : 0}
               </span>
             </button>
+            {assignedModel && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === 'assigned'}
+                className={`result-view-tab ${view === 'assigned' ? 'active' : ''}`}
+                onClick={() => setView('assigned')}
+                data-testid="result-tab-assigned"
+              >
+                <Icon name="sliders" size={15} />
+                Assigned model
+                {assignedParams.length > 0 && (
+                  <span className="tab-count">{assignedParams.length}</span>
+                )}
+              </button>
+            )}
           </div>
 
           {view === 'raw' ? (
@@ -379,6 +409,27 @@ export function ResultsPanel({
                   <pre className="raw-output raw-stderr">{run.outcome.error}</pre>
                 </>
               )}
+            </div>
+          ) : view === 'assigned' && assignedModel ? (
+            <div className="results-body">
+              <div className="raw-meta">
+                <span>
+                  <strong>Assigned model</strong> · tool{' '}
+                  <code>{run.tool}</code> · model <code>{run.modelName}</code>
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  onClick={handleDownloadAssigned}
+                  data-testid="export-assigned-button"
+                >
+                  <Icon name="download" size={15} />
+                  Download assigned .txt
+                </button>
+              </div>
+              <pre className="raw-output" data-testid="assigned-model-output">
+                {assignedModel}
+              </pre>
             </div>
           ) : (
             <div className="results-body">
@@ -497,6 +548,37 @@ export function ResultsPanel({
 
               {parsed.status === 'DONE' && run.tool !== 'parse' && (
                 <>
+                  {assignedParams.length > 0 && (
+                    <div className="table-section" data-testid="assigned-params-section">
+                      <h3 className="subsection-title">
+                        Assigned scheduling parameters
+                        <span className="count-pill">{assignedParams.length}</span>
+                      </h3>
+                      <div className="table-scroll">
+                        <table className="data-table" data-testid="assigned-params-table">
+                          <thead>
+                            <tr>
+                              <th>Server</th>
+                              <th>Policy</th>
+                              <th>Priority</th>
+                              <th>Deadline</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {assignedParams.map((item, index) => (
+                              <tr key={`${item.name}-${index}`}>
+                                <td className="mono">{item.name}</td>
+                                <td>{item.policy}</td>
+                                <td className="num">{item.priority ?? '—'}</td>
+                                <td className="num">{item.deadline ?? '—'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="metrics-grid">
                     <div className="metric-card" data-testid="result-metric-slack">
                       <span className="metric-label">System slack</span>

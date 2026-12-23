@@ -448,6 +448,32 @@
       "exitCode": 0,
       "golden": "aperiodic_example.holistic.out",
       "lines": 69
+    },
+    {
+      "model": "example_5_2_4_1",
+      "tool": "classic_rm",
+      "args": [
+        "-p",
+        "-s",
+        "-t",
+        "annealing"
+      ],
+      "exitCode": 0,
+      "golden": "example_5_2_4_1.classic_rm.out",
+      "lines": 142
+    },
+    {
+      "model": "example_5_3_5_2",
+      "tool": "holistic",
+      "args": [
+        "-p",
+        "-s",
+        "-t",
+        "hospa"
+      ],
+      "exitCode": 0,
+      "golden": "example_5_3_5_2.holistic.out",
+      "lines": 130
     }
   ]
 }

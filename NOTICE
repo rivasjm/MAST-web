@@ -38,11 +38,14 @@ WebAssembly adaptations (without modifying the submodule)
 
 - New GPR project `wasm/mast_analysis_wasm.gpr` (Target llvm, runtime
   rts-wasm-wasi-eh, 16 MiB stack).
-- Stubs in `wasm/stubs/` for the bodies of
-  `Mast.Linear_Priority_Assignment_Tools` (Simulated_Annealing) and
-  `Mast.Linear_Scheduling_Parameters_Assignment_Tools` (HOSPA), which use
-  constructs unsupported by the WASI runtime. The corresponding tools are not
-  exposed in the web interface.
+- Patch `wasm/patches/mast-wasm.patch` removes timed `select ... then abort`
+  blocks from `Mast.Linear_Priority_Assignment_Tools` and
+  `Mast.Linear_Scheduling_Parameters_Assignment_Tools`; execution timeouts are
+  enforced by terminating the Web Worker instead of aborting inside Ada.
+- `scripts/prepare-rts.sh` adds the missing GNAT `Ada.Numerics` runtime units
+  from `wasm/runtime/` (vendored unmodified GCC 16.1.0 GNAT runtime sources)
+  to a private copy of the WASI runtime under `build/` so simulated annealing
+  and HOSPA work in WebAssembly.
 - MAST's XML input conversion (which spawns an external process) is not
   available in WebAssembly; the application works with text models (.txt).
 
@@ -58,6 +61,8 @@ Third-party components of the web project
 
 - GNAT-LLVM 16.1.5 and GNAT runtime for WASI (ovenpasta/gnat-llvm):
   GPL-3.0-or-later with the GCC runtime exception (GCC-exception-3.1).
+- Vendored GNAT runtime numerics units in `wasm/runtime/` (GCC 16.1.0):
+  GPL-3.0-or-later with the GCC Runtime Library Exception v3.1.
 - LLVM/Clang 21 (included in the toolchain package): Apache-2.0 with LLVM
   exception.
 - @bjorn3/browser_wasi_shim 0.4.2: MIT OR Apache-2.0.
