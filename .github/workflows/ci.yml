@@ -1,0 +1,177 @@
+name: CI y GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  MAST_PINNED_COMMIT: 8267d1236136adce25557acfe4245dd5a70e697f
+  GNAT_LLVM_URL: https://github.com/ovenpasta/gnat-llvm/releases/download/v16.1.5/gnat_llvm-16.1.5-x86_64-linux.tar.gz
+  GNAT_LLVM_SHA256: 6d40dfb174377fd0e982a880e25834a57fb6b9678241aea31f153323909510cc
+  GPRBUILD_URL: https://github.com/alire-project/GNAT-FSF-builds/releases/download/gprbuild-26.0.0-1/gprbuild-x86_64-linux-26.0.0-1.tar.gz
+  GPRBUILD_SHA256: e3f27f2515ec04d963f6badade6595993b1c091ba15d1919a7c75aad1b7ed49b
+
+jobs:
+  ci:
+    name: WASM, tests de paridad, tests unitarios, build web y E2E
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout con submódulo MAST
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Verificar el commit fijado de MAST
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(git -C third_party/mast rev-parse HEAD)"
+          echo "Submódulo MAST en: $actual"
+          test "$actual" = "$MAST_PINNED_COMMIT"
+
+      - name: Configurar Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Cache del toolchain GNAT-LLVM y gprbuild
+        id: toolchain-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ runner.temp }}/gnat-llvm
+            ${{ runner.temp }}/gprbuild
+          key: mast-web-toolchain-${{ runner.os }}-${{ hashFiles('wasm/toolchain.lock') }}
+
+      - name: Descargar GNAT-LLVM 16.1.5 (x86_64-linux, URL y SHA256 fijados)
+        if: steps.toolchain-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gnat-llvm"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gnat-llvm.tar.gz" "$GNAT_LLVM_URL"
+          echo "$GNAT_LLVM_SHA256  $RUNNER_TEMP/gnat-llvm.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gnat-llvm.tar.gz" -C "$RUNNER_TEMP/gnat-llvm" --strip-components=1
+          test -x "$RUNNER_TEMP/gnat-llvm/bin/llvm-gcc"
+          test -f "$RUNNER_TEMP/gnat-llvm/lib/clang/21/lib/wasm32-unknown-wasip1/libclang_rt.builtins.a"
+          test -d "$RUNNER_TEMP/gnat-llvm/lib/gnat-llvm/wasm32/rts-wasm-wasi-eh"
+          test -d "$RUNNER_TEMP/gnat-llvm/share/wasi-sysroot"
+          rm -f "$RUNNER_TEMP/gnat-llvm.tar.gz"
+
+      - name: Descargar gprbuild 26.0.1 (x86_64-linux, URL y SHA256 fijados)
+        if: steps.toolchain-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gprbuild"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gprbuild.tar.gz" "$GPRBUILD_URL"
+          echo "$GPRBUILD_SHA256  $RUNNER_TEMP/gprbuild.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gprbuild.tar.gz" -C "$RUNNER_TEMP/gprbuild" --strip-components=1
+          test -x "$RUNNER_TEMP/gprbuild/bin/gprbuild"
+          rm -f "$RUNNER_TEMP/gprbuild.tar.gz"
+
+      - name: Configurar entorno del toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "GNAT_LLVM_PREFIX=$RUNNER_TEMP/gnat-llvm" >> "$GITHUB_ENV"
+          echo "GPRBUILD=$RUNNER_TEMP/gprbuild/bin/gprbuild" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/gnat-llvm/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/gprbuild/bin" >> "$GITHUB_PATH"
+
+      - name: Instalar dependencias web
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+
+      - name: Compilar mast_analysis (Ada de MAST) a WebAssembly
+        run: ./scripts/build-wasm.sh
+
+      - name: Tests de paridad WASM frente a golden tests de MAST nativo
+        run: node tests/parity/run-parity.mjs
+
+      - name: Tests unitarios (Vitest)
+        working-directory: web
+        run: npm test
+
+      - name: Build de producción (Vite + service worker)
+        working-directory: web
+        run: npm run build
+        env:
+          NODE_ENV: production
+
+      - name: Instalar Chromium para Playwright
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: Tests E2E (Playwright, Chromium)
+        working-directory: web
+        run: npx playwright test
+
+      - name: Guardar informe de Playwright si algo falla
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            web/playwright-report
+            web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Publicar el build web como artefacto
+        uses: actions/upload-artifact@v7
+        with:
+          name: mast-web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Desplegar en GitHub Pages
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    needs: ci
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+      actions: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Descargar el build web
+        uses: actions/download-artifact@v8
+        with:
+          name: mast-web-dist
+          path: dist
+
+      - name: Configurar GitHub Pages
+        uses: actions/configure-pages@v6
+
+      - name: Empaquetar artefacto de GitHub Pages
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+      - name: Desplegar en GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
