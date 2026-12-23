@@ -13,7 +13,7 @@ Updated: 2026-12-23 (UI redesign: workspace shell, results visualizer, storage v
   - `cd web && npm run build`: clean TypeScript + Vite + service worker build (content-based cache version hash).
   - `cd web && npx playwright test`: 12/12 E2E tests passed on Chromium.
   - `git diff --check`: clean.
-- **CI / Pages:** verified after pushing the redesign commit (see GitHub Actions run on `main`; deploy job publishes the build artifact to Pages).
+- **Last verified green workflow:** run [`51353779377`](https://github.com/rivasjm/MAST-web/actions/runs/51353779377), commit `7965746`, both `CI and GitHub Pages` jobs succeeded (WASM build, parity, unit tests, build, E2E, deploy). Public URL `https://rivasjm.github.io/MAST-web/` and `/sw.js` returned HTTP 200 after deployment.
 - **Blockers:** none.
 
 ## Completed milestones
