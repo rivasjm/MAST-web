@@ -1,0 +1,105 @@
+MAST Version: 1.7.0.1
+Parsing input file: model.txt
+Priorities are all in range
+Final invocation of the analysis tool...
+The system is schedulable
+Results:
+Real_Time_Situation (
+   Model_Name         => caseva,
+   Model_Date         => 2000-01-01,
+   Generation_Tool    => <meta>,
+   Generation_Profile => <meta>,
+   Generation_Date    => <meta>);
+
+Transaction (
+   Name     => servo_control,
+   Results  =>
+       ((Type                          => Timing_Result,
+         Event_Name                    => o1,
+         Num_Of_Suspensions            => 0,
+         Worst_Blocking_Time           => 135.000,
+         Worst_Global_Response_Times   =>
+            ((Referenced_Event => e1,
+              Time_Value       => 1420.00)),
+         Best_Global_Response_Times    =>
+            ((Referenced_Event => e1,
+              Time_Value       => 0.000)),
+         Jitters                       =>
+            ((Referenced_Event => e1,
+              Time_Value       => 1420.00)))));
+
+Transaction (
+   Name     => trajectory_planning,
+   Results  =>
+       ((Type                          => Timing_Result,
+         Event_Name                    => o2,
+         Num_Of_Suspensions            => 0,
+         Worst_Blocking_Time           => 135.000,
+         Worst_Global_Response_Times   =>
+            ((Referenced_Event => e2,
+              Time_Value       => 13240.00)),
+         Best_Global_Response_Times    =>
+            ((Referenced_Event => e2,
+              Time_Value       => 0.000)),
+         Jitters                       =>
+            ((Referenced_Event => e2,
+              Time_Value       => 13240.00)))));
+
+Transaction (
+   Name     => light_manager,
+   Results  =>
+       ((Type                          => Timing_Result,
+         Event_Name                    => o3,
+         Num_Of_Suspensions            => 0,
+         Worst_Blocking_Time           => 217.000,
+         Worst_Global_Response_Times   =>
+            ((Referenced_Event => e3,
+              Time_Value       => 13646.00)),
+         Best_Global_Response_Times    =>
+            ((Referenced_Event => e3,
+              Time_Value       => 0.000)),
+         Jitters                       =>
+            ((Referenced_Event => e3,
+              Time_Value       => 13646.00)))));
+
+Transaction (
+   Name     => reporter,
+   Results  =>
+       ((Type                          => Timing_Result,
+         Event_Name                    => o4,
+         Num_Of_Suspensions            => 0,
+         Worst_Blocking_Time           => 217.000,
+         Worst_Global_Response_Times   =>
+            ((Referenced_Event => e4,
+              Time_Value       => 137752.00)),
+         Best_Global_Response_Times    =>
+            ((Referenced_Event => e4,
+              Time_Value       => 0.000)),
+         Jitters                       =>
+            ((Referenced_Event => e4,
+              Time_Value       => 137752.00)))));
+
+Transaction (
+   Name     => message_logger,
+   Results  =>
+       ((Type                          => Timing_Result,
+         Event_Name                    => o5,
+         Num_Of_Suspensions            => 0,
+         Worst_Blocking_Time           => 217.000,
+         Worst_Global_Response_Times   =>
+            ((Referenced_Event => e5,
+              Time_Value       => 226731.00)),
+         Best_Global_Response_Times    =>
+            ((Referenced_Event => e5,
+              Time_Value       => 0.000)),
+         Jitters                       =>
+            ((Referenced_Event => e5,
+              Time_Value       => 226731.00)))));
+
+Processing_Resource (
+   Name     => processor_1,
+   Results  =>
+       ((Type   => Utilization,
+         Total  => 54.19%)));
+
+Final analysis status: DONE

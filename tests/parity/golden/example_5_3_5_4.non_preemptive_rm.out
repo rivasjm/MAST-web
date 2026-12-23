@@ -1,0 +1,8 @@
+MAST Version: 1.7.0.1
+Parsing input file: model.txt
+Priorities are all in range
+Final invocation of the analysis tool...
+Restriction Not Met
+Non Preemptive Rate Monotonic Analysis Restrictions not met: Simple_Transactions_Only
+
+Final analysis status: ERROR (Restriction not met)

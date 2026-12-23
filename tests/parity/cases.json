@@ -1,0 +1,453 @@
+{
+  "reference": "MAST 1.7.0.1 (binario nativo)",
+  "cases": [
+    {
+      "model": "e1",
+      "tool": "parse",
+      "args": [],
+      "exitCode": 0,
+      "golden": "e1.parse.out",
+      "lines": 4
+    },
+    {
+      "model": "e1",
+      "tool": "default",
+      "args": [],
+      "exitCode": 0,
+      "golden": "e1.default.out",
+      "lines": 105
+    },
+    {
+      "model": "e1",
+      "tool": "classic_rm",
+      "args": [],
+      "exitCode": 1,
+      "golden": "e1.classic_rm.out",
+      "lines": 8
+    },
+    {
+      "model": "e1",
+      "tool": "non_preemptive_rm",
+      "args": [],
+      "exitCode": 1,
+      "golden": "e1.non_preemptive_rm.out",
+      "lines": 8
+    },
+    {
+      "model": "e1",
+      "tool": "edf_monoprocessor",
+      "args": [],
+      "exitCode": 0,
+      "golden": "e1.edf_monoprocessor.out",
+      "lines": 105
+    },
+    {
+      "model": "e1",
+      "tool": "offset_based_approx",
+      "args": [],
+      "exitCode": 1,
+      "golden": "e1.offset_based_approx.out",
+      "lines": 8
+    },
+    {
+      "model": "e1",
+      "tool": "holistic",
+      "args": [],
+      "exitCode": 1,
+      "golden": "e1.holistic.out",
+      "lines": 8
+    },
+    {
+      "model": "e2",
+      "tool": "parse",
+      "args": [],
+      "exitCode": 0,
+      "golden": "e2.parse.out",
+      "lines": 4
+    },
+    {
+      "model": "e2",
+      "tool": "default",
+      "args": [],
+      "exitCode": 0,
+      "golden": "e2.default.out",
+      "lines": 105
+    },
+    {
+      "model": "e2",
+      "tool": "classic_rm",
+      "args": [],
+      "exitCode": 1,
+      "golden": "e2.classic_rm.out",
+      "lines": 8
+    },
+    {
+      "model": "e2",
+      "tool": "non_preemptive_rm",
+      "args": [],
+      "exitCode": 1,
+      "golden": "e2.non_preemptive_rm.out",
+      "lines": 8
+    },
+    {
+      "model": "e2",
+      "tool": "edf_monoprocessor",
+      "args": [],
+      "exitCode": 0,
+      "golden": "e2.edf_monoprocessor.out",
+      "lines": 105
+    },
+    {
+      "model": "e2",
+      "tool": "offset_based_approx",
+      "args": [],
+      "exitCode": 1,
+      "golden": "e2.offset_based_approx.out",
+      "lines": 8
+    },
+    {
+      "model": "e2",
+      "tool": "holistic",
+      "args": [],
+      "exitCode": 1,
+      "golden": "e2.holistic.out",
+      "lines": 8
+    },
+    {
+      "model": "caseva_example",
+      "tool": "parse",
+      "args": [],
+      "exitCode": 0,
+      "golden": "caseva_example.parse.out",
+      "lines": 4
+    },
+    {
+      "model": "caseva_example",
+      "tool": "default",
+      "args": [],
+      "exitCode": 0,
+      "golden": "caseva_example.default.out",
+      "lines": 105
+    },
+    {
+      "model": "caseva_example",
+      "tool": "classic_rm",
+      "args": [],
+      "exitCode": 0,
+      "golden": "caseva_example.classic_rm.out",
+      "lines": 105
+    },
+    {
+      "model": "caseva_example",
+      "tool": "non_preemptive_rm",
+      "args": [],
+      "exitCode": 0,
+      "golden": "caseva_example.non_preemptive_rm.out",
+      "lines": 105
+    },
+    {
+      "model": "caseva_example",
+      "tool": "edf_monoprocessor",
+      "args": [],
+      "exitCode": 1,
+      "golden": "caseva_example.edf_monoprocessor.out",
+      "lines": 8
+    },
+    {
+      "model": "caseva_example",
+      "tool": "offset_based_approx",
+      "args": [],
+      "exitCode": 0,
+      "golden": "caseva_example.offset_based_approx.out",
+      "lines": 105
+    },
+    {
+      "model": "caseva_example",
+      "tool": "holistic",
+      "args": [],
+      "exitCode": 0,
+      "golden": "caseva_example.holistic.out",
+      "lines": 105
+    },
+    {
+      "model": "edf_example",
+      "tool": "parse",
+      "args": [],
+      "exitCode": 0,
+      "golden": "edf_example.parse.out",
+      "lines": 4
+    },
+    {
+      "model": "edf_example",
+      "tool": "default",
+      "args": [],
+      "exitCode": 0,
+      "golden": "edf_example.default.out",
+      "lines": 105
+    },
+    {
+      "model": "edf_example",
+      "tool": "classic_rm",
+      "args": [],
+      "exitCode": 1,
+      "golden": "edf_example.classic_rm.out",
+      "lines": 8
+    },
+    {
+      "model": "edf_example",
+      "tool": "non_preemptive_rm",
+      "args": [],
+      "exitCode": 1,
+      "golden": "edf_example.non_preemptive_rm.out",
+      "lines": 8
+    },
+    {
+      "model": "edf_example",
+      "tool": "edf_monoprocessor",
+      "args": [],
+      "exitCode": 0,
+      "golden": "edf_example.edf_monoprocessor.out",
+      "lines": 105
+    },
+    {
+      "model": "edf_example",
+      "tool": "offset_based_approx",
+      "args": [],
+      "exitCode": 0,
+      "golden": "edf_example.offset_based_approx.out",
+      "lines": 105
+    },
+    {
+      "model": "edf_example",
+      "tool": "holistic",
+      "args": [],
+      "exitCode": 0,
+      "golden": "edf_example.holistic.out",
+      "lines": 105
+    },
+    {
+      "model": "example_5_3_5_4",
+      "tool": "parse",
+      "args": [],
+      "exitCode": 0,
+      "golden": "example_5_3_5_4.parse.out",
+      "lines": 4
+    },
+    {
+      "model": "example_5_3_5_4",
+      "tool": "default",
+      "args": [],
+      "exitCode": 0,
+      "golden": "example_5_3_5_4.default.out",
+      "lines": 112
+    },
+    {
+      "model": "example_5_3_5_4",
+      "tool": "classic_rm",
+      "args": [],
+      "exitCode": 1,
+      "golden": "example_5_3_5_4.classic_rm.out",
+      "lines": 8
+    },
+    {
+      "model": "example_5_3_5_4",
+      "tool": "non_preemptive_rm",
+      "args": [],
+      "exitCode": 1,
+      "golden": "example_5_3_5_4.non_preemptive_rm.out",
+      "lines": 8
+    },
+    {
+      "model": "example_5_3_5_4",
+      "tool": "edf_monoprocessor",
+      "args": [],
+      "exitCode": 1,
+      "golden": "example_5_3_5_4.edf_monoprocessor.out",
+      "lines": 8
+    },
+    {
+      "model": "example_5_3_5_4",
+      "tool": "offset_based_approx",
+      "args": [],
+      "exitCode": 0,
+      "golden": "example_5_3_5_4.offset_based_approx.out",
+      "lines": 112
+    },
+    {
+      "model": "example_5_3_5_4",
+      "tool": "holistic",
+      "args": [],
+      "exitCode": 0,
+      "golden": "example_5_3_5_4.holistic.out",
+      "lines": 112
+    },
+    {
+      "model": "np_example1_mast",
+      "tool": "parse",
+      "args": [],
+      "exitCode": 0,
+      "golden": "np_example1_mast.parse.out",
+      "lines": 4
+    },
+    {
+      "model": "np_example1_mast",
+      "tool": "default",
+      "args": [],
+      "exitCode": 0,
+      "golden": "np_example1_mast.default.out",
+      "lines": 70
+    },
+    {
+      "model": "np_example1_mast",
+      "tool": "classic_rm",
+      "args": [],
+      "exitCode": 0,
+      "golden": "np_example1_mast.classic_rm.out",
+      "lines": 70
+    },
+    {
+      "model": "np_example1_mast",
+      "tool": "non_preemptive_rm",
+      "args": [],
+      "exitCode": 0,
+      "golden": "np_example1_mast.non_preemptive_rm.out",
+      "lines": 70
+    },
+    {
+      "model": "np_example1_mast",
+      "tool": "edf_monoprocessor",
+      "args": [],
+      "exitCode": 1,
+      "golden": "np_example1_mast.edf_monoprocessor.out",
+      "lines": 8
+    },
+    {
+      "model": "np_example1_mast",
+      "tool": "offset_based_approx",
+      "args": [],
+      "exitCode": 0,
+      "golden": "np_example1_mast.offset_based_approx.out",
+      "lines": 70
+    },
+    {
+      "model": "np_example1_mast",
+      "tool": "holistic",
+      "args": [],
+      "exitCode": 0,
+      "golden": "np_example1_mast.holistic.out",
+      "lines": 70
+    },
+    {
+      "model": "np_table_16",
+      "tool": "parse",
+      "args": [],
+      "exitCode": 0,
+      "golden": "np_table_16.parse.out",
+      "lines": 4
+    },
+    {
+      "model": "np_table_16",
+      "tool": "default",
+      "args": [],
+      "exitCode": 0,
+      "golden": "np_table_16.default.out",
+      "lines": 70
+    },
+    {
+      "model": "np_table_16",
+      "tool": "classic_rm",
+      "args": [],
+      "exitCode": 0,
+      "golden": "np_table_16.classic_rm.out",
+      "lines": 70
+    },
+    {
+      "model": "np_table_16",
+      "tool": "non_preemptive_rm",
+      "args": [],
+      "exitCode": 0,
+      "golden": "np_table_16.non_preemptive_rm.out",
+      "lines": 70
+    },
+    {
+      "model": "np_table_16",
+      "tool": "edf_monoprocessor",
+      "args": [],
+      "exitCode": 1,
+      "golden": "np_table_16.edf_monoprocessor.out",
+      "lines": 8
+    },
+    {
+      "model": "np_table_16",
+      "tool": "offset_based_approx",
+      "args": [],
+      "exitCode": 0,
+      "golden": "np_table_16.offset_based_approx.out",
+      "lines": 70
+    },
+    {
+      "model": "np_table_16",
+      "tool": "holistic",
+      "args": [],
+      "exitCode": 0,
+      "golden": "np_table_16.holistic.out",
+      "lines": 70
+    },
+    {
+      "model": "aperiodic_example",
+      "tool": "parse",
+      "args": [],
+      "exitCode": 0,
+      "golden": "aperiodic_example.parse.out",
+      "lines": 4
+    },
+    {
+      "model": "aperiodic_example",
+      "tool": "default",
+      "args": [],
+      "exitCode": 0,
+      "golden": "aperiodic_example.default.out",
+      "lines": 69
+    },
+    {
+      "model": "aperiodic_example",
+      "tool": "classic_rm",
+      "args": [],
+      "exitCode": 0,
+      "golden": "aperiodic_example.classic_rm.out",
+      "lines": 69
+    },
+    {
+      "model": "aperiodic_example",
+      "tool": "non_preemptive_rm",
+      "args": [],
+      "exitCode": 0,
+      "golden": "aperiodic_example.non_preemptive_rm.out",
+      "lines": 69
+    },
+    {
+      "model": "aperiodic_example",
+      "tool": "edf_monoprocessor",
+      "args": [],
+      "exitCode": 1,
+      "golden": "aperiodic_example.edf_monoprocessor.out",
+      "lines": 8
+    },
+    {
+      "model": "aperiodic_example",
+      "tool": "offset_based_approx",
+      "args": [],
+      "exitCode": 0,
+      "golden": "aperiodic_example.offset_based_approx.out",
+      "lines": 69
+    },
+    {
+      "model": "aperiodic_example",
+      "tool": "holistic",
+      "args": [],
+      "exitCode": 0,
+      "golden": "aperiodic_example.holistic.out",
+      "lines": 69
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+MAST Version: 1.7.0.1
+Parsing input file: model.txt
+Priorities are all in range
+Final invocation of the analysis tool...
+The system is schedulable
+Results:
+Real_Time_Situation (
+   Generation_Tool    => <meta>,
+   Generation_Profile => <meta>,
+   Generation_Date    => <meta>);
+
+Transaction (
+   Name     => tap,
+   Results  =>
+       ((Type                          => Timing_Result,
+         Event_Name                    => eo1,
+         Num_Of_Suspensions            => 0,
+         Worst_Blocking_Time           => 0.000,
+         Worst_Global_Response_Times   =>
+            ((Referenced_Event => e1,
+              Time_Value       => 4.300)),
+         Best_Global_Response_Times    =>
+            ((Referenced_Event => e1,
+              Time_Value       => 0.000)),
+         Jitters                       =>
+            ((Referenced_Event => e1,
+              Time_Value       => 0.800000)))));
+
+Transaction (
+   Name     => tper1,
+   Results  =>
+       ((Type                          => Timing_Result,
+         Event_Name                    => eo2,
+         Num_Of_Suspensions            => 0,
+         Worst_Blocking_Time           => 0.000,
+         Worst_Global_Response_Times   =>
+            ((Referenced_Event => e2,
+              Time_Value       => 1.000)),
+         Best_Global_Response_Times    =>
+            ((Referenced_Event => e2,
+              Time_Value       => 0.000)),
+         Jitters                       =>
+            ((Referenced_Event => e2,
+              Time_Value       => 1.000)))));
+
+Transaction (
+   Name     => tper2,
+   Results  =>
+       ((Type                          => Timing_Result,
+         Event_Name                    => eo3,
+         Num_Of_Suspensions            => 0,
+         Worst_Blocking_Time           => 0.000,
+         Worst_Global_Response_Times   =>
+            ((Referenced_Event => e3,
+              Time_Value       => 2.400)),
+         Best_Global_Response_Times    =>
+            ((Referenced_Event => e3,
+              Time_Value       => 0.000)),
+         Jitters                       =>
+            ((Referenced_Event => e3,
+              Time_Value       => 2.400)))));
+
+Processing_Resource (
+   Name     => cpu1,
+   Results  =>
+       ((Type   => Utilization,
+         Total  => 84.19%)));
+
+Final analysis status: DONE

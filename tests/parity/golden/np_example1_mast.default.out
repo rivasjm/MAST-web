@@ -1,0 +1,70 @@
+MAST Version: 1.7.0.1
+Parsing input file: model.txt
+Priorities are all in range
+Final invocation of the analysis tool...
+Timing requirements not met
+Results:
+Real_Time_Situation (
+   Model_Name         => ejemplopaper.pte,
+   Generation_Tool    => <meta>,
+   Generation_Profile => <meta>,
+   Generation_Date    => <meta>);
+
+Transaction (
+   Name     => a,
+   Results  =>
+       ((Type                          => Timing_Result,
+         Event_Name                    => a.output,
+         Num_Of_Suspensions            => 0,
+         Worst_Blocking_Time           => 1.000,
+         Worst_Global_Response_Times   =>
+            ((Referenced_Event => a.input,
+              Time_Value       => 2.000)),
+         Best_Global_Response_Times    =>
+            ((Referenced_Event => a.input,
+              Time_Value       => 0.000)),
+         Jitters                       =>
+            ((Referenced_Event => a.input,
+              Time_Value       => 2.000)))));
+
+Transaction (
+   Name     => b,
+   Results  =>
+       ((Type                          => Timing_Result,
+         Event_Name                    => b.output,
+         Num_Of_Suspensions            => 0,
+         Worst_Blocking_Time           => 1.000,
+         Worst_Global_Response_Times   =>
+            ((Referenced_Event => b.input,
+              Time_Value       => 4.000)),
+         Best_Global_Response_Times    =>
+            ((Referenced_Event => b.input,
+              Time_Value       => 0.000)),
+         Jitters                       =>
+            ((Referenced_Event => b.input,
+              Time_Value       => 4.000)))));
+
+Transaction (
+   Name     => c,
+   Results  =>
+       ((Type                          => Timing_Result,
+         Event_Name                    => c.output,
+         Num_Of_Suspensions            => 0,
+         Worst_Blocking_Time           => 0.000,
+         Worst_Global_Response_Times   =>
+            ((Referenced_Event => c.input,
+              Time_Value       => 5.000)),
+         Best_Global_Response_Times    =>
+            ((Referenced_Event => c.input,
+              Time_Value       => 0.000)),
+         Jitters                       =>
+            ((Referenced_Event => c.input,
+              Time_Value       => 5.000)))));
+
+Processing_Resource (
+   Name     => cpu,
+   Results  =>
+       ((Type   => Utilization,
+         Total  => 97.14%)));
+
+Final analysis status: NOT-SCHEDULABLE

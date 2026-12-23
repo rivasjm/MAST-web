@@ -1,0 +1,8 @@
+MAST Version: 1.7.0.1
+Parsing input file: model.txt
+Priorities are all in range
+Final invocation of the analysis tool...
+Restriction Not Met
+Classic Rate Monotonic Analysis Restrictions not met: Fixed_Priority_Only
+
+Final analysis status: ERROR (Restriction not met)
