@@ -1,0 +1,46 @@
+--  MAST-web: proyecto GPR para compilar mast_analysis (Ada) a wasm32-wasip1.
+--
+--  Se copia junto a las fuentes de MAST en build/mast-src/mast_analysis/
+--  mediante scripts/prepare-mast.sh. No modifica third_party/mast.
+--
+--  Variables externas:
+--    GNAT_LLVM_PREFIX       raiz del compilador GNAT-LLVM (obligatoria)
+--    GNAT_LLVM_RESOURCE_DIR directorio de recursos de clang con
+--                           lib/wasm32-unknown-wasip1/libclang_rt.builtins.a
+--                           (por defecto GNAT_LLVM_PREFIX/lib/clang/21, que es
+--                           donde lo instala la release de ovenpasta/gnat-llvm)
+project Mast_Analysis_Wasm is
+   Prefix := external ("GNAT_LLVM_PREFIX");
+   Resource_Dir := external ("GNAT_LLVM_RESOURCE_DIR",
+                             Prefix & "/lib/clang/21");
+
+   for Target use "llvm";
+   for Runtime ("Ada") use Prefix & "/lib/gnat-llvm/wasm32/rts-wasm-wasi-eh";
+   for Source_Dirs use (".", "../utils");
+   for Object_Dir use "obj_wasm";
+   for Exec_Dir use "bin_wasm";
+   for Main use ("mast_analysis.adb");
+
+   package Compiler is
+      for Switches ("Ada") use
+        ("--target=wasm32-wasip1", "-O1", "-gnatwa", "-gnatw.X", "-gnatVa");
+   end Compiler;
+
+   package Binder is
+      --  -E: codigo independiente de la posicion (necesario en wasm).
+      for Switches ("Ada") use ("-E");
+   end Binder;
+
+   package Linker is
+      for Switches ("Ada") use
+        ("--target=wasm32-wasip1",
+         "--sysroot=" & Prefix & "/share/wasi-sysroot",
+         "-resource-dir=" & Resource_Dir,
+         --  16 MiB de pila: imprescindible para el parser (fgetc).
+         "-Wl,-z,stack-size=16777216");
+   end Linker;
+
+   package Builder is
+      for Executable ("mast_analysis.adb") use "mast_analysis.wasm";
+   end Builder;
+end Mast_Analysis_Wasm;

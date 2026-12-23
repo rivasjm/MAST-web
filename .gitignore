@@ -1,0 +1,20 @@
+# Dependencias y artefactos de build
+node_modules/
+web/node_modules/
+web/dist/
+web/test-results/
+web/playwright-report/
+web/blob-report/
+build/
+
+# Artefactos generados por scripts (se reconstruyen en CI)
+web/public/mast_analysis.wasm
+web/public/examples/
+
+# Sistema / editor / logs
+.DS_Store
+*.log
+*.tmp
+.idea/
+.vscode/
+*.swp

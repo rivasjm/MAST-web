@@ -1,0 +1,3 @@
+[submodule "third_party/mast"]
+	path = third_party/mast
+	url = https://github.com/istr-uc/MAST.git
