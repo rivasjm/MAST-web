@@ -9,16 +9,23 @@ Static web application to **model, validate, and analyze real-time systems with 
 
 ## Features
 
-- **MAST text editor** with basic syntax highlighting (CodeMirror 6): paste, open `.txt`, drag and drop, download, new template, and a library of 8 representative MAST examples.
-- **Visual editor** for simple single-processor models: a `Regular_Processor` resource, a `Fixed_Priority` or `EDF` scheduler, and periodic tasks with `T`, `C`, `D`, and priority. Generates valid MAST `.txt`, computes utilization, assigns RM priorities, validates with `parse`, and lets you move it to the free-text editor.
-- **MAST engine in WebAssembly** running in a Web Worker with `@bjorn3/browser_wasi_shim` and an in-memory virtual filesystem. Available tools:
-  `parse`, `default`, `classic_rm`, `non_preemptive_rm`, `edf_monoprocessor`, `offset_based_approx`, and `holistic`.
-- **Priority and scheduling parameter assignment**: `-p` with automatic technique selection or explicit `-t` techniques (`monoprocessor`, `hospa`, `pd`, `npd`, `ud`, `ed`, `eqs`, `eqf`, `annealing`). The assigned model is shown as a table of scheduling parameters and can be inspected and downloaded.
-- **Basic options**: `-v` (verbose), `-c` (ceilings), `-s` (slacks), and a configurable maximum time (10 s, 30 s, 60 s, 2 min). Long-running executions can be **cancelled** by terminating the worker.
-- **Parsed results**: final status (schedulable / not schedulable / error / restriction not met / syntax error with line and column / cancelled / timed out), system slack, utilization per processor, response-time and blocking tables per transaction, resources, warnings, and assigned scheduling parameters. The **raw MAST output** is always preserved with copy and `.txt`/`.json` export.
-- **Local history**: runs and models stored in IndexedDB (with localStorage fallback), preferences and draft. History export/import as JSON, and `.txt` model downloads.
-- **Offline support and PWA**: service worker generated at build time that precaches the application, the `.wasm`, and the examples; works offline after the first load. No telemetry or third-party requests.
-- **Responsive design** with light/dark/system theme and accessibility considerations.
+- **IDE-like workspace** with a fixed explorer sidebar: **My systems** (UUID-based user systems) and **Examples** (10 curated read-only MAST models with search/filter and metadata/tags such as policy, processors, and assignment friendliness). Row actions: rename, duplicate, delete with undo, and download.
+- **System lifecycle**: create a new system from a visual template, a blank text model, or an imported `.txt`; editable system name (label), source/validation badges, autosave with revision conflict detection, and **Download system (.txt)** including unsaved changes.
+- **Visual/Text ownership**: each system is owned by exactly one editor. Visual systems have an editable form and a read-only Text preview with explicit **Convert to text**; until you accept the conversion you can revert to the visual form. Text systems show a read-only structure summary on the Visual tab instead of attempting reverse parsing.
+- **Visual editor** for simple single-processor models: a `Regular_Processor` resource, a `Fixed_Priority` or `EDF` scheduler, and periodic tasks with `T`, `C`, `D`, priority, and a per-task **Fixed / Let MAST assign** control (`Preassigned => YES`/`NO`) with a warning when every task is fixed. Computes utilization, validates with `parse`, and exports `.txt`.
+- **MAST engine in WebAssembly** running in a Web Worker with `@bjorn3/browser_wasi_shim` and an in-memory virtual filesystem. Available tools: `parse`, `default`, `classic_rm`, `non_preemptive_rm`, `edf_monoprocessor`, `offset_based_approx`, and `holistic`.
+- **Compact run bar** with a visible summary and expandable details: human-labeled Analysis selector with restriction hints and “likely incompatible” warnings, a separate **Assignment** toggle and technique selector (Proportional Deadline PD, Normalized Proportional Deadline NPD, Ultimate Deadline UD, Effective Deadline ED, monoprocessor, HOSPA, EQS, EQF, simulated annealing), Slack, Ceilings (locked on while assignment is on, because assignment implies ceilings), and an **Advanced** section with verbose, timeout, and the equivalent CLI command preview. **Validate** (parse only), **Run analysis**, and **Cancel** are separate actions.
+- **Priority and scheduling parameter assignment**: captured with `-d assigned_model.txt`; results compare before → after parameters, clearly show **No parameters changed** when the assigned model is identical, and offer **Save as new system** plus download of the assigned model.
+- **Four-tab results visualizer**:
+  1. **Overview** — verdict first (Schedulable / Not schedulable / Error / Restriction not met / Parse error / Cancelled / Timed out), run metadata, global metrics, utilization for every processor, and tables for `NOT-SCHEDULABLE` too.
+  2. **Flows & Tasks** — per-flow timing cards (slack, worst/best response, jitter, blocking, suspensions) plus expandable task rows and a flat sortable task table joined through event → activity → operation/server from the MAST model, with explicit **Not resolved** rows and response/deadline bars.
+  3. **Assignment** — assigned parameters table (server, policy, priority/deadline, preassigned), before → after comparison highlighting changes, no-change state, and Save as new system.
+  4. **Raw** — stdout/stderr, parser diagnostics, optional `mast_parser.lis`, copy-to-clipboard, and downloads for results `.json`, raw `.txt`, and assigned model `.txt`.
+- **Stale-results protection**: runs are tied to the system UUID and to a content/config hash. Changing the model or run configuration keeps the previous results visible with **Results are from an earlier version** and **Run again**.
+- **History snapshots**: record one immutable snapshot per `Run analysis` (failed runs/timeouts included; validations and cancellations are not snapshotted). Two-pane History with snapshot list and detail, raw output re-parsed on open, **Restore as copy** (never overwrites saved systems or global preferences), **Run again**, pin/delete, basic comparison of two snapshots, storage usage estimate, limits, and JSON export/import (accepts legacy v1 exports too).
+- **Storage v2**: IndexedDB stores `systems`, `snapshots`, and `validations` with UUID identifiers; v1 `runs`/`models` and legacy Spanish enum values migrate automatically. Visible banners handle blocked/versionchange upgrades, quota errors, and multi-tab edit conflicts (with Save as copy). Global preferences and per-system drafts live in localStorage, separate from snapshot data.
+- **Offline support and PWA**: service worker generated at build time that precaches the application, the `.wasm`, and examples, with a version hash computed from file **contents**; works offline after the first load. No telemetry or third-party requests.
+- **Responsive and accessible design** with light/dark/system theme: mobile explorer drawer, Model/Configure/Results panes, sticky run actions, stacked table cards, keyboard-accessible tabs with arrow navigation, and non-color status labels.
 
 ## Quick start
 
@@ -50,39 +57,42 @@ The `.wasm` and copied examples are **not versioned**: they are generated by `sc
 
 ## Usage
 
-### 1. Load or write a model
+### 1. Load, create, or edit a system
 
-- Type or paste MAST in the **Text editor**, open a `.txt` with **Open .txt**, or drag it onto the editor.
-- The **Example library** contains a selection of models from `third_party/mast/examples`: `e1`, `e2`, `caseva_example`, `edf_example`, `example_5_3_5_4`, `np_example1_mast`, `np_table_16`, and `aperiodic_example`. Loading an example shows recommended tools.
-- The **Visual editor** lets you build a single-processor model from scratch or edit the template. When switching to `EDF`, the priority field disappears and deadlines are used; **RM priorities** orders tasks by period (shorter period = higher priority; higher numbers run first in MAST).
+- **My systems** lists user-created and imported models (UUID identity, editable label). **Examples** lists 10 read-only models from `third_party/mast/examples`: `e1`, `e2`, `caseva_example`, `edf_example`, `example_5_3_5_4`, `example_5_2_4_1`, `example_5_3_5_2`, `np_example1_mast`, `np_table_16`, and `aperiodic_example`. Running an example does not copy it; editing one creates a working copy in My systems with a visible notice.
+- **New system** offers **Visual template**, **Blank text model**, and **Import .txt**. Name is only a label; IDs are stable UUIDs.
+- The **Visual** and **Text** tabs follow explicit ownership: Visual systems edit the form and show a read-only Text preview until **Convert to text** (revertible until accepted); Text systems edit text and show a read-only structure summary on the Visual tab.
+- The visual editor covers one processor, `Fixed_Priority` or `EDF`, and simple periodic tasks. Each fixed-priority task can be **Fixed** (`Preassigned => YES`) or **Let MAST assign** (`Preassigned => NO`); RM priorities sorts by period (shorter period = higher number = higher priority).
 
-### 2. Choose tool and options
+### 2. Configure and run
 
 | Tool | Purpose | Typical MAST restrictions |
 | --- | --- | --- |
 | `parse` | Validates syntax and reports errors with line/column | — |
-| `default` | Automatic analysis selection | Most permissive; start here |
+| `default` | Automatic analysis selection (may choose unexposed tools such as `offset_based_slanted`) | Most permissive; start here |
 | `classic_rm` | Classic Rate Monotonic | Requires `Fixed_Priority` and simple transactions |
 | `non_preemptive_rm` | Non-preemptive RM | Requires `Fixed_Priority` |
 | `edf_monoprocessor` | Single-processor EDF | Requires an `EDF` scheduler (`EDF_Only`) |
 | `offset_based_approx` | Approximate offset-based analysis | — |
 | `holistic` | Holistic analysis | — |
 
-Options: `-v` (verbose output), `-c` (ceiling calculation), `-s` (slacks and utilization), and `-p` (assign priorities or scheduling parameters). When `-p` is enabled, choose an assignment technique: automatic selection or an explicit `-t` value (`monoprocessor`, `hospa`, `pd`, `npd`, `ud`, `ed`, `eqs`, `eqf`, `annealing`). The maximum time is enforced by terminating the worker; **Cancel** does the same at the user's request. MAST error output (restrictions not met, unrecognized format, etc.) is shown prominently.
+- Open **Details** in the run bar to choose Analysis, enable Assignment (`-p`) with a technique (`-t`), and toggle Slack (`-s`) and Ceilings (`-c`). Assignment implies ceilings, so Ceilings is checked and locked while assignment is on. The analysis selector marks likely incompatibilities but never blocks MAST, which remains the authority.
+- **Advanced** holds Verbose (`-v`), the maximum time (10 s–2 min), and the live equivalent CLI preview. **Cancel** terminates the worker.
+- **Validate** runs `parse` only and does not create a history snapshot; it updates the latest validation status of the active system. `Run analysis` creates one snapshot even for failed runs and timeouts; cancellations are not snapshotted.
 
 ### 3. Read the results
 
-- **Summary**: final status, system slack cards, utilization, number of transactions, and worst response time; tables per transaction (worst/best response, jitter, blocking, suspensions), per resource (utilization and slack), and assigned scheduling parameters when `-p` is used.
-- **Assigned model**: when assignment runs, the resulting MAST model is captured from the virtual filesystem, shown in its own tab, and downloadable as `.txt`.
-- **Raw MAST output**: complete stdout/stderr, with copy-to-clipboard and `.txt` or `.json` download.
-- MAST values of `1.000E+100` (unbounded) are shown as `∞`; details remain in the title attribute and raw output.
-- If a model fails a tool restriction, the MAST message is displayed (for example `Classic Rate Monotonic Analysis Restrictions not met: Fixed_Priority_Only`).
+- **Overview** puts the verdict first and shows metadata, metrics, utilization for every processor, resource tables, warnings, and `NOT-SCHEDULABLE` results.
+- **Flows & Tasks** shows per-flow timing tables and task rows joined through the parsed MAST model (`Event_Handlers` output event → operation/server); unresolved joins are labeled **Not resolved** instead of being guessed. Response/deadline bars use the deadline from the model.
+- **Assignment** shows assigned scheduling parameters, before → after diffs, highlights changes, shows **No parameters changed** when applicable, offers **Save as new system**, and exposes the assigned model text.
+- **Raw** keeps stdout/stderr, parser diagnostics, and `mast_parser.lis` as a fallback and for copying/downloading. MAST values of `1.000E+100` (unbounded) are displayed as `∞` with the raw value in the title/raw output.
+- If a run fails a restriction, the MAST message is displayed (for example `Classic Rate Monotonic Analysis Restrictions not met: Fixed_Priority_Only`). Parse errors include line/column and jump-to-line on text models.
 
-### 4. History, import, and export
+### 4. History, snapshots, import, and export
 
-- Every validation or analysis is stored in IndexedDB together with the model and output; models are also stored in the **Saved models** list. The draft and preferences live in localStorage.
-- **History** lets you open a run (restoring model and results), open a model, delete entries, export everything as JSON, and import a previously exported JSON (for example in another browser).
-- History and local data are deleted if you clear the site data in your browser. There is no synchronization or backend.
+- **History** has a two-pane snapshot view: select a snapshot to view its config/results (raw output is re-parsed on open), **Restore as copy** (loads system + config + results into a new copy in My systems without touching global preferences), **Run again**, pin, delete, and compare two snapshots. Snapshots include exact system content/visual state, structured run config, engine/app version, raw output, files, and timestamps.
+- Export history as JSON (`version: 2` with `systems` and `snapshots`) and import into another browser; legacy `version: 1` exports (`runs`/`models`) are migrated on import. Limits and pruning apply consistently to imported data.
+- Local data lives in this browser's IndexedDB; clearing site data deletes it. There is no synchronization or backend. Blocked storage upgrades and quota errors are shown as visible banners, not silent fallbacks.
 
 ### 5. Offline use
 
@@ -93,8 +103,10 @@ After the first load with network access, the service worker precaches the HTML,
 ```
 Browser (GitHub Pages, /MAST-web/)
 ├─ React + TypeScript + CodeMirror (web/src)
-│   ├─ Text editor / visual editor / results / history
-│   └─ IndexedDB (runs, models) + localStorage (prefs, draft)
+│   ├─ Explorer, workspace shell, run bar, visual/text editors
+│   ├─ Results visualizer (Overview / Flows & Tasks / Assignment / Raw)
+│   ├─ History snapshots and comparison
+│   └─ IndexedDB v2 (systems, snapshots, validations) + localStorage (prefs, per-system drafts)
 ├─ Web Worker (web/src/worker/mast.worker.ts)
 │   ├─ @bjorn3/browser_wasi_shim (in-memory WASI preview1)
 │   ├─ Virtual FS: model.txt → mast_analysis.wasm <tool> [options] model.txt
@@ -110,8 +122,8 @@ More details: [docs/architecture.md](docs/architecture.md), [docs/build.md](docs
 ## Tests
 
 - **WASM vs native MAST parity**: 58 cases (8 models × 7 tools plus 2 assignment cases for simulated annealing and HOSPA) in `tests/parity/`. The golden tests in `tests/parity/golden/` were generated with the native MAST 1.7.0.1 binary and are compared against the `.wasm` run under Node/WASI (`node:wasi`), normalizing only `Generation_Profile`, `Generation_Date`, and `Generation_Tool`. Both copy the file as `model.txt`. Command: `node tests/parity/run-parity.mjs`. Regeneration: `MAST_REF_BIN=/path/to/mast_analysis node tests/parity/update-goldens.mjs`.
-- **Unit tests (Vitest)**: visual editor generator, validations, MAST output parser, and utilities.
-- **E2E (Playwright + Chromium)**: examples, `classic_rm` and `default`, export, restrictions, syntax errors, visual editor (FP and EDF), history and import, long-run cancellation, offline service worker, and mobile layout without overflow.
+- **Unit tests (Vitest)**: 39 tests across 5 files covering visual model generation/per-task preassignment, tool/option catalog and parsing, MAST output parser, assignment parameter diff and no-change detection, model structure join, storage v2 migration/UUIDs/hashes/drafts/restore semantics, and quota error detection.
+- **E2E (Playwright + Chromium)**: 12 tests covering explorer and row actions, examples, `classic_rm` and `default`, result tabs, downloads, restrictions, syntax errors with jump-to-line, `NOT-SCHEDULABLE` tables, visual/text conversion and ownership, per-task preassignment, assignment before/after and no-change state, history snapshots (restore copy, prefs isolation, pin, compare, delete, export/import, rerun), stale results, IndexedDB v1 → v2 migration, blocked upgrade banner, cancellation, offline service worker, and mobile layout without overflow.
 
 ## CI and GitHub Pages
 
@@ -128,7 +140,7 @@ The repository contains no generated binaries or `node_modules`.
 
 ```
 web/                     Vite + React + TypeScript application
-  src/                   UI, worker, parser, storage, and styles
+  src/                   UI shell, explorer, run bar, results, history, worker, parser, storage, styles
   public/                Manifest, icons, and generated wasm and examples
   e2e/                   Playwright tests
   playwright.config.ts
@@ -141,7 +153,7 @@ scripts/
   prepare-mast.sh        Copies MAST and applies the patch/gpr without touching the submodule
   prepare-rts.sh         Prepares a private WASI runtime with missing numerics units
   build-wasm.sh          Builds and copies mast_analysis.wasm
-  prepare-examples.mjs   Copies 8 examples and an index to web/public/examples
+  prepare-examples.mjs   Copies 10 examples + metadata index to web/public/examples
 third_party/mast/        MAST submodule at the pinned commit
 tests/parity/            Node/WASI runner, golden tests, and cases
 docs/                    architecture.md, build.md, limitations.md, STATUS.md
@@ -152,9 +164,10 @@ LICENSE NOTICE README.md
 ## Main limitations
 
 - Only **text** `.txt` format (MAST's XML conversion requires spawning an external process, which does not work in WASM).
-- Priority and scheduling parameter assignment is available through `-p` and `-t`; the optional assignment-parameters file (`-a`) is not exposed. Other tools in the binary are not validated in the UI.
-- The visual editor covers **one processor, FP or EDF scheduler, and simple periodic tasks** (no shared resources, offsets, hierarchical servers, or distributed systems). Use the text editor for everything else.
-- The results parser targets MAST 1.7.0.1 output; if it does not recognize a block, the raw output is kept as a fallback.
+- Priority and scheduling parameter assignment is available through `-p` and `-t` with ceilings implied by assignment; the optional assignment-parameters file (`-a`) is not exposed. Other tools in the binary are not validated in the UI.
+- The visual editor covers **one processor, FP or EDF scheduler, and simple periodic tasks** (no shared resources, offsets, hierarchical servers, or distributed systems) and does not reverse-parse arbitrary MAST text. Use the text editor for everything else.
+- The results parser targets MAST 1.7.0.1 output; if it does not recognize a block, the raw output is kept as a fallback. Per-task joins use the parsed model structure and the assigned model when present; unresolved rows are shown explicitly as **Not resolved**.
+- Snapshot tasks are immutable per browser profile; there is no cloud sync. Pinned snapshots are kept first when enforcing the 100-snapshot/100-system limits.
 - CI E2E tests run on Chromium; offline mode requires an initial network load and a secure context (HTTPS or localhost).
 
 See [docs/limitations.md](docs/limitations.md) for full details.

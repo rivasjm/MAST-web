@@ -1,46 +1,54 @@
 # MAST-web status
 
-Updated: 2026-12-23 (priority/scheduling assignment support in WASM)
+Updated: 2026-12-23 (UI redesign: workspace shell, results visualizer, storage v2, history snapshots)
 
 ## Summary
 
 - **Repository:** <https://github.com/rivasjm/MAST-web> (public, `main` branch)
-- **Deployed application:** <https://rivasjm.github.io/MAST-web/> (HTTP 200; GitHub Pages with `build_type=workflow`)
-- **Last verified green workflow:** run [`51310864266`](https://github.com/rivasjm/MAST-web/actions/runs/51310864266), commit `293cd73`, `ci` and `deploy` jobs succeeded.
+- **Deployed application:** <https://rivasjm.github.io/MAST-web/> (GitHub Pages, `build_type=workflow`)
 - **Engine:** MAST 1.7.0.1 (real Ada code) compiled to `wasm32-wasip1` with GNAT-LLVM 16.1.5 and gprbuild 26.0.1 on `ubuntu-24.04`; `mast_analysis.wasm` (~7.8 MB with numerics runtime) served as `application/wasm`.
+- **Local verification (UI redesign):**
+  - `node tests/parity/run-parity.mjs`: 58/58 cases passed.
+  - `cd web && npm test`: 39/39 unit tests passed (5 files).
+  - `cd web && npm run build`: clean TypeScript + Vite + service worker build (content-based cache version hash).
+  - `cd web && npx playwright test`: 12/12 E2E tests passed on Chromium.
+  - `git diff --check`: clean.
+- **CI / Pages:** verified after pushing the redesign commit (see GitHub Actions run on `main`; deploy job publishes the build artifact to Pages).
 - **Blockers:** none.
 
 ## Completed milestones
 
 - [x] Public repository `rivasjm/MAST-web` created and `main` published.
-- [x] `third_party/mast` submodule pinned at `8267d1236136adce25557acfe4245dd5a70e697f` (verified in CI).
-- [x] Toolchain pinned with URL and SHA256 in `wasm/toolchain.lock` and `.github/workflows/ci.yml` (GNAT-LLVM 16.1.5 and gprbuild 26.0.1).
-- [x] WASM build verified on local macOS (spike GNAT-LLVM) and Linux CI (`Compile mast_analysis (MAST Ada) to WebAssembly` green).
+- [x] `third_party/mast` submodule pinned at `8267d1236136adce25557acfe4245dd5a70e697f` (verified in CI); never modified.
+- [x] Toolchain pinned with URL and SHA256 in `wasm/toolchain.lock` and `.github/workflows/ci.yml`.
 - [x] WASM vs native MAST parity: 58/58 cases (8 models × 7 tools plus 2 assignment cases), normalizing only `Generation_Profile`, `Generation_Date`, and `Generation_Tool`; goldens versioned in `tests/parity/golden/`.
-- [x] Priority and scheduling parameter assignment restored in WASM: private runtime copy with GNAT `Ada.Numerics` units, timed async-abort selects replaced by direct calls, `-p`/`-t` controls in the UI, assigned scheduling-parameters table and downloadable assigned model.
-- [x] Unit tests (Vitest): 16/16.
-- [x] E2E tests (Playwright, Chromium): 8/8 locally; cover examples, `classic_rm`, `default`, export, restrictions, syntax error, visual editor FP/EDF, RM priorities, assignment with assigned-model download, history, import/export, cancellation with worker termination, offline service worker, and mobile layout.
-- [x] Complete web application: CodeMirror text editor with MAST highlighting, single-processor visual editor, library of 8 examples, 7 tools, `-v`/`-c`/`-s` options, maximum time and cancellation, structured results + raw output, `.txt`/`.json` export, history and models in IndexedDB, preferences/draft in localStorage, history import/export, offline PWA/service worker, light/dark/system themes, and responsive design.
-- [x] Documentation in English: `README.md`, `docs/architecture.md`, `docs/build.md`, `docs/limitations.md`, `docs/STATUS.md`, `LICENSE` (GPL-3.0), and `NOTICE` with attribution to MAST/Universidad de Cantabria and notice of compiled derived code.
-- [x] Repository source patch and vendored runtime numerics documented and reproducible; no stubs remain in the WASM build.
-- [x] GitHub Pages enabled via API with `build_type=workflow` (`POST /repos/rivasjm/MAST-web/pages`).
-- [x] Deployment verified with `curl` (`/`, `/mast_analysis.wasm`, `/examples/index.json`, `/sw.js` HTTP 200) and with Playwright against the public URL.
+- [x] Priority/scheduling parameter assignment in WASM with `-p`/`-t`/`-d`; assigned model captured, compared, downloadable, and saveable as a new system.
+- [x] **Phase 0 correctness fixes:** `NOT-SCHEDULABLE` tables/metrics rendered; corrected technique labels (PD/NPD/UD/ED); per-task Fixed / Let MAST assign (`Preassigned => YES/NO`) with all-fixed warning; assignment before/after diff and **No parameters changed** detection; option parsing/build tests (`-c`, `-p`, `-t`, `-d`).
+- [x] **Phase 1 storage v2 and state:** UUID systems/snapshots; IndexedDB v1 → v2 migration including legacy Spanish enum values; visible blocked/versionchange/quota banners (no silent localStorage fallback); immutable snapshots; restore-as-copy does not touch global preferences; per-system drafts separated from global preferences; content/config hash stale detection tied to system UUID; revision conflict with Save as copy; content-based service worker version hash.
+- [x] **Phase 2 layout/explorer/editor/run config:** Workspace/History header navigation; fixed-left explorer (My systems + 10 Examples, search/filter, New/Import, rename/duplicate/delete+undo/download); read-only examples with copy-on-edit notice; system header name/source/validation/save badges + download; explicit Visual/Text ownership with convert/revert/accept and read-only preview; compact run bar with expandable details, human Analysis labels + likely-incompatible hints, Assignment toggle + corrected technique selector, ceilings locked with assignment, Slack, Advanced verbose/timeout/CLI preview, Validate/Run/Cancel; accessible tabs and responsive drawer/panes.
+- [x] **Phase 3 results visualizer and parsing:** four tabs (Overview, Flows & Tasks, Assignment, Raw); verdict-first overview; utilization for all processors; `NOT-SCHEDULABLE` tables; per-flow cards and expandable/flat sortable joined task rows via model parser (`Event_Handlers` output event → operation/server), explicit **Not resolved** rows, response/deadline bars; assignment before/after table with Save as new system; downloads for results `.json`, raw `.txt`, assigned model `.txt`, system `.txt`; parser diagnostics and `mast_parser.lis`; unit/E2E tests.
+- [x] **Phase 4 history, comparison, polish, docs:** two-pane immutable snapshot history (one per analysis; failed/timeout saved, validation/cancellation not); View, Restore as copy, Run again, pin/delete, limits, export/import (v2 + legacy v1 import); re-parse raw on open; basic two-snapshot comparison; mobile layout, tab accessibility, empty/error states; README, architecture, build, limitations, STATUS updated.
+- [x] Documentation in English (`README.md`, `docs/architecture.md`, `docs/build.md`, `docs/limitations.md`, `docs/STATUS.md`, `LICENSE`, `NOTICE`); no generated artifacts or secrets committed.
 
-## Verification on the public URL
+## Decisions and notes made during redesign
 
-With Playwright (Chromium) against `https://rivasjm.github.io/MAST-web/`:
-
-- initial load without console errors; header "MAST 1.7.0.1 · WebAssembly" and "Local · offline ready";
-- example `caseva_example` + tool `classic_rm` → **Schedulable** status, 51.84 % utilization, 5 transactions, and raw output with `Final analysis status: DONE`;
-- service worker controlling the page after reload; with the context offline, app reload, loading `e1`, and running `default` → **Schedulable**, "Offline" indicator, and no errors.
+- Assignment implies ceilings: the UI locks Ceilings on and `buildToolOptions` always includes `-c` with `-p`.
+- Analysis tools remain unblocked: likely incompatibilities are only marked in labels/hints; MAST messages remain authoritative. `default` help text notes it may choose unexposed tools such as `offset_based_slanted`.
+- `parse -d <file>` was verified in WASM to write a normalized model description. Instead of adding an extra analysis run, per-task joins use the TS model-structure parser on the original/assigned model; unresolved rows are explicit ("Not resolved").
+- Validation runs display results in the workspace but are not snapshotted; only latest validation status per system is stored. Old v1 runs (including validation) migrate to snapshots to avoid data loss.
+- Example working copies and restores use unique labels such as `name (copy)`; IDs are always new/reused UUIDs. System source badges distinguish **Example** vs **My system**, with copy notices and saved state shown separately.
+- Snapshot limit is 100 (and 100 systems); pruning removes oldest unpinned snapshots first, then oldest pinned if still over limit, consistently on save and import.
+- Restoring a snapshot loads its run config into the workspace without writing global preferences; normal run-bar edits update global preference defaults.
+- No reverse parsing from arbitrary text to the visual form; Text systems expose a read-only structure summary only.
+- `-a` assignment parameter files remain deferred/unexposed.
 
 ## Verification commands
 
 ```bash
 # Local
-GNAT_LLVM_PREFIX=/path/to/gnat-llvm ./scripts/build-wasm.sh
 node tests/parity/run-parity.mjs
 cd web && npm ci && npm test && npm run build && npx playwright test
+git diff --check
 
 # Remote
 gh run list --repo rivasjm/MAST-web --limit 5
@@ -51,11 +59,6 @@ curl -sI https://rivasjm.github.io/MAST-web/mast_analysis.wasm
 
 ## Notes and limitations
 
-- Functional and scope limitations are detailed in [docs/limitations.md](limitations.md): `.txt` input only, unvalidated extra CLI tools, single-processor visual editor without shared resources or offsets, 7 exposed analysis tools plus assignment techniques, Chromium as CI-validated browser, and offline mode after first load.
+- Functional and scope limitations are detailed in [docs/limitations.md](limitations.md): `.txt` input only, unexposed `-a` and extra CLI tools, single-processor visual editor without shared resources/offsets or reverse parsing, 10 bundled examples, Chromium as CI-validated browser, and offline mode after first load.
 - Any push to `main` re-runs CI and, if green, redeploys automatically to Pages.
-
-## Localization work
-
-- The web UI, user-facing error messages, generated model comments/names, tests, scripts, CI step names, and documentation have been translated to English.
-- Local verification after translation and assignment support: Vitest 16/16, production build OK, Playwright E2E 8/8, and parity 58/58 passed (including assignment cases).
-- Internal persistence enum values are also in English (`text`, `visual`, `example`, `history`). `loadDraft` and history import still accept the previous Spanish values (`texto`, `ejemplo`, `historial`) and migrate them for backward compatibility with existing local browser data.
+- Localization: UI, docs, tests, scripts, and persistence enum values are in English; legacy Spanish values (`texto`, `ejemplo`, `historial`) are accepted/migrated for old local data and imports.
