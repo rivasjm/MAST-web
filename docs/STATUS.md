@@ -1,13 +1,13 @@
 # MAST-web status
 
-Updated: 2026-12-25 (industrial workbench layout: double-click explorer, docked results, right-hand analysis inspector, revised color system)
+Updated: 2026-12-25 (GMastEditor-style graphical visual editor in the Visual tab)
 
 ## Summary
 
 - **Repository:** <https://github.com/rivasjm/MAST-web> (public, `main` branch)
 - **Deployed application:** <https://rivasjm.github.io/MAST-web/> (GitHub Pages, `build_type=workflow`)
 - **Engine:** MAST 1.7.0.1 (real Ada code) compiled to `wasm32-wasip1` with GNAT-LLVM 16.1.5 and gprbuild 26.0.1 on `ubuntu-24.04`; `mast_analysis.wasm` (~7.8 MB with numerics runtime) served as `application/wasm`.
-- **Local verification (industrial workbench layout):**
+- **Local verification (graphical visual editor):**
   - `node tests/parity/run-parity.mjs`: 58/58 cases passed.
   - `cd web && npm test`: 39/39 unit tests passed (5 files).
   - `cd web && npm run build`: clean TypeScript + Vite + service worker build.
@@ -25,6 +25,7 @@ Updated: 2026-12-25 (industrial workbench layout: double-click explorer, docked 
 - [x] Priority/scheduling parameter assignment in WASM with `-p`/`-t`/`-d`; assigned model captured, compared, downloadable, and saveable as a new system.
 - [x] **Phase 0 correctness fixes:** `NOT-SCHEDULABLE` tables/metrics rendered; corrected technique labels (PD/NPD/UD/ED); per-task Fixed / Let MAST assign (`Preassigned => YES/NO`) with all-fixed warning; assignment before/after diff and **No parameters changed** detection; option parsing/build tests (`-c`, `-p`, `-t`, `-d`).
 - [x] **Phase 1 storage v2 and state:** UUID systems/snapshots; IndexedDB v1 → v2 migration including legacy Spanish enum values; visible blocked/versionchange/quota banners (no silent localStorage fallback); immutable snapshots; restore-as-copy does not touch global preferences; per-system drafts separated from global preferences; content/config hash stale detection tied to system UUID; revision conflict with Save as copy; content-based service worker version hash.
+- [x] **GMastEditor-style graphical visual editor (2026-12-25):** Visual tab next to Text now hosts a five-page notebook (Resources, Servers, Shared, Operations, Transactions) with draggable nodes, connector arrows, toolbar creation actions, and a Properties inspector modeled on GMastEditor dialogs. Supports multiple processors/primary schedulers, Fixed/EDF/Non-preemptible-FP servers with per-server preassignment, PI/Immediate-Ceiling/SRP shared resources, Simple/Composite operations, Regular transactions with external/internal events and Activity handlers, RM priorities, EDF scheduler conversion, inline validation, generated MAST preview/validation/download/convert-to-text, and legacy visual-draft migration. Verified that generated models parse and run with the real WASM engine (`parse`, `default`, `classic_rm`, `holistic`, `edf_monoprocessor`).
 - [x] **Industrial workbench layout revision (2026-12-25):** left explorer remains fixed with My systems/Examples; single click selects a row and double-click (or Enter) opens it in the editor; center column stacks the editor above a docked Results panel; the analysis configuration is a persistent right-hand inspector with footer Run/Validate/Cancel actions instead of a collapsed run bar; neutral steel-blue light/dark palette with crisp borders, compact monospace metrics, clearer panel hierarchy; responsive mobile drawer and Model/Configure/Results panes preserved.
 - [x] **Phase 2 layout/explorer/editor/run config:** Workspace/History header navigation; fixed-left explorer (My systems + 10 Examples, search/filter, New/Import, rename/duplicate/delete+undo/download); read-only examples with copy-on-edit notice; system header name/source/validation/save badges + download; explicit Visual/Text ownership with convert/revert/accept and read-only preview; compact run bar with expandable details, human Analysis labels + likely-incompatible hints, Assignment toggle + corrected technique selector, ceilings locked with assignment, Slack, Advanced verbose/timeout/CLI preview, Validate/Run/Cancel; accessible tabs and responsive drawer/panes.
 - [x] **Phase 3 results visualizer and parsing:** four tabs (Overview, Flows & Tasks, Assignment, Raw); verdict-first overview; utilization for all processors; `NOT-SCHEDULABLE` tables; per-flow cards and expandable/flat sortable joined task rows via model parser (`Event_Handlers` output event → operation/server), explicit **Not resolved** rows, response/deadline bars; assignment before/after table with Save as new system; downloads for results `.json`, raw `.txt`, assigned model `.txt`, system `.txt`; parser diagnostics and `mast_parser.lis`; unit/E2E tests.

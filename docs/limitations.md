@@ -20,15 +20,17 @@ These tools are exposed and validated: `parse`, `default`, `classic_rm`, `non_pr
 
 ## Visual editor
 
-The visual editor is not intended to cover the entire MAST grammar; it is a generator for simple single-processor models:
+The Visual tab contains a graphical editor modelled on MAST's GTK `GMastEditor` (the GTK source under `third_party/mast/gmasteditor/` is the reference for object categories, dialogs, and terminology). Its notebook pages are canvases with draggable object nodes and a Properties inspector:
 
-- A single `Regular_Processor` and a `Primary_Scheduler` with `Fixed_Priority` or `EDF` policy.
-- Simple periodic tasks: each task generates a `regular` transaction with a periodic event, a `Simple` operation (`Worst_Case_Execution_Time = C`), a `Regular` `Scheduling_Server`, and an `Activity` `Event_Handler`.
-- With `Fixed_Priority`, it uses `Fixed_Priority_Policy` with the given priority and a per-task **Fixed / Let MAST assign** control generating `Preassigned => YES` or `NO`; a warning is shown when every task is fixed. With `EDF`, it uses `EDF_Policy` with `Deadline = D` and `Preassigned => NO`. The generated model's priority limits are 1..1000.
-- Visual/Text ownership is explicit: Visual systems show a read-only Text preview with **Convert to text**; the conversion can be reverted until accepted, then visual state is discarded. Text systems show only a read-only structure summary on the Visual tab; there is no reverse parsing from arbitrary `.txt` to the visual form.
-- Shared resources, critical sections, nonzero offsets/phases, jitter, sporadic or aperiodic tasks, non-regular servers (sporadic, polling, etc.), composite operations, networks, multiple processors, and distributed systems are not modeled.
-- Form validations: identifiers `[A-Za-z][A-Za-z0-9_]*`, uniqueness of names and derived identifiers (`<task>_server`, `<task>_op`, `e_<task>`, `o_<task>`), positive numbers, `D <= T`, and integer priority 1..1000. A warning is shown if `C > D` or if total utilization `Σ C/T` exceeds 100%.
-- The generated model includes a comment header with the current `Model_Date` generation date. There is no reverse import from an arbitrary `.txt` into the visual form: opening a model uses the text editor.
+- **Resources:** multiple `Regular_Processor` resources and `Primary_Scheduler` objects (Fixed Priority or EDF) hosted by a processor.
+- **Servers:** regular scheduling servers attached to schedulers, with Fixed Priority, Non-preemptible FP, or EDF policies, priority/deadline, and per-server **Fixed / Let MAST assign** (`Preassigned => YES/NO`). **RM priorities** orders fixed-priority servers by the activation period of the transaction using them.
+- **Shared:** `Immediate_Ceiling_Resource`, `Priority_Inheritance_Resource`, and `SRP_Resource`.
+- **Operations:** Simple operations with execution times and a shared-resources list; Composite operations referencing other operations (cycle-checked).
+- **Transactions:** Regular transactions with Periodic, Sporadic, Unbounded, or Bursty external events; Internal events with Hard/Soft Global/Local deadlines and referenced events; Activity event handlers selecting input/output events, operation, and server. Transaction nodes render the external-event → handler → deadline flow.
+- **Properties inspector:** selecting or right-clicking a node edits its fields; invalid identifiers, references, priority ranges, deadlines, and composite cycles are reported inline, along with the all-fixed-preassigned warning and utilization warning. Dragging arranges node positions (persisted in the visual model layout); double-click/Enter selects a node, and toolbar buttons create/delete objects.
+- **Generated model:** the footer actions validate with `parse`, convert to a text-owned system, copy/download `.txt`, and expose a collapsible generated MAST preview. Switching a scheduler to EDF converts its fixed-priority servers to EDF with deadlines derived from the transactions.
+- **Legacy drafts:** previous single-processor task-list visual drafts are normalized into the object model on load.
+- **Not covered by the visual editor:** secondary schedulers, Packet_Based_Network resources, drivers, system timers, non-regular server types (polling/sporadic servers), multi-input/multi-output event handlers, routing/composite timing requirements beyond simple deadlines, and reverse parsing of arbitrary `.txt` models into the graphical objects. Models using those features must be edited in the Text tab.
 
 ## WebAssembly engine and runtime
 

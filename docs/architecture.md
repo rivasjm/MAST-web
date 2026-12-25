@@ -100,10 +100,11 @@ Raw output (`stdout`, `stderr`, and files such as `mast_parser.lis`) is always p
 | `web/src/components/RunBar.tsx` | Right-hand analysis inspector (Analysis, Assignment/technique, Slack/Ceilings, Advanced timeout/verbose/CLI preview) with footer summary and Validate/Run/Cancel actions |
 | `web/src/components/Tabs.tsx` | Accessible tab list/panel with arrow/Home/End keyboard navigation and linked ARIA panels |
 | `web/src/components/TextEditor.tsx` | CodeMirror 6, MAST highlighting, read-only preview mode, jump-to-line, drag & drop |
-| `web/src/components/VisualEditor.tsx` | Single-processor form, per-task Fixed/Let MAST assign control, utilization, preview, validation |
+| `web/src/components/VisualEditor.tsx` | GMastEditor-style visual notebook (Resources, Servers, Shared, Operations, Transactions canvases), draggable nodes, object toolbar, Properties inspector, validation and generated-preview footer |
+| `web/src/components/VisualCanvasBoard.tsx` | Interactive diagram canvas: draggable object nodes, SVG connectors/arrows, keyboard/right-click selection |
 | `web/src/components/ResultsPanel.tsx` | Verdict-first Overview, Flows & Tasks (join, response/deadline bars, sortable flat) Assignment diff, Raw diagnostics, downloads |
 | `web/src/components/HistoryPanel.tsx` | Two-pane immutable snapshots, restore as copy, run again, pin/delete, compare, export/import |
-| `web/src/lib/mastModel.ts` | Visual model types, validation/warnings, MAST `.txt` generator, `Preassigned => YES/NO`, RM priorities |
+| `web/src/lib/mastModel.ts` | GMastEditor-style visual object model (processors, schedulers, servers, shared resources, operations, transactions/events/handlers), validation/reference checks, MAST `.txt` generator, legacy task-model migration, RM priorities |
 | `web/src/lib/modelStructure.ts` | Tolerant parser/join for model flows/tasks/operations/servers and structure summary |
 | `web/src/lib/mastOutput.ts` | MAST output parser, assigned-model server parser, parameter diff/no-change detection, formatting |
 | `web/src/lib/run.ts` | Ephemeral run view and snapshot → run view conversion |
