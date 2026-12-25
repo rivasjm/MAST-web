@@ -9,23 +9,28 @@ Static web application to **model, validate, and analyze real-time systems with 
 
 ## Features
 
-- **Industrial workbench layout** with a fixed explorer sidebar on the left: **My systems** (UUID-based user systems) and **Examples** (10 curated read-only MAST models with search/filter and metadata/tags such as policy, processors, and assignment friendliness). Click a row to select it and **double-click** (or press Enter) to open it in the editor; row actions include open, rename, duplicate, delete with undo, and download.
-- **System lifecycle**: create a new system from a visual template, a blank text model, or an imported `.txt`; editable system name (label), source/validation badges, autosave with revision conflict detection, and **Download system (.txt)** including unsaved changes.
-- **Visual/Text ownership**: each system is owned by exactly one editor. Visual systems have an editable form and a read-only Text preview with explicit **Convert to text**; until you accept the conversion you can revert to the visual form. Text systems show a read-only structure summary on the Visual tab instead of attempting reverse parsing.
-- **Graphical visual editor in the Visual tab (next to the Text editor)**, modelled on MAST's GTK `GMastEditor`: a notebook with **Resources** (processing resources and primary schedulers), **Servers** (scheduling servers), **Shared** resources, **Operations**, and **Transactions** canvases. Objects are draggable nodes with connector arrows (processor → scheduler → server, composite operation → members); selecting or right-clicking a node opens a **Properties** inspector with the corresponding fields. Supported objects include multiple `Regular_Processor` resources, `Primary_Scheduler` with Fixed Priority or EDF, regular scheduling servers with Fixed Priority / Non-preemptible FP / EDF policies and per-server **Fixed / Let MAST assign** (`Preassigned => YES/NO`), Priority Inheritance / Immediate Ceiling / SRP shared resources, Simple and Composite operations (execution times and shared-resource lists), and Regular transactions with Periodic/Sporadic/Unbounded/Bursty external events, internal events with timing requirements/deadlines, and Activity event handlers. Toolbar actions add objects, **RM priorities** assigns rate-monotonic priorities, switching a scheduler to EDF converts its fixed-priority servers, invalid fields/references are reported inline, and the generated MAST text can be validated with `parse`, copied, downloaded, or converted to a text-owned system.
+- **Eclipse RCP-style workbench**:
+  - **Cases view** on the left containing a single unified list of cases: the 11 pre-existing built-in cases (10 MAST example models plus a visual template case), user-created cases, and imported `.txt` models. There is no read-only/example distinction: every case can be opened, edited, analyzed, renamed, duplicated, downloaded, and deleted the same way. Built-in cases are seeded once as normal cases (File → **Restore built-in examples** adds missing ones).
+  - **Context actions** on every case: right-click or the row `⋮` menu for Open, Analyze, Rename (also F2), Duplicate, Download `.txt`, and Delete with Undo (snapshot cascade included). **Import .txt** is available from the Cases view, toolbar, and File menu, including multiple files.
+  - **Editor area with per-case tabs**: double-clicking a case opens its editor tab (single click only selects). Each case editor has flat pages **Visual | Text | Analysis**, avoiding deeply nested tabs.
+  - **Menu bar and toolbar** (File, Analysis, View, Help) plus a **status bar** with the active case, save state, run progress, clickable problem counters, storage usage, and Log shortcut.
+  - **Bottom dock** with persistent tabs:
+    - **Problems**: one centralized derived list of all validation errors/warnings and latest parser/MAST/runtime/storage diagnostics (severity, source, case, location, message, filters, click-to-navigate). No scattered warning/error blocks in editors or results; “not schedulable” is a result verdict, not a Problem entry.
+    - **Log**: clearable workbench event/notification history.
+    - **History**: immutable snapshots filtered by the active case (or all cases), with View modal, Restore as copy, Run again, pin, and delete. Snapshots are created per analysis run (failed/timeouts included; cancellations excluded), per manual **Snapshot**, and before explicit Visual → Text conversion. Validation does not create snapshots.
+  - **Preferences** dialog for global defaults (theme, default analysis tool/timeout/options for newly created cases); each case stores its own analysis configuration.
+- **Case creation and import**: create from a **Visual template**, a **Blank text model**, or **Import .txt**; name is an editable label and identity is a stable UUID. Optional per-case analysis configuration and autosave with revision conflict detection (Save as new case).
+- **Visual/Text model kinds**: cases created visually open in the **Visual** page by default; imported/text cases open in **Text** by default. Visual cases have a read-only Text preview with explicit one-way **Convert to text** (a snapshot is saved first; no automatic reverse parsing). Text cases show a read-only structure summary on the Visual page.
+- **Graphical visual editor in the Visual page**, modelled on MAST's GTK `GMastEditor`: a notebook with **Resources** (processing resources and primary schedulers), **Servers** (scheduling servers), **Shared** resources, **Operations**, and **Transactions** canvases. Objects are draggable nodes with connector arrows (processor → scheduler → server, composite operation → members); selecting or right-clicking a node opens a **Properties** inspector with the corresponding fields. Supported objects include multiple `Regular_Processor` resources, `Primary_Scheduler` with Fixed Priority or EDF, regular scheduling servers with Fixed Priority / Non-preemptible FP / EDF policies and per-server **Fixed / Let MAST assign** (`Preassigned => YES/NO`), Priority Inheritance / Immediate Ceiling / SRP shared resources, Simple and Composite operations (execution times and shared-resource lists), and Regular transactions with Periodic/Sporadic/Unbounded/Bursty external events, internal events with timing requirements/deadlines, and Activity event handlers. Toolbar actions add objects, **RM priorities** assigns rate-monotonic priorities, switching a scheduler to EDF converts its fixed-priority servers, invalid fields/references are reported in Problems, and the generated MAST text can be copied, downloaded, or converted to text.
+- **Text editor**: CodeMirror 6 with MAST syntax highlighting, read-only visual preview mode, jump-to-line from parser Problems, drag & drop/import, and `.txt` download.
 - **MAST engine in WebAssembly** running in a Web Worker with `@bjorn3/browser_wasi_shim` and an in-memory virtual filesystem. Available tools: `parse`, `default`, `classic_rm`, `non_preemptive_rm`, `edf_monoprocessor`, `offset_based_approx`, and `holistic`.
-- **Docked analysis inspector** on the right of the editor with a persistent configuration workflow: human-labeled Analysis selector with restriction hints and “likely incompatible” warnings, a separate **Assignment** toggle and technique selector (Proportional Deadline PD, Normalized Proportional Deadline NPD, Ultimate Deadline UD, Effective Deadline ED, monoprocessor, HOSPA, EQS, EQF, simulated annealing), Slack, Ceilings (locked on while assignment is on, because assignment implies ceilings), and an **Advanced** section with verbose, timeout, and the equivalent CLI command preview. **Validate** (parse only), **Run analysis**, and **Cancel** live in the inspector footer. Results are docked directly below the editor so model, configuration, and results are visible together.
-- **Priority and scheduling parameter assignment**: captured with `-d assigned_model.txt`; results compare before → after parameters, clearly show **No parameters changed** when the assigned model is identical, and offer **Save as new system** plus download of the assigned model.
-- **Four-tab results visualizer**:
-  1. **Overview** — verdict first (Schedulable / Not schedulable / Error / Restriction not met / Parse error / Cancelled / Timed out), run metadata, global metrics, utilization for every processor, and tables for `NOT-SCHEDULABLE` too.
-  2. **Flows & Tasks** — per-flow timing cards (slack, worst/best response, jitter, blocking, suspensions) plus expandable task rows and a flat sortable task table joined through event → activity → operation/server from the MAST model, with explicit **Not resolved** rows and response/deadline bars.
-  3. **Assignment** — assigned parameters table (server, policy, priority/deadline, preassigned), before → after comparison highlighting changes, no-change state, and Save as new system.
-  4. **Raw** — stdout/stderr, parser diagnostics, optional `mast_parser.lis`, copy-to-clipboard, and downloads for results `.json`, raw `.txt`, and assigned model `.txt`.
-- **Stale-results protection**: runs are tied to the system UUID and to a content/config hash. Changing the model or run configuration keeps the previous results visible with **Results are from an earlier version** and **Run again**.
-- **History snapshots**: record one immutable snapshot per `Run analysis` (failed runs/timeouts included; validations and cancellations are not snapshotted). Two-pane History with snapshot list and detail, raw output re-parsed on open, **Restore as copy** (never overwrites saved systems or global preferences), **Run again**, pin/delete, basic comparison of two snapshots, storage usage estimate, limits, and JSON export/import (accepts legacy v1 exports too).
-- **Storage v2**: IndexedDB stores `systems`, `snapshots`, and `validations` with UUID identifiers; v1 `runs`/`models` and legacy Spanish enum values migrate automatically. Visible banners handle blocked/versionchange upgrades, quota errors, and multi-tab edit conflicts (with Save as copy). Global preferences and per-system drafts live in localStorage, separate from snapshot data.
+- **Analysis page (inside each case editor)**:
+  - Top: persistent analysis configuration (tool with descriptions/restriction hints/likely incompatibility hints, Assignment toggle + technique selector with PD = Proportional Deadline, NPD = Normalized Proportional Deadline, UD = Ultimate Deadline, ED = Effective Deadline, Slack, Ceilings locked with assignment, Advanced verbose/timeout/CLI preview), plus Validate, Run analysis, and Cancel/Stop. Configuration can be collapsed to give room to results.
+  - Bottom: results tied to the case with a **Visual | Text** switch. Visual results include **Overview** (verdict first, metrics, utilization for every processor and `NOT-SCHEDULABLE` tables), **Flows & Tasks** (per-flow timing cards, joined task rows via model Event_Handlers → operations/servers with explicit Not resolved rows and response/deadline bars), and **Assignment** (assigned parameters, before → after diff highlighting, No parameters changed state, Create case from assigned model, assigned model download). Text results show raw stdout/stderr, parser diagnostics, `mast_parser.lis`/files, and copy/download actions.
+  - Results are tied to the case UUID and content+config hash; changing the model/config keeps them visible with a compact **Results from an earlier version** marker and Run again.
+- **Storage v2**: IndexedDB stores `systems` (cases with kind, content/visual model, per-case analysis configuration, arbitrary label, origin metadata), `snapshots`, and `validations` with UUID identifiers; v1 `runs`/`models` and legacy Spanish enum values migrate automatically. Visible banners handle blocked/versionchange upgrades, quota errors, and multi-tab edit conflicts. Global preferences and per-case drafts live in localStorage, separate from snapshot data.
 - **Offline support and PWA**: service worker generated at build time that precaches the application, the `.wasm`, and examples, with a version hash computed from file **contents**; works offline after the first load. No telemetry or third-party requests.
-- **Responsive and accessible design** with light/dark/system theme: mobile explorer drawer, Model/Configure/Results panes, sticky run actions, stacked table cards, keyboard-accessible tabs with arrow navigation, and non-color status labels.
+- **Responsive and accessible design** with light/dark/system theme: mobile drawer Cases view, scrollable editor pages, keyboard-accessible tabs with arrow navigation, accessible menus/context actions, and non-color status labels.
 
 ## Quick start
 
@@ -57,44 +62,35 @@ The `.wasm` and copied examples are **not versioned**: they are generated by `sc
 
 ## Usage
 
-### 1. Load, create, or edit a system
+### 1. Work with cases
 
-- **My systems** lists user-created and imported models (UUID identity, editable label). **Examples** lists 10 read-only models from `third_party/mast/examples`: `e1`, `e2`, `caseva_example`, `edf_example`, `example_5_3_5_4`, `example_5_2_4_1`, `example_5_3_5_2`, `np_example1_mast`, `np_table_16`, and `aperiodic_example`. Running an example does not copy it; editing one creates a working copy in My systems with a visible notice.
-- **New system** offers **Visual template**, **Blank text model**, and **Import .txt**. Name is only a label; IDs are stable UUIDs.
-- The **Visual** and **Text** tabs follow explicit ownership: Visual systems edit the graphical model and show a read-only Text preview until **Convert to text** (revertible until accepted); Text systems edit text and show a read-only structure summary on the Visual tab.
-- The graphical visual editor follows GMastEditor's object categories: Resources & Schedulers, Scheduling Servers, Shared Resources, Operations and Transactions. Click or right-click nodes to edit properties; drag to arrange the diagram; use toolbar buttons to add objects; use **RM priorities** to order fixed-priority servers by transaction period. Each server can be **Fixed** (`Preassigned => YES`) or **Let MAST assign** (`Preassigned => NO`).
+- The **Cases** view on the left lists all cases uniformly (pre-existing built-in examples, your cases, and imported `.txt` files). Single-click selects; **double-click** (or Enter) opens the case editor; right-click or `⋮` offers Open, Analyze, Rename, Duplicate, Download `.txt`, and Delete (with Undo). F2 renames the selected case.
+- Create cases with **New case** (Visual template, Blank text model, Import `.txt`) or toolbar **New visual case**, **New text case**, **Import .txt**. Multiple `.txt` files can be imported; a case that is invalid MAST is still imported and can be validated to see its parser errors in Problems.
+- Visual cases open on the **Visual** page by default; text/imported cases open on **Text**. Use the case page tabs **Visual | Text | Analysis** to switch. Global defaults for new cases are in **Preferences** (toolbar/settings button or File → Preferences).
 
-### 2. Configure and run
+### 2. Edit models
 
-| Tool | Purpose | Typical MAST restrictions |
-| --- | --- | --- |
-| `parse` | Validates syntax and reports errors with line/column | — |
-| `default` | Automatic analysis selection (may choose unexposed tools such as `offset_based_slanted`) | Most permissive; start here |
-| `classic_rm` | Classic Rate Monotonic | Requires `Fixed_Priority` and simple transactions |
-| `non_preemptive_rm` | Non-preemptive RM | Requires `Fixed_Priority` |
-| `edf_monoprocessor` | Single-processor EDF | Requires an `EDF` scheduler (`EDF_Only`) |
-| `offset_based_approx` | Approximate offset-based analysis | — |
-| `holistic` | Holistic analysis | — |
+- **Visual page** (visual cases): GMastEditor-style notebook (Resources, Servers, Shared, Operations, Transactions) with draggable nodes, connector arrows, toolbar creation actions, and a Properties inspector. Use **Convert to text** for explicit one-way conversion (a pre-conversion snapshot is stored in History). Text cases show a read-only structure summary on the Visual page.
+- **Text page**: CodeMirror editor for text cases; read-only generated preview for visual cases. Parser Problems jump to the reported line.
 
-- Open **Details** in the run bar to choose Analysis, enable Assignment (`-p`) with a technique (`-t`), and toggle Slack (`-s`) and Ceilings (`-c`). Assignment implies ceilings, so Ceilings is checked and locked while assignment is on. The analysis selector marks likely incompatibilities but never blocks MAST, which remains the authority.
-- **Advanced** holds Verbose (`-v`), the maximum time (10 s–2 min), and the live equivalent CLI preview. **Cancel** terminates the worker.
-- **Validate** runs `parse` only and does not create a history snapshot; it updates the latest validation status of the active system. `Run analysis` creates one snapshot even for failed runs and timeouts; cancellations are not snapshotted.
+### 3. Configure and analyze
 
-### 3. Read the results
+- Open **Analysis** in the case editor (or use the toolbar Run/Validate/Stop actions). Configuration belongs to the case; changing it does not overwrite global preferences.
+- Analysis tools and restrictions are shown in the selector/hint; MAST remains authoritative. Assignment (`-p`) implies ceilings (`-c` is locked on). Advanced contains verbose (`-v`), maximum time (10 s–2 min), and the live CLI preview.
+- **Validate** runs `parse` only and does not create a snapshot; **Run analysis** creates one snapshot per analysis (failed runs and timeouts included; cancellations are not snapshotted). Stop terminates the worker.
 
-- **Overview** puts the verdict first and shows metadata, metrics, utilization for every processor, resource tables, warnings, and `NOT-SCHEDULABLE` results.
-- **Flows & Tasks** shows per-flow timing tables and task rows joined through the parsed MAST model (`Event_Handlers` output event → operation/server); unresolved joins are labeled **Not resolved** instead of being guessed. Response/deadline bars use the deadline from the model.
-- **Assignment** shows assigned scheduling parameters, before → after diffs, highlights changes, shows **No parameters changed** when applicable, offers **Save as new system**, and exposes the assigned model text.
-- **Raw** keeps stdout/stderr, parser diagnostics, and `mast_parser.lis` as a fallback and for copying/downloading. MAST values of `1.000E+100` (unbounded) are displayed as `∞` with the raw value in the title/raw output.
-- If a run fails a restriction, the MAST message is displayed (for example `Classic Rate Monotonic Analysis Restrictions not met: Fixed_Priority_Only`). Parse errors include line/column and jump-to-line on text models.
+### 4. Read results and Problems
 
-### 4. History, snapshots, import, and export
+- Results appear below the configuration with **Visual | Text**. Overview shows the verdict, metrics, every processor's utilization, and `NOT-SCHEDULABLE` tables. Flows & Tasks joins MAST output events through the model structure to operations/servers, marks unresolved rows, and draws response/deadline bars. Assignment shows before → after diffs, No parameters changed, downloads, and **Create case from assigned model**. Text shows raw output/diagnostics/files.
+- All warnings and errors are collected in the bottom **Problems** view (filters All/Errors/Warnings, source/case/location/message, click to navigate to the visual page, parser line, or analysis results). The status bar shows clickable error/warning counts. **Log** records events such as imports, runs, conversions, and snapshots; **History** lists snapshots for the active case (or all cases).
 
-- **History** has a two-pane snapshot view: select a snapshot to view its config/results (raw output is re-parsed on open), **Restore as copy** (loads system + config + results into a new copy in My systems without touching global preferences), **Run again**, pin, delete, and compare two snapshots. Snapshots include exact system content/visual state, structured run config, engine/app version, raw output, files, and timestamps.
-- Export history as JSON (`version: 2` with `systems` and `snapshots`) and import into another browser; legacy `version: 1` exports (`runs`/`models`) are migrated on import. Limits and pruning apply consistently to imported data.
-- Local data lives in this browser's IndexedDB; clearing site data deletes it. There is no synchronization or backend. Blocked storage upgrades and quota errors are shown as visible banners, not silent fallbacks.
+### 5. History, backup, preferences
 
-### 5. Offline use
+- History snapshots are immutable; **View** opens their results/model, **Restore as copy** creates a new case without touching global preferences, **Run again** creates a copy and runs the stored configuration, and snapshots can be pinned/deleted. Toolbar **Snapshot** saves a manual model snapshot; Visual → Text conversion saves a pre-conversion snapshot.
+- **File → Export workspace JSON / Import workspace JSON** backs up and restores all cases and snapshots; legacy v1 exports are accepted and migrated. Deleting a case removes its snapshots and can be undone immediately from the toast.
+- Local data lives in this browser's IndexedDB; clearing site data deletes it. Blocked upgrades and quota errors are shown as visible banners, not silent fallbacks.
+
+### 6. Offline use
 
 After the first load with network access, the service worker precaches the HTML, JS/CSS, the `.wasm`, examples, and icons. From then on the application works offline (including analysis). The header indicator shows "Offline" when the browser loses network connectivity.
 
@@ -103,10 +99,11 @@ After the first load with network access, the service worker precaches the HTML,
 ```
 Browser (GitHub Pages, /MAST-web/)
 ├─ React + TypeScript + CodeMirror (web/src)
-│   ├─ Explorer, workspace shell, run bar, visual/text editors
-│   ├─ Results visualizer (Overview / Flows & Tasks / Assignment / Raw)
-│   ├─ History snapshots and comparison
-│   └─ IndexedDB v2 (systems, snapshots, validations) + localStorage (prefs, per-system drafts)
+│   ├─ Eclipse-style workbench: menu/toolbar, Cases view, editor tabs
+│   ├─ Case editor pages: Visual (GMastEditor-style), Text, Analysis
+│   ├─ Analysis config top + results (Visual | Text) below
+│   ├─ Bottom dock: Problems / Log / History snapshots
+│   └─ IndexedDB v2 (cases, snapshots, validations) + localStorage (prefs, per-case drafts)
 ├─ Web Worker (web/src/worker/mast.worker.ts)
 │   ├─ @bjorn3/browser_wasi_shim (in-memory WASI preview1)
 │   ├─ Virtual FS: model.txt → mast_analysis.wasm <tool> [options] model.txt
@@ -140,7 +137,7 @@ The repository contains no generated binaries or `node_modules`.
 
 ```
 web/                     Vite + React + TypeScript application
-  src/                   UI shell, explorer, run bar, results, history, worker, parser, storage, styles
+  src/                   Workbench shell, Cases view, editors, Analysis page, Problems/Log/History dock, worker, parser, storage, styles
   public/                Manifest, icons, and generated wasm and examples
   e2e/                   Playwright tests
   playwright.config.ts
@@ -153,7 +150,7 @@ scripts/
   prepare-mast.sh        Copies MAST and applies the patch/gpr without touching the submodule
   prepare-rts.sh         Prepares a private WASI runtime with missing numerics units
   build-wasm.sh          Builds and copies mast_analysis.wasm
-  prepare-examples.mjs   Copies 10 examples + metadata index to web/public/examples
+  prepare-examples.mjs   Copies 10 examples + metadata index to web/public/examples (seeded as built-in cases)
 third_party/mast/        MAST submodule at the pinned commit
 tests/parity/            Node/WASI runner, golden tests, and cases
 docs/                    architecture.md, build.md, limitations.md, STATUS.md

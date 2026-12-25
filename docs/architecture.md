@@ -9,12 +9,12 @@ MAST-web is a **static single-page application** designed for GitHub Pages. Ther
 │ Browser                                                              │
 │                                                                      │
 │  React + TypeScript (main thread)                                    │
-│  ├─ Explorer (My systems + Examples, double-click to open)           │
-│  ├─ Workbench: center editor above docked results, right inspector   │
-│  ├─ Text editor (CodeMirror 6) / visual editor (form → MAST .txt)    │
-│  ├─ Run inspector (analysis, assignment, options, Advanced CLI)      │
-│  ├─ Results visualizer (Overview / Flows & Tasks / Assignment / Raw) │
-│  ├─ History snapshots, comparison, and preferences                   │
+│  ├─ Eclipse-style workbench: menu bar, toolbar, status bar           │
+│  ├─ Cases view (unified list, context menu, double-click open)       │
+│  ├─ Editor tabs per case with flat pages Visual | Text | Analysis    │
+│  ├─ Visual editor (GMastEditor-style notebook + canvas + Properties) │
+│  ├─ Analysis page: config on top, results (Visual | Text) below      │
+│  ├─ Bottom dock: Problems / Log / History snapshots                  │
 │  └─ MastRunner (worker client, timeout, and cancellation)            │
 │                │ postMessage({model, tool, options})                 │
 │                ▼                                                     │
@@ -94,22 +94,24 @@ Raw output (`stdout`, `stderr`, and files such as `mast_parser.lis`) is always p
 
 | File | Responsibility |
 | --- | --- |
-| `web/src/App.tsx` | Workspace state, per-system drafts, autosave/revision conflict, explorer actions, runs, snapshots, restore/rerun, preferences |
-| `web/src/components/Header.tsx`, `Footer.tsx` | Header navigation (Workspace/History), connection status, theme; GPL attribution footer |
-| `web/src/components/Explorer.tsx` | Fixed-left sidebar: My systems/Examples, search/filter, New/Import, row menu actions |
-| `web/src/components/RunBar.tsx` | Right-hand analysis inspector (Analysis, Assignment/technique, Slack/Ceilings, Advanced timeout/verbose/CLI preview) with footer summary and Validate/Run/Cancel actions |
-| `web/src/components/Tabs.tsx` | Accessible tab list/panel with arrow/Home/End keyboard navigation and linked ARIA panels |
-| `web/src/components/TextEditor.tsx` | CodeMirror 6, MAST highlighting, read-only preview mode, jump-to-line, drag & drop |
-| `web/src/components/VisualEditor.tsx` | GMastEditor-style visual notebook (Resources, Servers, Shared, Operations, Transactions canvases), draggable nodes, object toolbar, Properties inspector, validation and generated-preview footer |
+| `web/src/App.tsx` | Workbench state: cases, open editor tabs, case pages, autosave/conflicts, menu/toolbar actions, seeding built-in cases, runs tied to case IDs, results/problems/log, snapshots, preferences |
+| `web/src/components/Header.tsx`, `MenuBar.tsx`, `WorkbenchToolbar.tsx` | Title/menu bar (File, Analysis, View, Help), toolbar actions, status chips, theme/preferences |
+| `web/src/components/Explorer.tsx` | Cases view: unified list, filter, New case/Import `.txt`, context menu, inline rename, double-click/Enter open |
+| `web/src/components/VisualEditor.tsx` | GMastEditor-style visual notebook (Resources, Servers, Shared, Operations, Transactions canvases), draggable nodes, toolbar creation, Properties inspector, generated model preview, explicit Convert to text |
 | `web/src/components/VisualCanvasBoard.tsx` | Interactive diagram canvas: draggable object nodes, SVG connectors/arrows, keyboard/right-click selection |
-| `web/src/components/ResultsPanel.tsx` | Verdict-first Overview, Flows & Tasks (join, response/deadline bars, sortable flat) Assignment diff, Raw diagnostics, downloads |
-| `web/src/components/HistoryPanel.tsx` | Two-pane immutable snapshots, restore as copy, run again, pin/delete, compare, export/import |
-| `web/src/lib/mastModel.ts` | GMastEditor-style visual object model (processors, schedulers, servers, shared resources, operations, transactions/events/handlers), validation/reference checks, MAST `.txt` generator, legacy task-model migration, RM priorities |
+| `web/src/components/AnalysisPage.tsx` | Case Analysis page: collapsible configuration top + ResultsPanel below |
+| `web/src/components/RunBar.tsx` | Analysis configuration: tool, assignment/technique, Slack/Ceilings, Advanced timeout/verbose/CLI preview, Validate/Run/Stop |
+| `web/src/components/ResultsPanel.tsx` | Verdict-first Overview, Flows & Tasks, Assignment, Visual/Text switch, raw/diagnostics text view, downloads, compact stale marker |
+| `web/src/components/BottomDock.tsx` | Problems/Log/History tabs, snapshot detail modal, history actions |
+| `web/src/components/Tabs.tsx` | Accessible tab list/panel with arrow/Home/End navigation and linked ARIA panels |
+| `web/src/components/TextEditor.tsx` | CodeMirror 6, MAST highlighting, read-only preview mode, jump-to-line, drag & drop |
+| `web/src/lib/mastModel.ts` | GMastEditor-style visual object model, validation/reference checks, MAST `.txt` generator, legacy task-model migration, RM priorities |
 | `web/src/lib/modelStructure.ts` | Tolerant parser/join for model flows/tasks/operations/servers and structure summary |
 | `web/src/lib/mastOutput.ts` | MAST output parser, assigned-model server parser, parameter diff/no-change detection, formatting |
 | `web/src/lib/run.ts` | Ephemeral run view and snapshot → run view conversion |
+| `web/src/lib/workbench.ts` | Workbench types: editor pages, bottom tabs, ProblemItem, LogEntry |
 | `web/src/lib/tools.ts` | Tool catalog, human labels, correct technique labels, option building/parsing, CLI summaries |
-| `web/src/lib/storage.ts` | IndexedDB v2 (`systems`, `snapshots`, `validations`), v1→v2 migration, UUIDs/hashes, drafts, quotas/conflicts, import/export |
+| `web/src/lib/storage.ts` | IndexedDB v2 (`systems`, `snapshots`, `validations`), v1→v2 migration, UUIDs/hashes, drafts/workbench UI state, seed marker, quotas/conflicts, import/export |
 | `web/src/lib/mastRunner.ts` | Worker client: promise per id, timeout, cancellation, and termination |
 | `web/src/worker/mast.worker.ts` | WASI/WASM execution with `@bjorn3/browser_wasi_shim` |
 | `web/vite.config.ts` | Base `/MAST-web/`, service worker plugin with content-based version hash |
@@ -117,15 +119,16 @@ Raw output (`stdout`, `stderr`, and files such as `mast_parser.lis`) is always p
 ## Persistence
 
 - **IndexedDB `mast-web` (version 2)**:
-  - `systems` (key `id`, UUID): `name` (label), `source` (`visual`/`text` owner), `textContent`, optional `visualModel`, `convertedFromVisual`, `revision`, `createdAt`, `updatedAt`. Updates use `updateSystemWithRevision` (atomic revision check; conflicts show a banner with **Save as copy**). Limit: 100 systems, pruning oldest updated.
-  - `snapshots` (key `id`, UUID): `schemaVersion: 2`, `createdAt`, `systemId` (nullable for examples), `systemName`, exact `systemContent`, `systemSource`, optional `visualModel`, structured `runConfig` (`tool`, `options`, `timeoutMs`, `args`), `engineVersion`, `appVersion`, raw `outcome` (`exitCode`, `stdout`, `stderr`, `durationMs`, `error`, `failure`, `files`), and `pinned`. Parsed results are **not** stored; they are re-parsed from raw output when a snapshot is opened. Limit: 100 snapshots, pruning oldest unpinned first.
+  - `systems` (key `id`, UUID): a case record with `name` (arbitrary label), `source` (`visual`/`text`), `textContent`, optional `visualModel`, `analysisConfig` (per-case run configuration), optional `origin` (informational only, e.g. `builtin:<id>` for seeded examples), optional legacy `convertedFromVisual`, `revision`, `createdAt`, `updatedAt`. Updates use `updateSystemWithRevision` (atomic revision check; conflicts show a banner with **Save as new case**). Limit: 100 cases, pruning oldest updated. Built-in examples are seeded once as normal cases using the `mast-web.seed.v1` localStorage marker; `File → Restore built-in examples` adds missing ones without overwriting or changing permissions.
+  - `snapshots` (key `id`, UUID): `schemaVersion: 2`, `createdAt`, `systemId` (nullable for legacy/unanchored data), `systemName`, exact `systemContent`, `systemSource`, optional `visualModel`, structured `runConfig` (`tool`, `options`, `timeoutMs`, `args`), `engineVersion`, `appVersion`, raw `outcome` (`exitCode`, `stdout`, `stderr`, `durationMs`, `error`, `failure`, `files`), `pinned`, and optional `reason` (`analysis` default, `manual`, or `convert`). Parsed results are **not** stored; they are re-parsed from raw output when a snapshot is opened. Limit: 100 snapshots, pruning oldest unpinned first. Deleting a case cascades to its snapshots (Undo restores both).
   - `validations` (key `systemId`): latest validation status only.
-  - **Migration v1 → v2** runs in `onupgradeneeded`: legacy `runs`/`models` become snapshots/systems with new UUIDs (runs linked by model name when possible), legacy Spanish values (`texto`, `ejemplo`, `historial`) are mapped, and old stores are removed. Legacy v1 history exports are accepted by import and migrated the same way.
-- **Upgrade/error handling**: `onblocked` rejects and reports a visible "Close other MAST-web tabs and reload" banner; `onversionchange` closes the connection and reports a reload banner; quota errors (`QuotaExceededError`/code 22) are reported in visible banners/toasts. IndexedDB operations never silently fall back to localStorage.
+  - **Migration v1 → v2** runs in `onupgradeneeded`: legacy `runs`/`models` become snapshots/cases with new UUIDs (runs linked by model name when possible), legacy Spanish values (`texto`, `ejemplo`, `historial`) are mapped, and old stores are removed. Legacy v1 history exports are accepted by import and migrated the same way; an unsaved legacy draft is recovered as a normal case on first load.
+- **Upgrade/error handling**: `onblocked` rejects and reports a visible "Close other MAST-web tabs and reload" banner; `onversionchange` closes the connection and reports a reload banner; quota errors (`QuotaExceededError`/code 22) are reported in visible banners and the Problems/Log views. IndexedDB operations never silently fall back to localStorage.
 - **localStorage**:
-  - `mast-web.prefs`: global preferences (`tool`, `options`, `timeoutMs`, `theme`) used as defaults for new systems; restoring a snapshot never writes preferences.
-  - `mast-web.draft`: v2 workspace draft with `activeSystemId`, `selectedExampleId`, `view`, `editorTab`, and a per-system `drafts` map (`name`, `source`, `textContent`, `visualModel`, `convertedFromVisual`, `baseRevision`, `runConfig`). Legacy drafts (including `historial`/`texto`) are migrated on load.
-- History export produces `{app:"MAST-web", version:2, exportedAt, systems, snapshots}`; import validates entries, enforces limits, and upserts by ID. Restoring a snapshot creates a new UUID system copy (with a unique `(copy)` label) and loads the snapshot config/results without overwriting the original system or preferences.
+  - `mast-web.prefs`: global preferences/defaults (`tool`, `options`, `timeoutMs`, `theme`) edited in Preferences and used for newly created cases; changing a case's analysis configuration or restoring a snapshot never overwrites them.
+  - `mast-web.draft`: v2 workbench draft with `activeSystemId`, `openCaseIds`, `casePages`, `bottomPanelTab`, `bottomPanelOpen`, and a per-case `drafts` map (`name`, `source`, `textContent`, `visualModel`, `baseRevision`, `runConfig`). Legacy drafts (including `historial`/`texto`) are migrated on load.
+  - `mast-web.seed.v1`: marker that built-in examples have been seeded once; deleting a built-in case does not cause it to reappear automatically.
+- Workspace export produces `{app:"MAST-web", version:2, exportedAt, systems, snapshots}`; import validates entries, enforces limits, and upserts by ID. Restoring a snapshot creates a new UUID case copy (with a unique `(copy)` label), loads the snapshot config and (for analysis snapshots) results without overwriting the original case or preferences.
 
 ## PWA and offline operation
 
