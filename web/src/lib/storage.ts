@@ -31,8 +31,12 @@ export interface SavedSystemRecord {
   source: 'visual' | 'text';
   textContent: string;
   visualModel?: VisualModel;
-  /** True after converting a visual model to text until accepted/reverted. */
+  /** Legacy flag kept for migrated drafts/records. */
   convertedFromVisual?: boolean;
+  /** Per-case analysis configuration (belongs to the case, not global prefs). */
+  analysisConfig?: RunConfig;
+  /** Informational only (e.g. builtin:<id>); never used for permissions. */
+  origin?: string;
   revision: number;
   createdAt: number;
   updatedAt: number;
@@ -52,6 +56,7 @@ export interface RunSnapshotRecord {
   appVersion: string;
   outcome: RawRunResult;
   pinned: boolean;
+  reason?: 'analysis' | 'convert' | 'manual';
 }
 
 export interface ValidationStatusRecord {
@@ -107,9 +112,15 @@ export interface DraftState {
   editorTab: 'visual' | 'text';
   activeKey: string;
   drafts: Record<string, SystemDraft>;
+  /** Eclipse-style workbench UI state (optional for legacy drafts). */
+  openCaseIds?: string[];
+  casePages?: Record<string, 'visual' | 'text' | 'analysis'>;
+  bottomPanelTab?: 'problems' | 'log' | 'history';
+  bottomPanelOpen?: boolean;
 }
 
 export const PREFS_KEY = 'mast-web.prefs';
+export const SEED_KEY = 'mast-web.seed.v1';
 export const DRAFT_KEY = 'mast-web.draft';
 const DB_NAME = 'mast-web';
 const DB_VERSION = 2;
@@ -453,6 +464,24 @@ export function loadDraft(): DraftState | null {
   return migrateLegacyDraft(raw);
 }
 
+export function loadSeedVersion(): string | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    return localStorage.getItem(SEED_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveSeedVersion(version: string): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(SEED_KEY, version);
+  } catch {
+    // Seeding marker is a convenience; seeding checks origins too.
+  }
+}
+
 export function saveDraft(draft: DraftState): void {
   if (typeof localStorage === 'undefined') return;
   try {
@@ -731,6 +760,7 @@ export function migrateV1Run(
     appVersion: APP_VERSION,
     outcome: run.outcome,
     pinned: false,
+    reason: 'analysis',
   };
 }
 
@@ -825,7 +855,13 @@ export async function updateSystemWithRevision(
   patch: Partial<
     Pick<
       SavedSystemRecord,
-      'name' | 'source' | 'textContent' | 'visualModel' | 'convertedFromVisual'
+      | 'name'
+      | 'source'
+      | 'textContent'
+      | 'visualModel'
+      | 'convertedFromVisual'
+      | 'analysisConfig'
+      | 'origin'
     >
   >,
   expectedRevision: number,
@@ -1038,6 +1074,11 @@ function normalizeImportedSystem(value: unknown): SavedSystemRecord | null {
       ? item.visualModel
       : undefined,
     convertedFromVisual: item.convertedFromVisual === true,
+    analysisConfig:
+      item.analysisConfig !== undefined
+        ? normalizeRunConfig(item.analysisConfig)
+        : undefined,
+    origin: typeof item.origin === 'string' ? item.origin : undefined,
     revision: typeof item.revision === 'number' && item.revision >= 1 ? item.revision : 1,
     createdAt: typeof item.createdAt === 'number' ? item.createdAt : now,
     updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : now,
@@ -1076,6 +1117,10 @@ function normalizeImportedSnapshot(value: unknown): RunSnapshotRecord | null {
     appVersion: typeof item.appVersion === 'string' ? item.appVersion : APP_VERSION,
     outcome: item.outcome,
     pinned: item.pinned === true,
+    reason:
+      item.reason === 'convert' || item.reason === 'manual'
+        ? item.reason
+        : 'analysis',
   };
 }
 
@@ -1177,6 +1222,7 @@ export function restoreSnapshotAsCopy(
     textContent: snapshot.systemContent,
     visualModel: useVisual ? snapshot.visualModel : undefined,
     convertedFromVisual: false,
+    analysisConfig: normalizeRunConfig(snapshot.runConfig),
     revision: 1,
     createdAt: now,
     updatedAt: now,

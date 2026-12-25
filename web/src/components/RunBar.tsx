@@ -16,10 +16,13 @@ interface RunBarProps {
   config: RunConfig;
   onChange: (config: RunConfig) => void;
   running: boolean;
+  busy?: boolean;
   elapsedMs: number;
   canRun: boolean;
   disabledReason?: string;
   toolHints: Record<string, string>;
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
   onValidate: () => void;
   onRun: () => void;
   onCancel: () => void;
@@ -35,10 +38,13 @@ export function RunBar({
   config,
   onChange,
   running,
+  busy = false,
   elapsedMs,
   canRun,
   disabledReason,
   toolHints,
+  collapsed = false,
+  onToggleCollapsed,
   onValidate,
   onRun,
   onCancel,
@@ -82,8 +88,21 @@ export function RunBar({
             Running
           </span>
         )}
+        {onToggleCollapsed && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-small run-collapse-button"
+            onClick={onToggleCollapsed}
+            aria-expanded={!collapsed}
+            title={collapsed ? 'Show analysis configuration' : 'Hide analysis configuration'}
+            data-testid="analysis-config-collapse"
+          >
+            {collapsed ? 'Show configuration' : 'Hide configuration'}
+          </button>
+        )}
       </header>
 
+      {!collapsed && (
       <div className="run-inspector-body" id="runbar-details" data-testid="runbar-details">
         <section className="inspector-section">
           <h3 className="inspector-section-title">Analysis tool</h3>
@@ -130,7 +149,7 @@ export function RunBar({
               type="checkbox"
               checked={options.assign}
               onChange={(event) => updateOptions({ assign: event.target.checked })}
-              disabled={running || isParse}
+              disabled={busy || isParse}
               data-testid="opt-assign"
             />
             <span>
@@ -175,7 +194,7 @@ export function RunBar({
               type="checkbox"
               checked={options.slacks}
               onChange={(event) => updateOptions({ slacks: event.target.checked })}
-              disabled={running || isParse}
+              disabled={busy || isParse}
               data-testid="opt-slacks"
             />
             <span>
@@ -195,7 +214,7 @@ export function RunBar({
               type="checkbox"
               checked={options.ceilings || options.assign}
               onChange={(event) => updateOptions({ ceilings: event.target.checked })}
-              disabled={running || isParse || options.assign}
+              disabled={busy || isParse || options.assign}
               data-testid="opt-ceilings"
             />
             <span>
@@ -220,7 +239,7 @@ export function RunBar({
                   type="checkbox"
                   checked={options.verbose}
                   onChange={(event) => updateOptions({ verbose: event.target.checked })}
-                  disabled={running || isParse}
+                  disabled={busy || isParse}
                   data-testid="opt-verbose"
                 />
                 <span>
@@ -263,6 +282,7 @@ export function RunBar({
           </details>
         </section>
       </div>
+      )}
 
       <footer className="run-inspector-footer">
         <div className="inspector-summary" data-testid="run-summary">
@@ -304,7 +324,7 @@ export function RunBar({
             type="button"
             className="btn btn-primary btn-small btn-run"
             onClick={onRun}
-            disabled={running || !canRun}
+            disabled={busy || !canRun}
             title={canRun ? undefined : disabledReason}
             data-testid="run-button"
           >
@@ -320,7 +340,7 @@ export function RunBar({
               type="button"
               className="btn btn-secondary btn-small"
               onClick={onValidate}
-              disabled={running || !canRun}
+              disabled={busy || !canRun}
               title={
                 canRun
                   ? 'Validate model syntax with parse (does not create a snapshot)'

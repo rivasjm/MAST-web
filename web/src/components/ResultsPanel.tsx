@@ -28,7 +28,8 @@ import { Icon, type IconName } from './Icon';
 import { TabPanel, Tabs } from './Tabs';
 
 type NotifyTone = 'info' | 'error';
-type ResultTab = 'overview' | 'flows' | 'assignment' | 'raw';
+type ResultTab = 'overview' | 'flows' | 'assignment';
+type ResultMode = 'visual' | 'text';
 
 export interface ResultVerdict {
   label: string;
@@ -503,8 +504,10 @@ export function ResultsTabs({
   onJumpToLine,
 }: ResultsTabsProps) {
   const [tab, setTab] = useState<ResultTab>('overview');
+  const [mode, setMode] = useState<ResultMode>('visual');
   useEffect(() => {
     setTab('overview');
+    setMode('visual');
   }, [run.id]);
 
   const rawText = useMemo(() => rawOutputText(run), [run]);
@@ -541,15 +544,6 @@ export function ResultsTabs({
         message !== errorMsg &&
         !(errorMsg && errorMsg.includes(message)) &&
         !/^Input file not found$/i.test(message),
-    );
-  }, [parsed]);
-
-  const warnings = useMemo(() => {
-    return parsed.warnings.filter(
-      (warning) =>
-        warning !== parsed.errorMessage &&
-        !(parsed.errorMessage && parsed.errorMessage.includes(warning)) &&
-        !/Input file not found/i.test(warning),
     );
   }, [parsed]);
 
@@ -624,27 +618,46 @@ export function ResultsTabs({
       count: assignedParams.length || undefined,
       testId: 'result-tab-assignment',
     },
-    {
-      id: 'raw' as const,
-      label: 'Raw',
-      icon: <Icon name="code" size={15} />,
-      count: run.outcome.stdout ? run.outcome.stdout.split('\n').length : 0,
-      testId: 'result-tab-raw',
-    },
   ];
 
   return (
     <div className="result-tabs-root">
       <div className="result-tabs-bar">
-        <Tabs
-          tabs={tabs}
-          active={tab}
-          onChange={setTab}
-          ariaLabel="Results views"
-          idPrefix="results"
-          className="result-view-tabs"
-          tabClassName="result-view-tab"
-        />
+        <div className="result-bar-left">
+          <div className="result-mode-switch" role="group" aria-label="Result presentation">
+            <button
+              type="button"
+              className={`result-mode-button ${mode === 'visual' ? 'active' : ''}`}
+              aria-pressed={mode === 'visual'}
+              onClick={() => setMode('visual')}
+              data-testid="result-mode-visual"
+            >
+              <Icon name="list" size={13} />
+              Visual
+            </button>
+            <button
+              type="button"
+              className={`result-mode-button ${mode === 'text' ? 'active' : ''}`}
+              aria-pressed={mode === 'text'}
+              onClick={() => setMode('text')}
+              data-testid="result-mode-text"
+            >
+              <Icon name="code" size={13} />
+              Text
+            </button>
+          </div>
+          {mode === 'visual' && (
+            <Tabs
+              tabs={tabs}
+              active={tab}
+              onChange={setTab}
+              ariaLabel="Results views"
+              idPrefix="results"
+              className="result-view-tabs"
+              tabClassName="result-view-tab"
+            />
+          )}
+        </div>
         <div className="result-actions">
           <button
             type="button"
@@ -691,7 +704,7 @@ export function ResultsTabs({
         </div>
       </div>
 
-      <TabPanel idPrefix="results" id="overview" active={tab === 'overview'} className="results-body">
+      <TabPanel idPrefix="results" id="overview" active={mode === 'visual' && tab === 'overview'} className="results-body">
         <div className={`verdict-card verdict-${verdict.tone}`} data-testid="result-verdict">
           <span className="verdict-icon">
             <Icon name={verdict.icon} size={28} />
@@ -1020,20 +1033,6 @@ export function ResultsTabs({
           </>
         )}
 
-        {warnings.length > 0 && (
-          <div className="alert alert-warning" role="status">
-            <Icon name="alertTriangle" size={20} />
-            <div>
-              <p className="alert-title">MAST warnings</p>
-              <ul className="alert-list">
-                {warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        )}
-
         {extraMessages.length > 0 && (
           <details className="details-box">
             <summary>
@@ -1045,7 +1044,7 @@ export function ResultsTabs({
         )}
       </TabPanel>
 
-      <TabPanel idPrefix="results" id="flows" active={tab === 'flows'} className="results-body">
+      <TabPanel idPrefix="results" id="flows" active={mode === 'visual' && tab === 'flows'} className="results-body">
         {parsed.transactions.length === 0 ? (
           <div className="empty-state compact-empty">
             <h3>No flow or transaction results</h3>
@@ -1157,7 +1156,7 @@ export function ResultsTabs({
         )}
       </TabPanel>
 
-      <TabPanel idPrefix="results" id="assignment" active={tab === 'assignment'} className="results-body">
+      <TabPanel idPrefix="results" id="assignment" active={mode === 'visual' && tab === 'assignment'} className="results-body">
         {!assignedModel && !assignmentRequested && (
           <div className="empty-state compact-empty" data-testid="assignment-empty">
             <div className="empty-icon">
@@ -1238,7 +1237,7 @@ export function ResultsTabs({
                     data-testid="save-assigned-system-button"
                   >
                     <Icon name="save" size={15} />
-                    Save as new system
+                    Create case from assigned model
                   </button>
                 )}
               </div>
@@ -1356,7 +1355,9 @@ export function ResultsTabs({
         )}
       </TabPanel>
 
-      <TabPanel idPrefix="results" id="raw" active={tab === 'raw'} className="results-body">
+      {mode === 'text' && (
+        <div className="results-body" data-testid="result-text-view">
+
         <div className="raw-meta">
           <span>
             <strong>{run.tool}</strong>{' '}
@@ -1423,7 +1424,8 @@ export function ResultsTabs({
             <pre className="raw-output">{parserLis}</pre>
           </details>
         )}
-      </TabPanel>
+        </div>
+      )}
     </div>
   );
 }
@@ -1439,8 +1441,6 @@ interface ResultsPanelProps {
   onCancel: () => void;
   onNotify: (message: string, tone?: NotifyTone) => void;
   onRunAgain?: () => void;
-  onQuickExample?: () => void;
-  onNewTemplate?: () => void;
   onSaveAssigned?: (content: string, name: string) => void;
   onJumpToLine?: (line: number) => void;
 }
@@ -1456,8 +1456,6 @@ export function ResultsPanel({
   onCancel,
   onNotify,
   onRunAgain,
-  onQuickExample,
-  onNewTemplate,
   onSaveAssigned,
   onJumpToLine,
 }: ResultsPanelProps) {
@@ -1495,6 +1493,30 @@ export function ResultsPanel({
             </span>
           )}
           {!running && !run && <span className="badge tone-neutral">Not run</span>}
+          {!running && run && stale && (
+            <>
+              <span
+                className="badge tone-warning results-stale-badge"
+                role="status"
+                data-testid="results-stale-banner"
+                title="The case content or analysis configuration changed after this run"
+              >
+                <Icon name="clock" size={12} />
+                Results from an earlier version
+              </span>
+              {onRunAgain && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  onClick={onRunAgain}
+                  data-testid="rerun-button"
+                >
+                  <Icon name="play" size={12} />
+                  Run again
+                </button>
+              )}
+            </>
+          )}
         </div>
       </div>
 
@@ -1534,36 +1556,13 @@ export function ResultsPanel({
             </div>
             <h3>No results yet</h3>
             <p>
-              Load an example or write a MAST model, choose an analysis in the run
-              bar, and press <strong>Run analysis</strong>. Everything is computed in
-              your browser.
+              Configure the analysis above and press <strong>Run analysis</strong>.
+              Everything is computed locally in your browser.
             </p>
-            <div className="empty-actions">
-              {onQuickExample && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-small"
-                  onClick={onQuickExample}
-                >
-                  <Icon name="folderOpen" size={15} />
-                  Try caseva_example
-                </button>
-              )}
-              {onNewTemplate && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-small"
-                  onClick={onNewTemplate}
-                >
-                  <Icon name="fileText" size={15} />
-                  New visual system
-                </button>
-              )}
-            </div>
             <ul className="empty-hints">
               <li>The engine is MAST's real Ada code compiled to WebAssembly.</li>
-              <li>No server or network: the model never leaves your device.</li>
-              <li>History snapshots are stored in this browser.</li>
+              <li>Results stay attached to this case and are saved as a snapshot in History.</li>
+              <li>Warnings and errors appear together in the Problems view below.</li>
             </ul>
           </div>
         </div>
@@ -1571,29 +1570,6 @@ export function ResultsPanel({
 
       {!running && run && parsed && (
         <>
-          {stale && (
-            <div className="alert alert-warning stale-banner" role="status" data-testid="results-stale-banner">
-              <Icon name="alertTriangle" size={20} />
-              <div>
-                <p className="alert-title">Results are from an earlier version</p>
-                <p className="alert-text">
-                  The system content or run configuration changed after this run.
-                  The results below belong to the previous content/configuration.
-                </p>
-              </div>
-              {onRunAgain && (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-small"
-                  onClick={onRunAgain}
-                  data-testid="rerun-button"
-                >
-                  <Icon name="play" size={14} />
-                  Run again
-                </button>
-              )}
-            </div>
-          )}
           <ResultsTabs
             run={run}
             parsed={parsed}

@@ -1,14 +1,14 @@
 import { Icon } from './Icon';
+import { MenuBar, type MenuDef } from './MenuBar';
 
 interface HeaderProps {
-  view: 'workspace' | 'history';
-  onNavigate: (view: 'workspace' | 'history') => void;
-  historyCount: number;
+  menus: MenuDef[];
   theme: 'light' | 'dark' | 'system';
   onCycleTheme: () => void;
   online: boolean;
-  onToggleSidebar?: () => void;
-  sidebarOpen?: boolean;
+  onOpenPreferences: () => void;
+  onToggleCases?: () => void;
+  casesVisible?: boolean;
 }
 
 const THEME_LABEL: Record<HeaderProps['theme'], string> = {
@@ -18,29 +18,28 @@ const THEME_LABEL: Record<HeaderProps['theme'], string> = {
 };
 
 export function Header({
-  view,
-  onNavigate,
-  historyCount,
+  menus,
   theme,
   onCycleTheme,
   online,
-  onToggleSidebar,
-  sidebarOpen = false,
+  onOpenPreferences,
+  onToggleCases,
+  casesVisible = true,
 }: HeaderProps) {
   const themeIcon = theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'monitor';
   return (
-    <header className="app-header">
+    <header className="app-header workbench-header">
       <div className="header-inner">
         <div className="brand">
           <div className="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 64 64" width="38" height="38">
+            <svg viewBox="0 0 64 64" width="28" height="28">
               <defs>
                 <linearGradient id="brand-bg" x1="0" y1="0" x2="1" y2="1">
                   <stop offset="0" stopColor="#0f172a" />
                   <stop offset="1" stopColor="#115e59" />
                 </linearGradient>
               </defs>
-              <rect width="64" height="64" rx="15" fill="url(#brand-bg)" />
+              <rect width="64" height="64" rx="12" fill="url(#brand-bg)" />
               <path
                 d="M14 44V20l9 14 9-14v24"
                 fill="none"
@@ -63,52 +62,28 @@ export function Header({
             <h1>
               MAST<span>-web</span>
             </h1>
-            <p>Real-time analysis in the browser</p>
           </div>
         </div>
 
-        {onToggleSidebar && (
+        {onToggleCases && (
           <button
             type="button"
-            className="header-icon-btn explorer-toggle"
-            onClick={onToggleSidebar}
-            aria-expanded={sidebarOpen}
-            aria-controls="system-explorer"
-            aria-label={sidebarOpen ? 'Close systems sidebar' : 'Open systems sidebar'}
-            title="Systems"
-            data-testid="explorer-toggle"
+            className="header-icon-btn cases-toggle"
+            onClick={onToggleCases}
+            aria-pressed={casesVisible}
+            title={casesVisible ? 'Hide Cases view' : 'Show Cases view'}
+            aria-label={casesVisible ? 'Hide Cases view' : 'Show Cases view'}
+            data-testid="cases-toggle"
           >
-            <Icon name="list" size={18} />
+            <Icon name="list" size={15} />
           </button>
         )}
 
-        <nav className="header-nav" aria-label="Main sections">
-          <button
-            type="button"
-            className={`nav-tab ${view === 'workspace' ? 'active' : ''}`}
-            onClick={() => onNavigate('workspace')}
-            aria-current={view === 'workspace' ? 'page' : undefined}
-            data-testid="nav-workspace"
-          >
-            <Icon name="code" size={16} />
-            Workspace
-          </button>
-          <button
-            type="button"
-            className={`nav-tab ${view === 'history' ? 'active' : ''}`}
-            onClick={() => onNavigate('history')}
-            aria-current={view === 'history' ? 'page' : undefined}
-            data-testid="nav-history"
-          >
-            <Icon name="history" size={16} />
-            History
-            {historyCount > 0 && <span className="nav-count">{historyCount}</span>}
-          </button>
-        </nav>
+        <MenuBar menus={menus} />
 
         <div className="header-status">
           <span className="header-chip" title="The MAST engine runs in your browser with WebAssembly">
-            <Icon name="cpu" size={14} />
+            <Icon name="cpu" size={13} />
             <span className="chip-long">MAST 1.7.0.1 · WebAssembly</span>
             <span className="chip-short">WASM</span>
           </span>
@@ -121,9 +96,19 @@ export function Header({
             }
             data-testid="connection-chip"
           >
-            <Icon name={online ? 'database' : 'wifiOff'} size={14} />
+            <Icon name={online ? 'database' : 'wifiOff'} size={13} />
             <span className="chip-long">{online ? 'Local · offline ready' : 'Offline'}</span>
           </span>
+          <button
+            type="button"
+            className="header-icon-btn"
+            onClick={onOpenPreferences}
+            title="Preferences"
+            aria-label="Open preferences"
+            data-testid="preferences-button"
+          >
+            <Icon name="sliders" size={15} />
+          </button>
           <button
             type="button"
             className="header-icon-btn"
@@ -132,8 +117,10 @@ export function Header({
             aria-label="Change color theme"
             data-testid="theme-toggle"
           >
-            <Icon name={themeIcon} size={17} />
-            <span className="theme-label">{theme === 'system' ? 'System' : theme === 'dark' ? 'Dark' : 'Light'}</span>
+            <Icon name={themeIcon} size={15} />
+            <span className="theme-label">
+              {theme === 'system' ? 'System' : theme === 'dark' ? 'Dark' : 'Light'}
+            </span>
           </button>
         </div>
       </div>

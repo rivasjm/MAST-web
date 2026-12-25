@@ -1,66 +1,54 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SavedSystemRecord } from '../lib/storage';
-import type { ExampleMeta } from '../lib/examples';
 import { Icon } from './Icon';
 
 interface ExplorerProps {
-  systems: SavedSystemRecord[];
-  examples: ExampleMeta[];
-  examplesError: string | null;
-  activeSystemId: string | null;
-  selectedExampleId: string | null;
-  onOpenSystem: (system: SavedSystemRecord) => void;
-  onOpenExample: (exampleId: string) => void;
+  cases: SavedSystemRecord[];
+  selectedCaseId: string | null;
+  activeCaseId: string | null;
+  problemCounts?: Record<string, { errors: number; warnings: number }>;
+  onSelectCase: (id: string) => void;
+  onOpenCase: (caseRecord: SavedSystemRecord) => void;
+  onAnalyzeCase: (caseRecord: SavedSystemRecord) => void;
   onNewVisual: () => void;
   onNewBlankText: () => void;
   onImportFile: (file: File) => void;
-  onRenameSystem: (id: string, name: string) => void;
-  onDuplicateSystem: (system: SavedSystemRecord) => void;
-  onDeleteSystem: (system: SavedSystemRecord) => void;
-  onDownloadSystem: (system: SavedSystemRecord) => void;
+  onRenameCase: (id: string, name: string) => void;
+  onDuplicateCase: (caseRecord: SavedSystemRecord) => void;
+  onDeleteCase: (caseRecord: SavedSystemRecord) => void;
+  onDownloadCase: (caseRecord: SavedSystemRecord) => void;
   onClose?: () => void;
 }
 
-function describeSystem(system: SavedSystemRecord): string[] {
-  const content = system.textContent || '';
-  const parts: string[] = [];
-  if (system.source === 'visual') {
-    parts.push('Visual');
-  } else if (/EDF/.test(content) && /Fixed_Priority|Non_Preemptible_FP/i.test(content)) {
-    parts.push('Mixed policy');
-  } else if (/EDF/.test(content)) {
-    parts.push('EDF');
-  } else if (/Fixed_Priority|Non_Preemptible_FP/i.test(content)) {
-    parts.push('Fixed priority');
-  } else {
-    parts.push('Text');
-  }
+function modelKind(caseRecord: SavedSystemRecord): string {
+  if (caseRecord.source === 'visual') return 'Visual model';
+  const content = caseRecord.textContent || '';
+  const transactions = (content.match(/\bTransaction\s*\(/gi) ?? []).length;
   const processors = (content.match(/\bProcessing_Resource\s*\(/gi) ?? []).length;
-  if (processors > 1) parts.push(`${processors} processors`);
-  else if (processors === 1) parts.push('1 processor');
-  return parts;
-}
-
-function lineCount(content: string): number {
-  if (!content) return 0;
-  return content.split('\n').length;
+  const parts = ['Text model'];
+  if (processors > 0) parts.push(`${processors} proc.`);
+  if (transactions > 0) parts.push(`${transactions} flows`);
+  if (parts.length === 1) {
+    parts.push(`${content.split('\n').length} lines`);
+  }
+  return parts.join(' · ');
 }
 
 export function Explorer({
-  systems,
-  examples,
-  examplesError,
-  activeSystemId,
-  selectedExampleId,
-  onOpenSystem,
-  onOpenExample,
+  cases,
+  selectedCaseId,
+  activeCaseId,
+  problemCounts,
+  onSelectCase,
+  onOpenCase,
+  onAnalyzeCase,
   onNewVisual,
   onNewBlankText,
   onImportFile,
-  onRenameSystem,
-  onDuplicateSystem,
-  onDeleteSystem,
-  onDownloadSystem,
+  onRenameCase,
+  onDuplicateCase,
+  onDeleteCase,
+  onDownloadCase,
   onClose,
 }: ExplorerProps) {
   const [search, setSearch] = useState('');
@@ -68,10 +56,6 @@ export function Explorer({
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
-  const [selectedRow, setSelectedRow] = useState<{
-    kind: 'system' | 'example';
-    id: string;
-  } | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const newMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -86,60 +70,56 @@ export function Explorer({
         setMenuFor(null);
       }
     };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuFor(null);
+        setNewMenuOpen(false);
+      }
+    };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [newMenuOpen, menuFor]);
 
   const query = search.trim().toLowerCase();
-  const filteredSystems = useMemo(() => {
-    if (!query) return systems;
-    return systems.filter((system) => {
-      const haystack = `${system.name} ${system.source} ${system.textContent}`.toLowerCase();
-      return haystack.includes(query);
-    });
-  }, [systems, query]);
-
-  const filteredExamples = useMemo(() => {
-    if (!query) return examples;
-    return examples.filter((example) => {
-      const haystack = [
-        example.id,
-        example.title,
-        example.description,
-        example.scheduler ?? '',
-        ...(example.tags ?? []),
-        ...(example.tools ?? []),
-      ]
-        .join(' ')
+  const filteredCases = useMemo(() => {
+    if (!query) return cases;
+    return cases.filter((caseRecord) => {
+      const haystack = `${caseRecord.name} ${caseRecord.source} ${caseRecord.textContent}`
         .toLowerCase();
       return haystack.includes(query);
     });
-  }, [examples, query]);
+  }, [cases, query]);
 
-  const startRename = (system: SavedSystemRecord) => {
-    setRenamingId(system.id);
-    setRenameValue(system.name);
+  const startRename = (caseRecord: SavedSystemRecord) => {
+    setRenamingId(caseRecord.id);
+    setRenameValue(caseRecord.name);
     setMenuFor(null);
   };
 
-  const commitRename = (system: SavedSystemRecord) => {
+  const commitRename = (caseRecord: SavedSystemRecord) => {
     const next = renameValue.trim();
-    if (next && next !== system.name) onRenameSystem(system.id, next);
+    if (next && next !== caseRecord.name) onRenameCase(caseRecord.id, next);
     setRenamingId(null);
   };
 
   return (
-    <div className="explorer" id="system-explorer" data-testid="explorer">
+    <div className="explorer cases-view" id="cases-view" data-testid="explorer">
       <div className="explorer-head">
-        <span className="explorer-title">Systems</span>
+        <span className="explorer-title">
+          Cases <span className="count-pill">{cases.length}</span>
+        </span>
         {onClose && (
           <button
             type="button"
             className="btn btn-ghost btn-icon btn-small explorer-close"
             onClick={onClose}
-            aria-label="Close systems sidebar"
+            aria-label="Close cases view"
           >
-            <Icon name="x" size={16} />
+            <Icon name="x" size={15} />
           </button>
         )}
       </div>
@@ -152,13 +132,13 @@ export function Explorer({
             onClick={() => setNewMenuOpen((open) => !open)}
             aria-expanded={newMenuOpen}
             aria-haspopup="menu"
-            data-testid="new-system-button"
+            data-testid="new-case-button"
           >
-            <Icon name="plus" size={15} />
-            New system
+            <Icon name="plus" size={14} />
+            New case
           </button>
           {newMenuOpen && (
-            <div className="explorer-new-menu" role="menu" data-testid="new-system-menu">
+            <div className="explorer-new-menu" role="menu" data-testid="new-case-menu">
               <button
                 type="button"
                 role="menuitem"
@@ -168,10 +148,10 @@ export function Explorer({
                 }}
                 data-testid="new-visual-button"
               >
-                <Icon name="sliders" size={15} />
+                <Icon name="sliders" size={14} />
                 <span>
                   <strong>Visual template</strong>
-                  <small>Single processor, fixed priority or EDF</small>
+                  <small>New case with the graphical editor</small>
                 </span>
               </button>
               <button
@@ -183,10 +163,25 @@ export function Explorer({
                 }}
                 data-testid="new-blank-button"
               >
-                <Icon name="fileText" size={15} />
+                <Icon name="fileText" size={14} />
                 <span>
                   <strong>Blank text model</strong>
-                  <small>Write any MAST .txt model</small>
+                  <small>New empty MAST .txt case</small>
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setNewMenuOpen(false);
+                  importInputRef.current?.click();
+                }}
+                data-testid="new-import-button"
+              >
+                <Icon name="upload" size={14} />
+                <span>
+                  <strong>Import .txt…</strong>
+                  <small>Add an existing MAST text model as a case</small>
                 </span>
               </button>
             </div>
@@ -196,34 +191,35 @@ export function Explorer({
           type="button"
           className="btn btn-secondary btn-small"
           onClick={() => importInputRef.current?.click()}
-          title="Import a .txt model as a new system"
+          title="Import a MAST .txt model as a new case"
           data-testid="import-txt-button"
         >
-          <Icon name="upload" size={15} />
+          <Icon name="upload" size={14} />
           Import .txt
         </button>
         <input
           ref={importInputRef}
           type="file"
           accept=".txt,.mast,.mst,text/plain"
+          multiple
           className="visually-hidden"
           aria-label="Import MAST model file"
           onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) onImportFile(file);
+            const files = Array.from(event.target.files ?? []);
+            for (const file of files) onImportFile(file);
             event.target.value = '';
           }}
         />
       </div>
 
       <label className="explorer-search">
-        <span className="visually-hidden">Search systems and examples</span>
-        <Icon name="list" size={15} />
+        <span className="visually-hidden">Filter cases</span>
+        <Icon name="list" size={14} />
         <input
           type="search"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          placeholder="Search systems and examples…"
+          placeholder="Filter cases…"
           data-testid="explorer-search-input"
         />
         {search && (
@@ -231,233 +227,199 @@ export function Explorer({
             type="button"
             className="explorer-search-clear"
             onClick={() => setSearch('')}
-            aria-label="Clear search"
+            aria-label="Clear filter"
           >
-            <Icon name="x" size={14} />
+            <Icon name="x" size={13} />
           </button>
         )}
       </label>
 
-      <div className="explorer-scroll">
-        <section className="explorer-section" aria-label="My systems">
-          <h2 className="explorer-section-title">
-            My systems <span className="count-pill">{filteredSystems.length}</span>
-          </h2>
-          {filteredSystems.length === 0 ? (
-            <p className="explorer-empty">
-              {systems.length === 0
-                ? 'No saved systems yet. Create a new system or import a .txt model.'
-                : 'No systems match the search.'}
-            </p>
-          ) : (
-            <ul className="explorer-list" data-testid="my-systems-list">
-              {filteredSystems.map((system) => {
-                const active = system.id === activeSystemId;
-                const selected =
-                  selectedRow?.kind === 'system' && selectedRow.id === system.id;
-                const meta = describeSystem(system);
-                return (
-                  <li
-                    key={system.id}
-                    className={`explorer-row ${active ? 'open' : ''} ${selected ? 'selected' : ''}`}
-                    data-testid="my-system-item"
-                    data-system-id={system.id}
-                  >
-                    {renamingId === system.id ? (
-                      <form
-                        className="explorer-rename-form"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          commitRename(system);
-                        }}
-                      >
-                        <input
-                          type="text"
-                          value={renameValue}
-                          onChange={(event) => setRenameValue(event.target.value)}
-                          onBlur={() => commitRename(system)}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Escape') setRenamingId(null);
-                          }}
-                          aria-label="System name"
-                          autoFocus
-                          data-testid="rename-system-input"
-                        />
-                      </form>
-                    ) : (
-                      <button
-                        type="button"
-                        className="explorer-row-main"
-                        onClick={() =>
-                          setSelectedRow({ kind: 'system', id: system.id })
-                        }
-                        onDoubleClick={() => {
-                          setSelectedRow({ kind: 'system', id: system.id });
-                          onOpenSystem(system);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') {
-                            event.preventDefault();
-                            onOpenSystem(system);
-                          }
-                        }}
-                        aria-current={active ? 'true' : undefined}
-                        title="Click to select, double-click (or Enter) to open in the editor"
-                        data-testid={`open-system-${system.id}`}
-                      >
-                        <span className="explorer-row-name">
-                          {system.name || 'model'}
-                          {active && <span className="explorer-row-open-tag">open</span>}
-                        </span>
-                        <span className="explorer-row-meta">
-                          {meta.join(' · ')} · {lineCount(system.textContent)} lines
-                        </span>
-                      </button>
-                    )}
-                    <div className="explorer-row-menu-wrap">
-                      <button
-                        type="button"
-                        className="explorer-row-menu-button"
-                        onClick={() =>
-                          setMenuFor((current) => (current === system.id ? null : system.id))
-                        }
-                        aria-label={`Actions for ${system.name}`}
-                        aria-expanded={menuFor === system.id}
-                        aria-haspopup="menu"
-                        data-testid={`system-menu-button-${system.id}`}
-                      >
-                        <span aria-hidden="true">⋮</span>
-                      </button>
-                      {menuFor === system.id && (
-                        <div className="explorer-row-menu" role="menu">
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setMenuFor(null);
-                              onOpenSystem(system);
-                            }}
-                          >
-                            Open
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => startRename(system)}
-                          >
-                            Rename
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setMenuFor(null);
-                              onDuplicateSystem(system);
-                            }}
-                          >
-                            Duplicate
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setMenuFor(null);
-                              onDownloadSystem(system);
-                            }}
-                          >
-                            Download
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="danger-text"
-                            onClick={() => {
-                              setMenuFor(null);
-                              onDeleteSystem(system);
-                            }}
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
+      <p className="explorer-dblclick-hint">
+        Double-click to open · right-click for actions
+      </p>
 
-        <section className="explorer-section" aria-label="Examples">
-          <h2 className="explorer-section-title">
-            Examples <span className="count-pill">{filteredExamples.length}</span>
-          </h2>
-          <p className="explorer-dblclick-hint">Double-click an example to open it in the editor</p>
-          {examplesError && (
-            <p className="explorer-empty" role="alert">
-              {examplesError}
-            </p>
-          )}
-          {!examplesError && examples.length === 0 && (
-            <p className="explorer-empty">Examples are not available.</p>
-          )}
-          <ul className="explorer-list" data-testid="examples-list">
-            {filteredExamples.map((example) => {
-              const active = selectedExampleId === example.id;
-              const selected =
-                selectedRow?.kind === 'example' && selectedRow.id === example.id;
+      <div className="explorer-scroll">
+        {filteredCases.length === 0 ? (
+          <div className="explorer-empty" data-testid="cases-empty">
+            {cases.length === 0
+              ? 'No cases yet. Create a visual case or import a .txt model.'
+              : 'No cases match the filter.'}
+          </div>
+        ) : (
+          <ul className="explorer-list" data-testid="cases-list">
+            {filteredCases.map((caseRecord) => {
+              const open = caseRecord.id === activeCaseId;
+              const selected = caseRecord.id === selectedCaseId;
+              const problems = problemCounts?.[caseRecord.id];
               return (
                 <li
-                  key={example.id}
-                  className={`explorer-row example-row ${active ? 'open' : ''} ${selected ? 'selected' : ''}`}
-                  data-testid="example-item"
-                  data-example-id={example.id}
+                  key={caseRecord.id}
+                  className={`explorer-row case-row ${open ? 'open' : ''} ${selected ? 'selected' : ''}`}
+                  data-testid="case-item"
+                  data-case-id={caseRecord.id}
+                  data-case-name={caseRecord.name}
                 >
-                  <button
-                    type="button"
-                    className="explorer-row-main"
-                    onClick={() =>
-                      setSelectedRow({ kind: 'example', id: example.id })
-                    }
-                    onDoubleClick={() => {
-                      setSelectedRow({ kind: 'example', id: example.id });
-                      onOpenExample(example.id);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
+                  {renamingId === caseRecord.id ? (
+                    <form
+                      className="explorer-rename-form"
+                      onSubmit={(event) => {
                         event.preventDefault();
-                        onOpenExample(example.id);
-                      }
-                    }}
-                    aria-current={active ? 'true' : undefined}
-                    title="Click to select, double-click (or Enter) to open in the editor"
-                    data-testid={`open-example-${example.id}`}
-                  >
-                    <span className="explorer-row-name">
-                      {example.title.split(' · ')[0] || example.id}
-                      <span className="badge badge-small tone-neutral">Example</span>
-                    </span>
-                    <span className="explorer-row-meta">
-                      {[
-                        example.scheduler === 'edf'
-                          ? 'EDF'
-                          : example.scheduler === 'fixed_priority'
-                            ? 'Fixed priority'
-                            : example.scheduler === 'mixed'
-                              ? 'Mixed'
-                              : null,
-                        example.transactions ? `${example.transactions} flows` : null,
-                        example.assignmentRecommended ? 'assignment' : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
-                  </button>
+                        commitRename(caseRecord);
+                      }}
+                    >
+                      <input
+                        type="text"
+                        value={renameValue}
+                        onChange={(event) => setRenameValue(event.target.value)}
+                        onBlur={() => commitRename(caseRecord)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape') setRenamingId(null);
+                        }}
+                        aria-label="Case name"
+                        autoFocus
+                        data-testid="rename-case-input"
+                      />
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      className="explorer-row-main"
+                      onClick={() => onSelectCase(caseRecord.id)}
+                      onDoubleClick={() => onOpenCase(caseRecord)}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        onSelectCase(caseRecord.id);
+                        setMenuFor(caseRecord.id);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          onOpenCase(caseRecord);
+                        } else if (event.key === 'F2') {
+                          event.preventDefault();
+                          startRename(caseRecord);
+                        }
+                      }}
+                      aria-current={open ? 'true' : undefined}
+                      title="Click to select · double-click (Enter) to open · F2 to rename"
+                      data-testid={`open-case-${caseRecord.id}`}
+                    >
+                      <span className="explorer-row-name">
+                        <span className="case-kind-icon" aria-hidden="true">
+                          <Icon
+                            name={caseRecord.source === 'visual' ? 'sliders' : 'fileText'}
+                            size={13}
+                          />
+                        </span>
+                        <span className="case-name-text">{caseRecord.name || 'case'}</span>
+                        {open && <span className="explorer-row-open-tag">open</span>}
+                      </span>
+                      <span className="explorer-row-meta">
+                        {modelKind(caseRecord)}
+                        {problems && (problems.errors > 0 || problems.warnings > 0) && (
+                          <>
+                            {' · '}
+                            {problems.errors > 0 && (
+                              <span className="case-problem-count errors">
+                                {problems.errors} err
+                              </span>
+                            )}
+                            {problems.errors > 0 && problems.warnings > 0 && ' '}
+                            {problems.warnings > 0 && (
+                              <span className="case-problem-count warnings">
+                                {problems.warnings} warn
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </span>
+                    </button>
+                  )}
+                  <div className="explorer-row-menu-wrap">
+                    <button
+                      type="button"
+                      className="explorer-row-menu-button"
+                      onClick={() => {
+                        onSelectCase(caseRecord.id);
+                        setMenuFor((current) =>
+                          current === caseRecord.id ? null : caseRecord.id,
+                        );
+                      }}
+                      aria-label={`Actions for ${caseRecord.name}`}
+                      aria-expanded={menuFor === caseRecord.id}
+                      aria-haspopup="menu"
+                      data-testid={`case-menu-button-${caseRecord.id}`}
+                    >
+                      <span aria-hidden="true">⋮</span>
+                    </button>
+                    {menuFor === caseRecord.id && (
+                      <div className="explorer-row-menu" role="menu">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMenuFor(null);
+                            onOpenCase(caseRecord);
+                          }}
+                        >
+                          Open
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMenuFor(null);
+                            onAnalyzeCase(caseRecord);
+                          }}
+                        >
+                          Analyze
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => startRename(caseRecord)}
+                        >
+                          Rename
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMenuFor(null);
+                            onDuplicateCase(caseRecord);
+                          }}
+                        >
+                          Duplicate
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMenuFor(null);
+                            onDownloadCase(caseRecord);
+                          }}
+                        >
+                          Download .txt
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="danger-text"
+                          onClick={() => {
+                            setMenuFor(null);
+                            onDeleteCase(caseRecord);
+                          }}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </li>
               );
             })}
           </ul>
-        </section>
+        )}
       </div>
     </div>
   );

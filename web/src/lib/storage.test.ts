@@ -151,6 +151,7 @@ describe('storage v1 to v2 migration', () => {
     });
     expect(snapshot.runConfig.timeoutMs).toBe(60000);
     expect(snapshot.outcome.stdout).toContain('DONE');
+    expect(snapshot.reason).toBe('analysis');
   });
 
   it('migrates legacy drafts with Spanish tabs/views', () => {
@@ -236,6 +237,7 @@ describe('snapshot limits, restore, and comparison semantics', () => {
     expect(snapshot.id).not.toBe(restored.id);
     expect(restoredRunConfig(snapshot)).toEqual(runConfig);
     expect(restoredRunConfig(snapshot)).not.toBe(snapshot.runConfig);
+    expect(restored.analysisConfig).toEqual(runConfig);
     expect(uniqueCopyName('demo', ['demo'])).toBe('demo (copy)');
     expect(uniqueCopyName('demo', ['demo', 'demo (copy)'])).toBe('demo (copy 2)');
   });

@@ -35,22 +35,14 @@ import {
   type CanvasNode,
 } from './VisualCanvasBoard';
 
-export interface VisualParseState {
-  ok: boolean;
-  message: string;
-}
-
 interface VisualEditorProps {
   model: VisualModel;
   onChange: (model: VisualModel) => void;
   previewText: string;
   validation: VisualValidation;
-  parseState: VisualParseState | null;
-  running: boolean;
   onConvertToText: () => void;
   onDownload: () => void;
   onCopy: () => void;
-  onValidate: () => void;
 }
 
 type VisualPage = 'resources' | 'servers' | 'shared' | 'operations' | 'transactions';
@@ -146,12 +138,9 @@ export function VisualEditor({
   onChange,
   previewText,
   validation,
-  parseState,
-  running,
   onConvertToText,
   onDownload,
   onCopy,
-  onValidate,
 }: VisualEditorProps) {
   const [page, setPage] = useState<VisualPage>('resources');
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -2253,10 +2242,6 @@ export function VisualEditor({
       <div className="visual-footer">
         <div className="visual-footer-bar">
           <div className="visual-footer-actions">
-            <button type="button" className="btn btn-secondary btn-small" onClick={onValidate} disabled={running || !validation.valid} data-testid="visual-validate-button" title={validation.valid ? 'Validate the generated model with parse' : 'Fix the model errors before validating'}>
-              <Icon name={running ? 'loader' : 'shieldCheck'} size={14} className={running ? 'spin' : undefined} />
-              Validate with parse
-            </button>
             <button type="button" className="btn btn-secondary btn-small" onClick={onConvertToText} data-testid="convert-to-text-button">
               <Icon name="arrowRight" size={14} />
               Convert to text
@@ -2273,43 +2258,6 @@ export function VisualEditor({
             </button>
           </div>
         </div>
-
-        {parseState && (
-          <div className={`alert ${parseState.ok ? 'alert-success' : 'alert-danger'}`} role="status" data-testid="visual-parse-state">
-            <Icon name={parseState.ok ? 'checkCircle' : 'alertOctagon'} size={16} />
-            <div>
-              <p className="alert-title">{parseState.ok ? 'Valid model' : 'MAST rejected the model'}</p>
-              <p className="alert-text">{parseState.message}</p>
-            </div>
-          </div>
-        )}
-
-        {validation.errors.length > 0 && (
-          <div className="alert alert-danger" role="alert" data-testid="visual-errors">
-            <Icon name="alertOctagon" size={16} />
-            <div>
-              <p className="alert-title">Fix the form fields</p>
-              <ul className="alert-list">
-                {validation.errors.map((error) => (
-                  <li key={error}>{error}</li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        )}
-        {validation.warnings.length > 0 && (
-          <div className="alert alert-warning" data-testid="visual-warnings">
-            <Icon name="alertTriangle" size={16} />
-            <div>
-              <p className="alert-title">Warnings</p>
-              <ul className="alert-list">
-                {validation.warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        )}
 
         <details className="visual-generated-details" data-testid="visual-generated-details">
           <summary>
