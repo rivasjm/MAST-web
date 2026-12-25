@@ -47,6 +47,7 @@ async function loadExample(page: Page, id: string): Promise<void> {
 async function runTool(page: Page, tool: string): Promise<void> {
   await ensureRunDetails(page);
   await page.selectOption('[data-testid="tool-select"]', tool);
+  await expect(page.getByTestId('tool-select')).toHaveValue(tool);
   await page.click('[data-testid="run-button"]');
   await waitForRunToFinish(page);
 }
@@ -213,37 +214,125 @@ test.describe('MAST-web workspace', () => {
     expect(errors).toEqual([]);
   });
 
-  test('new systems, visual/text ownership, conversion, revert and accept', async ({
+  test('graphical visual editor, ownership, conversion, revert and accept', async ({
     page,
   }) => {
     const errors = trackErrors(page);
     await page.goto(APP_URL);
 
-    // New visual template.
+    // New visual template opens the GMastEditor-style notebook.
     await page.click('[data-testid="new-system-button"]');
     await page.click('[data-testid="new-visual-button"]');
     await expect(page.getByTestId('my-system-item')).toHaveCount(2);
     await expect(page.getByTestId('model-name-input')).toHaveValue('visual_model');
     await expect(page.getByTestId('tab-visual')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('visual-editor')).toBeVisible();
+    await expect(page.getByTestId('visual-page-resources')).toBeVisible();
+    await expect(page.getByTestId('visual-node-processor-cpu_1')).toBeVisible();
+    await expect(page.getByTestId('visual-node-scheduler-sched_cpu_1')).toBeVisible();
+    await expect(page.locator('.visual-link path')).toHaveCount(1);
+    await expect(page.locator('.visual-link path').first()).toHaveAttribute('d', /^M /);
 
+    // Generated MAST text is available in the collapsible preview.
+    await page.getByTestId('visual-generated-details').locator('summary').click();
     const preview = page.getByTestId('visual-preview');
     await expect(preview).toContainText('Type => Fixed_Priority');
     await expect(preview).toContainText('Type => Fixed_Priority_Policy');
     await expect(preview).toContainText('Preassigned => YES');
-    await expect(page.locator('.utilization-value')).toContainText('50.00 %');
+    await expect(preview).toContainText('Type => Activity');
+    await expect(page.getByTestId('visual-utilization')).toContainText('50.00 %');
 
-    // Per-task Fixed / Let MAST assign control and all-fixed warning.
-    await expect(page.getByTestId('task-preassigned-0')).toHaveValue('fixed');
-    await expect(page.getByTestId('visual-editor')).toContainText('All tasks are Fixed');
-    await page.getByTestId('task-preassigned-0').selectOption('assign');
+    // Properties inspector validates identifiers inline and canvas nodes can be dragged.
+    await page.getByTestId('visual-node-processor-cpu_1').click();
+    const processorNode = page.getByTestId('visual-node-processor-cpu_1');
+    const boxBefore = await processorNode.boundingBox();
+    expect(boxBefore).toBeTruthy();
+    await page.mouse.move(boxBefore!.x + 20, boxBefore!.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(boxBefore!.x + 60, boxBefore!.y + 55, { steps: 4 });
+    await page.mouse.up();
+    const boxAfter = await processorNode.boundingBox();
+    expect(boxAfter!.x).toBeGreaterThan(boxBefore!.x + 15);
+    await page.getByTestId('prop-processor-name').fill('1cpu');
+    await expect(page.getByTestId('visual-errors')).toContainText('Fix the form fields');
+    await expect(page.getByTestId('run-button')).toBeDisabled();
+    await page.getByTestId('prop-processor-name').fill('cpu_1');
+    await expect(page.getByTestId('visual-errors')).toHaveCount(0);
+    await expect(page.getByTestId('run-button')).toBeEnabled();
+
+    // Adding and deleting a processor from the toolbar.
+    await page.click('[data-testid="add-processor-button"]');
+    await expect(page.getByTestId('visual-node-processor-cpu_2')).toBeVisible();
+    await expect(page.getByTestId('prop-processor-name')).toHaveValue('cpu_2');
+    await page.click('[data-testid="prop-delete-button"]');
+    await expect(page.getByTestId('visual-node-processor-cpu_2')).toHaveCount(0);
+
+    // Scheduling servers canvas: per-server preassigned flag and RM priorities.
+    await page.click('[data-testid="visual-tab-servers"]');
+    await expect(page.getByTestId('visual-node-server-sensor_server')).toBeVisible();
+    await page.getByTestId('visual-node-server-sensor_server').click();
+    await expect(page.getByTestId('prop-server-preassigned')).toHaveValue('yes');
+    await expect(page.getByTestId('visual-warnings')).toContainText('All tasks are Fixed');
+    await page.getByTestId('prop-server-preassigned').selectOption('no');
     await expect(preview).toContainText('Preassigned => NO');
-    await expect(page.getByTestId('visual-editor')).not.toContainText('All tasks are Fixed');
+    await expect(page.getByTestId('visual-warnings')).toHaveCount(0);
+    await page.getByTestId('prop-server-priority').fill('9');
+    await page.click('[data-testid="rm-priorities-button"]');
+    await expect(page.getByTestId('prop-server-priority')).toHaveValue('3');
 
-    // Validation and run on visual system.
+    // Shared resources and operations canvases.
+    await page.click('[data-testid="visual-tab-shared"]');
+    await page.click('[data-testid="add-shared-button"]');
+    await expect(page.getByTestId('visual-node-shared-data_1')).toBeVisible();
+    await page.getByTestId('prop-shared-name').fill('data_bus');
+    await expect(page.getByTestId('visual-node-shared-data_bus')).toBeVisible();
+    await expect(preview).toContainText('Type => Immediate_Ceiling_Resource');
+    await expect(preview).toContainText('Name => data_bus');
+
+    await page.click('[data-testid="visual-tab-operations"]');
+    await page.getByTestId('visual-node-operation-sensor_op').click();
+    await page.getByTestId('visual-properties').getByText('data_bus').click();
+    await expect(preview).toContainText('Shared_Resources_List => (data_bus)');
+    await page.click('[data-testid="add-simple-operation-button"]');
+    await expect(page.getByTestId('prop-operation-name')).toHaveValue('operation_1');
+    await page.getByTestId('prop-operation-execution').fill('2');
+    await page.click('[data-testid="prop-delete-button"]');
+    await expect(page.getByTestId('visual-node-operation-operation_1')).toHaveCount(0);
+
+    // Remove the temporary shared resource before the EDF analysis check.
+    await page.click('[data-testid="visual-tab-shared"]');
+    await page.getByTestId('visual-node-shared-data_bus').click();
+    await page.click('[data-testid="prop-delete-button"]');
+    await expect(page.getByTestId('visual-node-shared-data_bus')).toHaveCount(0);
+
+    // Transactions canvas and transaction properties editor.
+    await page.click('[data-testid="visual-tab-transactions"]');
+    await expect(page.getByTestId('visual-node-transaction-sensor')).toBeVisible();
+    await page.getByTestId('visual-node-transaction-sensor').click();
+    await expect(page.getByTestId('prop-transaction-name')).toHaveValue('sensor');
+    await page.getByTestId('tx-external-period-0').fill('11');
+    await expect(preview).toContainText('Period => 11.00');
+    await page.getByTestId('tx-external-period-0').fill('10');
+    await page.click('[data-testid="add-transaction-button"]');
+    await expect(page.getByTestId('visual-node-transaction-transaction_1')).toBeVisible();
+    await page.click('[data-testid="prop-delete-button"]');
+    await expect(page.getByTestId('visual-node-transaction-transaction_1')).toHaveCount(0);
+
+    // Switching scheduler policy to EDF converts its servers and deadlines.
+    await page.click('[data-testid="visual-tab-resources"]');
+    await page.getByTestId('visual-node-scheduler-sched_cpu_1').click();
+    await page.selectOption('[data-testid="prop-scheduler-policy"]', 'edf');
+    await expect(preview).toContainText('Type => EDF,');
+    await expect(preview).toContainText('Type => EDF_Policy');
+    await expect(preview).not.toContainText('The_Priority');
+    await expect(preview).toContainText('Deadline => 10.00');
+
+    // Validation and run on the visual system.
     await page.click('[data-testid="visual-validate-button"]');
     await expect(page.getByTestId('visual-parse-state')).toContainText('Valid model');
     await waitForRunToFinish(page);
+    await runTool(page, 'edf_monoprocessor');
+    await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
 
     // Text tab is a read-only preview of the visual model.
     await page.click('[data-testid="tab-text"]');
@@ -511,8 +600,11 @@ test.describe('MAST-web workspace', () => {
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
     await expect(page.getByTestId('results-stale-banner')).toHaveCount(0);
 
-    // Change the content through the visual form: results stay visible stale.
-    await page.getByTestId('task-period-0').fill('11');
+    // Change the content through the graphical visual editor: results stay visible stale.
+    await page.click('[data-testid="tab-visual"]');
+    await page.click('[data-testid="visual-tab-transactions"]');
+    await page.getByTestId('visual-node-transaction-sensor').click();
+    await page.getByTestId('tx-external-period-0').fill('11');
     await expect(page.getByTestId('results-stale-banner')).toContainText(
       'Results are from an earlier version',
     );

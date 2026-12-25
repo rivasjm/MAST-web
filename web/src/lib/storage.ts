@@ -205,6 +205,27 @@ function wrapStorageError(error: unknown, fallback: string): StorageError {
 
 /* ---------------------------- identifiers/hash -------------------------- */
 
+function isVisualModelData(value: unknown): value is VisualModel {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as {
+    processors?: unknown;
+    schedulers?: unknown;
+    servers?: unknown;
+    sharedResources?: unknown;
+    operations?: unknown;
+    transactions?: unknown;
+    tasks?: unknown;
+  };
+  return (
+    (Array.isArray(candidate.processors) &&
+      Array.isArray(candidate.schedulers) &&
+      Array.isArray(candidate.servers) &&
+      Array.isArray(candidate.operations) &&
+      Array.isArray(candidate.transactions)) ||
+    Array.isArray(candidate.tasks)
+  );
+}
+
 export function makeUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -395,12 +416,9 @@ export function migrateLegacyDraft(raw: unknown): DraftState | null {
     return parsed as unknown as DraftState;
   }
   if (typeof parsed.textContent !== 'string') return null;
-  const visualModel =
-    parsed.visualModel &&
-    typeof parsed.visualModel === 'object' &&
-    Array.isArray((parsed.visualModel as VisualModel).tasks)
-      ? (parsed.visualModel as VisualModel)
-      : null;
+  const visualModel = isVisualModelData(parsed.visualModel)
+    ? (parsed.visualModel as VisualModel)
+    : null;
   if (!visualModel) return null;
   const tab = normalizeTab(parsed.tab);
   const source = normalizeSource(parsed.source ?? tab);
@@ -1016,10 +1034,9 @@ function normalizeImportedSystem(value: unknown): SavedSystemRecord | null {
     name: item.name.trim() || 'model',
     source,
     textContent: item.textContent,
-    visualModel:
-      item.visualModel && Array.isArray(item.visualModel.tasks)
-        ? item.visualModel
-        : undefined,
+    visualModel: isVisualModelData(item.visualModel)
+      ? item.visualModel
+      : undefined,
     convertedFromVisual: item.convertedFromVisual === true,
     revision: typeof item.revision === 'number' && item.revision >= 1 ? item.revision : 1,
     createdAt: typeof item.createdAt === 'number' ? item.createdAt : now,
@@ -1050,10 +1067,9 @@ function normalizeImportedSnapshot(value: unknown): RunSnapshotRecord | null {
         : 'model',
     systemContent: item.systemContent,
     systemSource,
-    visualModel:
-      item.visualModel && Array.isArray(item.visualModel.tasks)
-        ? item.visualModel
-        : undefined,
+    visualModel: isVisualModelData(item.visualModel)
+      ? item.visualModel
+      : undefined,
     runConfig: normalizeRunConfig(item.runConfig),
     engineVersion:
       typeof item.engineVersion === 'string' ? item.engineVersion : undefined,
@@ -1150,9 +1166,7 @@ export function restoreSnapshotAsCopy(
   now = Date.now(),
 ): SavedSystemRecord {
   const useVisual =
-    snapshot.systemSource === 'visual' &&
-    snapshot.visualModel &&
-    Array.isArray(snapshot.visualModel.tasks);
+    snapshot.systemSource === 'visual' && isVisualModelData(snapshot.visualModel);
   return {
     id: makeUuid(),
     name: uniqueCopyName(

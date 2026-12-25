@@ -3,207 +3,291 @@ import {
   assignRateMonotonicPriorities,
   computeUtilization,
   createDefaultVisualModel,
-  createVisualTask,
+  createVisualExternalEvent,
+  createVisualInternalEvent,
+  createVisualOperation,
+  createVisualProcessor,
+  createVisualScheduler,
+  createVisualServer,
+  createVisualSharedResource,
+  createVisualTransaction,
+  createVisualEventHandler,
   generateMastModel,
+  normalizeVisualModel,
   validateVisualModel,
   type VisualModel,
 } from './mastModel';
 
-describe('visual editor: MAST model generation', () => {
-  it('generates a valid Fixed_Priority model with the default tasks', () => {
+describe('graphical visual editor: MAST model generation', () => {
+  it('generates a valid default Fixed_Priority model with all GTK object blocks', () => {
     const model = createDefaultVisualModel();
-    const generated = generateMastModel(model, 'demo_fp', '2026-12-23');
+    const generated = generateMastModel(model, 'demo_fp', '2026-12-25');
     expect(generated.validation.valid).toBe(true);
     expect(generated.validation.errors).toEqual([]);
     expect(generated.validation.utilization).toBeCloseTo(50, 5);
     expect(generated.text).toContain('Model_Name => demo_fp');
-    expect(generated.text).toContain('Model_Date => 2026-12-23');
-    expect(generated.text).toContain('Type => Regular_Processor');
-    expect(generated.text).toContain('Type => Fixed_Priority');
+    expect(generated.text).toContain('Model_Date => 2026-12-25');
+    expect(generated.text).toContain('Type                   => Regular_Processor');
+    expect(generated.text).toContain('Name                   => cpu_1');
+    expect(generated.text).toContain('Type            => Primary_Scheduler');
+    expect(generated.text).toContain('Type                 => Fixed_Priority');
     expect(generated.text).toContain('Type => Fixed_Priority_Policy');
     expect(generated.text).toContain('The_Priority => 3');
     expect(generated.text).toContain('Preassigned => YES');
-    expect(generated.text).toContain('Name => sched_cpu_1');
+    expect(generated.text).toMatch(/Name\s+=> sched_cpu_1/);
+    expect(generated.text).toContain('Name => sensor_op');
+    expect(generated.text).toContain('Type => Simple');
+    expect(generated.text).toContain('Name => sensor_server');
+    expect(generated.text).toContain('Type => Regular');
+    expect(generated.text).toContain('Name => sensor');
+    expect(generated.text).toContain('Type => Activity');
+    expect(generated.text).toContain('Input_Event => e_sensor');
+    expect(generated.text).toContain('Output_Event => o_sensor');
+    expect(generated.text).toContain('Activity_Operation => sensor_op');
+    expect(generated.text).toContain('Activity_Server => sensor_server');
+    expect(generated.text).toContain('Referenced_Event => e_sensor');
     expect(generated.validation.warnings.join('\n')).toMatch(/All tasks are Fixed/);
-    for (const task of model.tasks) {
-      expect(generated.text).toContain(`Name => ${task.name}`);
-      expect(generated.text).toContain(`Name => ${task.name}_server`);
-      expect(generated.text).toContain(`Name => ${task.name}_op`);
-      expect(generated.text).toContain(`Name => e_${task.name}`);
-      expect(generated.text).toContain(`Name => o_${task.name}`);
-      expect(generated.text).toContain('Timing_Requirements =>');
-      expect(generated.text).toContain('Type => Hard_Global_Deadline');
-    }
   });
 
-  it('generates an EDF model with EDF_Policy and deadlines, without priorities', () => {
-    const model: VisualModel = {
-      processorName: 'cpu',
-      schedulerPolicy: 'edf',
-      contextSwitch: '0.5',
-      tasks: [
-        createVisualTask({
-          name: 't1',
-          period: '10',
-          execution: '2',
-          deadline: '8',
-          priority: '99',
-        }),
-      ],
-    };
-    const generated = generateMastModel(model, 'demo_edf', '2026-12-23');
+  it('supports per-server preassigned flags and warns only when all fixed servers are fixed', () => {
+    const model = createDefaultVisualModel();
+    model.servers = model.servers.map((server) =>
+      server.name === 'sensor_server' ? { ...server, preassigned: false } : server,
+    );
+    const generated = generateMastModel(model, 'mixed', '2026-12-25');
     expect(generated.validation.valid).toBe(true);
-    expect(generated.text).toContain('Type => EDF,');
+    expect(generated.validation.warnings.join('\n')).not.toMatch(/All tasks are Fixed/);
+    const sensorBlock = generated.text.slice(
+      generated.text.indexOf('Name => sensor_server'),
+      generated.text.indexOf('Scheduling_Server (', generated.text.indexOf('Name => sensor_server')),
+    );
+    const controlBlock = generated.text.slice(
+      generated.text.indexOf('Name => control_server'),
+      generated.text.indexOf('Scheduling_Server (', generated.text.indexOf('Name => control_server')),
+    );
+    expect(sensorBlock).toContain('Preassigned => NO');
+    expect(controlBlock).toContain('Preassigned => YES');
+
+    const allFixed = generateMastModel(
+      {
+        ...model,
+        servers: model.servers.map((server) => ({ ...server, preassigned: true })),
+      },
+      'all_fixed',
+      '2026-12-25',
+    );
+    expect(allFixed.validation.warnings.join('\n')).toMatch(/All tasks are Fixed/);
+  });
+
+  it('generates EDF scheduler and EDF server policies with deadlines', () => {
+    const model = createDefaultVisualModel();
+    model.schedulers = model.schedulers.map((scheduler) => ({
+      ...scheduler,
+      policy: 'edf' as const,
+    }));
+    model.servers = model.servers.map((server) => ({
+      ...server,
+      policy: 'edf' as const,
+      preassigned: false,
+      deadline: server.name.startsWith('sensor')
+        ? '10'
+        : server.name.startsWith('control')
+          ? '20'
+          : '50',
+    }));
+    const generated = generateMastModel(model, 'demo_edf', '2026-12-25');
+    expect(generated.validation.valid).toBe(true);
+    expect(generated.text).toContain('Type                 => EDF,');
     expect(generated.text).toContain('Type => EDF_Policy');
-    expect(generated.text).toContain('Deadline => 8.00');
+    expect(generated.text).toContain('Deadline => 10.00');
     expect(generated.text).toContain('Preassigned => NO');
     expect(generated.text).not.toContain('The_Priority');
     expect(generated.text).not.toContain('Fixed_Priority');
   });
 
-  it('detects invalid names, duplicates, collisions, and out-of-range numbers', () => {
+  it('supports shared resources, composite operations and sporadic/bursty events', () => {
+    const model = createDefaultVisualModel();
+    model.sharedResources = [
+      createVisualSharedResource({ name: 'data_1', type: 'Immediate_Ceiling_Resource' }),
+      createVisualSharedResource({ name: 'data_2', type: 'SRP_Resource' }),
+    ];
+    model.operations = model.operations.map((operation) =>
+      operation.name === 'sensor_op'
+        ? { ...operation, sharedResources: ['data_1'] }
+        : operation,
+    );
+    model.operations.push(
+      createVisualOperation({
+        name: 'composite_1',
+        type: 'Composite',
+        compositeOperations: ['sensor_op', 'control_op'],
+      }),
+    );
+    model.transactions[1] = {
+      ...model.transactions[1],
+      externalEvents: [
+        createVisualExternalEvent('e_control', {
+          type: 'Sporadic',
+          minInterarrival: '25',
+        }),
+      ],
+      internalEvents: [
+        createVisualInternalEvent('o_control', {
+          deadline: '20',
+          referencedEvent: 'e_control',
+        }),
+      ],
+      handlers: [
+        createVisualEventHandler({
+          inputEvent: 'e_control',
+          outputEvent: 'o_control',
+          operation: 'composite_1',
+          server: 'control_server',
+        }),
+      ],
+    };
+    const generated = generateMastModel(model, 'rich', '2026-12-25');
+    expect(generated.validation.valid).toBe(true);
+    expect(generated.text).toContain('Type => Immediate_Ceiling_Resource');
+    expect(generated.text).toContain('Type => SRP_Resource');
+    expect(generated.text).toContain('Shared_Resources_List => (data_1)');
+    expect(generated.text).toContain('Type => Composite');
+    expect(generated.text).toContain('Composite_Operation_List => (sensor_op, control_op)');
+    expect(generated.text).toContain('Type => Sporadic');
+    expect(generated.text).toContain('Min_Interarrival => 25.00');
+  });
+
+  it('detects invalid names, duplicates, missing references and out-of-range numbers', () => {
     const model: VisualModel = {
-      processorName: 'cpu 1',
-      schedulerPolicy: 'fixed_priority',
-      contextSwitch: '-1',
-      tasks: [
-        createVisualTask({ name: '1task', period: '0', execution: '-1', deadline: '5', priority: '0' }),
-        createVisualTask({ name: 'duplicate' }),
-        createVisualTask({ name: 'duplicate' }),
-        createVisualTask({ name: 'other', deadline: '50', priority: '1001' }),
+      processors: [createVisualProcessor({ name: '1cpu', speedFactor: '-1', maxInterruptPriority: '1', minInterruptPriority: '10' })],
+      schedulers: [createVisualScheduler('missing_cpu', { name: '1sched', policy: 'fixed_priority', maxPriority: '1', minPriority: '10' })],
+      servers: [createVisualServer('missing_sched', { name: '1server', policy: 'fixed_priority', priority: '2' })],
+      sharedResources: [createVisualSharedResource({ name: 'resource' }), createVisualSharedResource({ name: 'resource' })],
+      operations: [createVisualOperation({ name: '1op', worstExecution: '0', sharedResources: ['ghost_resource'] })],
+      transactions: [
+        createVisualTransaction('1tx', {
+          externalEvents: [createVisualExternalEvent('1evt', { period: '0', maxJitter: '-1' })],
+          internalEvents: [createVisualInternalEvent('1int', { deadline: '0', referencedEvent: 'missing_evt' })],
+          handlers: [createVisualEventHandler({ inputEvent: 'missing_in', outputEvent: 'missing_out', operation: 'missing_op', server: 'missing_server' })],
+        }),
       ],
     };
     const validation = validateVisualModel(model);
     expect(validation.valid).toBe(false);
     const joined = validation.errors.join('\n');
-    expect(joined).toMatch(/processor/);
-    expect(joined).toMatch(/context switch/);
-    expect(joined).toMatch(/period T/);
-    expect(joined).toMatch(/execution time C/);
-    expect(joined).toMatch(/deadline D/);
+    expect(joined).toMatch(/Processor/);
+    expect(joined).toMatch(/speed factor/);
+    expect(joined).toMatch(/interrupt priorities/);
+    expect(joined).toMatch(/Scheduler/);
+    expect(joined).toMatch(/host processor/);
+    expect(joined).toMatch(/priority range/);
+    expect(joined).toMatch(/Server/);
+    expect(joined).toMatch(/scheduler .* does not exist/);
     expect(joined).toMatch(/duplicated/);
-    expect(joined).toMatch(/priority/);
+    expect(joined).toMatch(/worst execution time/);
+    expect(joined).toMatch(/shared resource "ghost_resource" does not exist/);
+    expect(joined).toMatch(/period must be a positive number/);
+    expect(joined).toMatch(/deadline must be positive/);
+    expect(joined).toMatch(/referenced event "missing_evt" was not found/);
+    expect(joined).toMatch(/handler input event/);
+    expect(joined).toMatch(/handler output event/);
+    expect(joined).toMatch(/handler operation/);
+    expect(joined).toMatch(/handler server/);
   });
 
-  it('detects D > T and collisions between derived identifiers', () => {
-    const model: VisualModel = {
-      processorName: 'cpu',
-      schedulerPolicy: 'fixed_priority',
-      contextSwitch: '0',
-      tasks: [
-        createVisualTask({ name: 'x', period: '10', deadline: '20' }),
-        createVisualTask({ name: 'x_op', period: '20', deadline: '20' }),
+  it('detects deadline > period, composite cycles, C > D warnings and utilization > 100%', () => {
+    const model = createDefaultVisualModel();
+    model.transactions[0] = {
+      ...model.transactions[0],
+      internalEvents: [
+        { ...model.transactions[0].internalEvents[0], deadline: '20', referencedEvent: 'e_sensor' },
       ],
     };
+    model.operations.push(
+      createVisualOperation({
+        name: 'cycle_a',
+        type: 'Composite',
+        compositeOperations: ['cycle_b'],
+      }),
+      createVisualOperation({
+        name: 'cycle_b',
+        type: 'Composite',
+        compositeOperations: ['cycle_a'],
+      }),
+    );
     const validation = validateVisualModel(model);
     expect(validation.valid).toBe(false);
     expect(validation.errors.join('\n')).toMatch(/cannot exceed period/);
-    expect(validation.errors.join('\n')).toMatch(/collides with another generated identifier/);
+    expect(validation.errors.join('\n')).toMatch(/form a cycle/);
+
+    const overloaded = createDefaultVisualModel();
+    overloaded.operations = overloaded.operations.map((operation) =>
+      operation.name === 'sensor_op'
+        ? { ...operation, worstExecution: '15' }
+        : operation,
+    );
+    const validation2 = validateVisualModel(overloaded);
+    expect(validation2.valid).toBe(true);
+    expect(validation2.utilization).toBeGreaterThan(100);
+    expect(validation2.warnings.join('\n')).toMatch(/execution time C .* exceeds deadline/);
+    expect(validation2.warnings.join('\n')).toMatch(/utilization is .* greater than 100/);
   });
 
-  it('warns when utilization exceeds 100 % or C > D', () => {
-    const model: VisualModel = {
+  it('assigns RM priorities to fixed-priority servers by period (shorter period, higher number)', () => {
+    const model = createDefaultVisualModel();
+    model.servers = model.servers.map((server) => ({ ...server, priority: '9' }));
+    const assigned = assignRateMonotonicPriorities(model);
+    expect(assigned.servers.find((server) => server.name === 'sensor_server')?.priority).toBe('3');
+    expect(assigned.servers.find((server) => server.name === 'control_server')?.priority).toBe('2');
+    expect(assigned.servers.find((server) => server.name === 'logging_server')?.priority).toBe('1');
+  });
+
+  it('computes average processor utilization and honors composite operations', () => {
+    const model = createDefaultVisualModel();
+    expect(computeUtilization(model)).toBeCloseTo(50, 5);
+    model.operations.push(
+      createVisualOperation({
+        name: 'composite_1',
+        type: 'Composite',
+        compositeOperations: ['sensor_op', 'control_op'],
+      }),
+    );
+    model.transactions = model.transactions.map((tx, index) =>
+      index === 0
+        ? { ...tx, handlers: [{ ...tx.handlers[0], operation: 'composite_1' }] }
+        : tx,
+    );
+    // sensor now executes 2+4=6 every 10; control 4/20; logging 5/50 => (0.6+0.2+0.1)*100 = 90
+    expect(computeUtilization(model)).toBeCloseTo(90, 5);
+  });
+
+  it('migrates the legacy single-processor task model to the graphical object model', () => {
+    const legacy = {
       processorName: 'cpu',
       schedulerPolicy: 'fixed_priority',
-      contextSwitch: '0',
+      contextSwitch: '0.5',
       tasks: [
-        createVisualTask({ name: 'a', period: '10', execution: '9', deadline: '10', priority: '1' }),
-        createVisualTask({ name: 'b', period: '10', execution: '5', deadline: '10', priority: '2' }),
-      ],
-    };
-    const validation = validateVisualModel(model);
-    expect(validation.valid).toBe(true);
-    expect(validation.utilization).toBeGreaterThan(100);
-    expect(validation.warnings.join('\n')).toMatch(/Total utilization/);
-  });
-
-  it('assigns RM priorities: shorter period, higher priority', () => {
-    const tasks = [
-      createVisualTask({ name: 'slow', period: '50', priority: '9' }),
-      createVisualTask({ name: 'fast', period: '10', priority: '9' }),
-      createVisualTask({ name: 'medium', period: '20', priority: '9' }),
-    ];
-    const assigned = assignRateMonotonicPriorities(tasks);
-    expect(assigned.find((task) => task.name === 'fast')?.priority).toBe('3');
-    expect(assigned.find((task) => task.name === 'medium')?.priority).toBe('2');
-    expect(assigned.find((task) => task.name === 'slow')?.priority).toBe('1');
-  });
-
-  it('computes utilization ignoring non-numeric values', () => {
-    const model: VisualModel = {
-      processorName: 'cpu',
-      schedulerPolicy: 'fixed_priority',
-      contextSwitch: '0',
-      tasks: [
-        createVisualTask({ period: '10', execution: '1' }),
-        createVisualTask({ period: 'abc', execution: '2' }),
-      ],
-    };
-    expect(computeUtilization(model)).toBeCloseTo(10, 5);
-  });
-
-  it('supports per-task preassigned flags and warns only when all tasks are fixed', () => {
-    const model: VisualModel = {
-      processorName: 'cpu',
-      schedulerPolicy: 'fixed_priority',
-      contextSwitch: '0',
-      tasks: [
-        createVisualTask({
-          name: 'fixed_task',
-          period: '10',
-          execution: '2',
-          deadline: '10',
-          priority: '5',
-          preassigned: true,
-        }),
-        createVisualTask({
-          name: 'assigned_task',
+        {
+          name: 'legacy',
           period: '20',
-          execution: '4',
+          execution: '2',
           deadline: '20',
-          priority: '1',
+          priority: '4',
           preassigned: false,
-        }),
+        },
       ],
     };
-    const generated = generateMastModel(model, 'mixed', '2026-12-23');
-    expect(generated.validation.valid).toBe(true);
-    expect(generated.validation.warnings.join('\n')).not.toMatch(/All tasks are Fixed/);
-    const fixedBlock = generated.text.slice(
-      generated.text.indexOf('Name => fixed_task_server'),
-      generated.text.indexOf('Scheduling_Server (', generated.text.indexOf('Name => fixed_task_server')),
-    );
-    const assignedBlock = generated.text.slice(
-      generated.text.indexOf('Name => assigned_task_server'),
-      generated.text.indexOf('Scheduling_Server (', generated.text.indexOf('Name => assigned_task_server')),
-    );
-    expect(fixedBlock).toContain('Preassigned => YES');
-    expect(assignedBlock).toContain('Preassigned => NO');
-
-    const allFixed = generateMastModel(
-      {
-        ...model,
-        tasks: model.tasks.map((task) => ({ ...task, preassigned: true })),
-      },
-      'all_fixed',
-      '2026-12-23',
-    );
-    expect(allFixed.validation.warnings.join('\n')).toMatch(/All tasks are Fixed/);
-  });
-
-  it('treats old visual tasks without preassigned as fixed', () => {
-    const legacyTask = createVisualTask({ name: 'legacy' });
-    delete legacyTask.preassigned;
-    const generated = generateMastModel(
-      {
-        processorName: 'cpu',
-        schedulerPolicy: 'fixed_priority',
-        contextSwitch: '0',
-        tasks: [legacyTask],
-      },
-      'legacy',
-      '2026-12-23',
-    );
-    expect(generated.text).toContain('Preassigned => YES');
+    const model = normalizeVisualModel(legacy);
+    expect(model.processors[0].name).toBe('cpu');
+    expect(model.schedulers[0].policy).toBe('fixed_priority');
+    expect(model.servers[0]).toMatchObject({
+      name: 'legacy_server',
+      priority: '4',
+      preassigned: false,
+    });
+    expect(model.transactions[0].externalEvents[0].period).toBe('20');
+    const generated = generateMastModel(model, 'legacy', '2026-12-25');
+    expect(generated.text).toContain('Name => legacy_server');
+    expect(generated.text).toContain('Preassigned => NO');
   });
 });

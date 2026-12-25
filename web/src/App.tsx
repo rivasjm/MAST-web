@@ -12,6 +12,7 @@ import { Icon } from './components/Icon';
 import {
   createDefaultVisualModel,
   generateMastModel,
+  normalizeVisualModel,
   slugifyModelName,
   type VisualModel,
 } from './lib/mastModel';
@@ -157,7 +158,7 @@ export default function App() {
   const [initialDraft] = useState<DraftState | null>(() => loadDraft());
   const initial = useMemo(() => initialDraftValue(initialDraft), [initialDraft]);
   const initialVisual = useMemo(
-    () => initial.entry?.visualModel ?? createDefaultVisualModel(),
+    () => normalizeVisualModel(initial.entry?.visualModel ?? createDefaultVisualModel()),
     [initial],
   );
   const initialName = initial.entry?.name ?? 'single_processor_example';
@@ -565,9 +566,10 @@ export default function App() {
       const nextSource: 'visual' | 'text' = useDraft
         ? draft.source
         : system.source;
-      const nextVisual =
+      const nextVisual = normalizeVisualModel(
         (useDraft ? draft.visualModel : system.visualModel) ??
-        createDefaultVisualModel();
+          createDefaultVisualModel(),
+      );
       const nextText = useDraft ? draft.textContent : system.textContent;
       setSystemName(useDraft ? draft.name : system.name);
       setSource(nextSource);
@@ -855,7 +857,9 @@ export default function App() {
     setSelectedExampleId(null);
     setSystemName(record.name);
     setSource(record.source);
-    setVisualModel(record.visualModel ?? createDefaultVisualModel());
+    setVisualModel(
+      normalizeVisualModel(record.visualModel ?? createDefaultVisualModel()),
+    );
     setTextContent(record.textContent);
     setConvertedFromVisual(record.convertedFromVisual === true);
     setBaseRevision(record.revision);
