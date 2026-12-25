@@ -9,9 +9,10 @@ MAST-web is a **static single-page application** designed for GitHub Pages. Ther
 │ Browser                                                              │
 │                                                                      │
 │  React + TypeScript (main thread)                                    │
-│  ├─ Explorer (My systems + Examples) and workspace shell             │
+│  ├─ Explorer (My systems + Examples, double-click to open)           │
+│  ├─ Workbench: center editor above docked results, right inspector   │
 │  ├─ Text editor (CodeMirror 6) / visual editor (form → MAST .txt)    │
-│  ├─ Run bar (analysis, assignment, options, Advanced CLI preview)    │
+│  ├─ Run inspector (analysis, assignment, options, Advanced CLI)      │
 │  ├─ Results visualizer (Overview / Flows & Tasks / Assignment / Raw) │
 │  ├─ History snapshots, comparison, and preferences                   │
 │  └─ MastRunner (worker client, timeout, and cancellation)            │
@@ -96,7 +97,7 @@ Raw output (`stdout`, `stderr`, and files such as `mast_parser.lis`) is always p
 | `web/src/App.tsx` | Workspace state, per-system drafts, autosave/revision conflict, explorer actions, runs, snapshots, restore/rerun, preferences |
 | `web/src/components/Header.tsx`, `Footer.tsx` | Header navigation (Workspace/History), connection status, theme; GPL attribution footer |
 | `web/src/components/Explorer.tsx` | Fixed-left sidebar: My systems/Examples, search/filter, New/Import, row menu actions |
-| `web/src/components/RunBar.tsx` | Compact summary + details (Analysis, Assignment/technique, Slack/Ceilings, Advanced timeout/verbose/CLI preview), Validate/Run/Cancel |
+| `web/src/components/RunBar.tsx` | Right-hand analysis inspector (Analysis, Assignment/technique, Slack/Ceilings, Advanced timeout/verbose/CLI preview) with footer summary and Validate/Run/Cancel actions |
 | `web/src/components/Tabs.tsx` | Accessible tab list/panel with arrow/Home/End keyboard navigation and linked ARIA panels |
 | `web/src/components/TextEditor.tsx` | CodeMirror 6, MAST highlighting, read-only preview mode, jump-to-line, drag & drop |
 | `web/src/components/VisualEditor.tsx` | Single-processor form, per-task Fixed/Let MAST assign control, utilization, preview, validation |

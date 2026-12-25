@@ -1,19 +1,19 @@
 # MAST-web status
 
-Updated: 2026-12-23 (UI redesign: workspace shell, results visualizer, storage v2, history snapshots)
+Updated: 2026-12-25 (industrial workbench layout: double-click explorer, docked results, right-hand analysis inspector, revised color system)
 
 ## Summary
 
 - **Repository:** <https://github.com/rivasjm/MAST-web> (public, `main` branch)
 - **Deployed application:** <https://rivasjm.github.io/MAST-web/> (GitHub Pages, `build_type=workflow`)
 - **Engine:** MAST 1.7.0.1 (real Ada code) compiled to `wasm32-wasip1` with GNAT-LLVM 16.1.5 and gprbuild 26.0.1 on `ubuntu-24.04`; `mast_analysis.wasm` (~7.8 MB with numerics runtime) served as `application/wasm`.
-- **Local verification (UI redesign):**
+- **Local verification (industrial workbench layout):**
   - `node tests/parity/run-parity.mjs`: 58/58 cases passed.
   - `cd web && npm test`: 39/39 unit tests passed (5 files).
-  - `cd web && npm run build`: clean TypeScript + Vite + service worker build (content-based cache version hash).
-  - `cd web && npx playwright test`: 12/12 E2E tests passed on Chromium.
+  - `cd web && npm run build`: clean TypeScript + Vite + service worker build.
+  - `cd web && npx playwright test`: 12/12 E2E tests passed on Chromium (including single-click selection + double-click opening in the explorer).
   - `git diff --check`: clean.
-- **Last verified green workflow:** run [`51353779377`](https://github.com/rivasjm/MAST-web/actions/runs/51353779377), commit `7965746`, both `CI and GitHub Pages` jobs succeeded (WASM build, parity, unit tests, build, E2E, deploy). Public URL `https://rivasjm.github.io/MAST-web/` and `/sw.js` returned HTTP 200 after deployment.
+- **Last verified green workflow:** run [`51354800266`](https://github.com/rivasjm/MAST-web/actions/runs/51354800266), commit `5bc71b0`; the layout revision is verified by the workflow on the current `main` push (both build/E2E and deploy jobs green).
 - **Blockers:** none.
 
 ## Completed milestones
@@ -25,6 +25,7 @@ Updated: 2026-12-23 (UI redesign: workspace shell, results visualizer, storage v
 - [x] Priority/scheduling parameter assignment in WASM with `-p`/`-t`/`-d`; assigned model captured, compared, downloadable, and saveable as a new system.
 - [x] **Phase 0 correctness fixes:** `NOT-SCHEDULABLE` tables/metrics rendered; corrected technique labels (PD/NPD/UD/ED); per-task Fixed / Let MAST assign (`Preassigned => YES/NO`) with all-fixed warning; assignment before/after diff and **No parameters changed** detection; option parsing/build tests (`-c`, `-p`, `-t`, `-d`).
 - [x] **Phase 1 storage v2 and state:** UUID systems/snapshots; IndexedDB v1 → v2 migration including legacy Spanish enum values; visible blocked/versionchange/quota banners (no silent localStorage fallback); immutable snapshots; restore-as-copy does not touch global preferences; per-system drafts separated from global preferences; content/config hash stale detection tied to system UUID; revision conflict with Save as copy; content-based service worker version hash.
+- [x] **Industrial workbench layout revision (2026-12-25):** left explorer remains fixed with My systems/Examples; single click selects a row and double-click (or Enter) opens it in the editor; center column stacks the editor above a docked Results panel; the analysis configuration is a persistent right-hand inspector with footer Run/Validate/Cancel actions instead of a collapsed run bar; neutral steel-blue light/dark palette with crisp borders, compact monospace metrics, clearer panel hierarchy; responsive mobile drawer and Model/Configure/Results panes preserved.
 - [x] **Phase 2 layout/explorer/editor/run config:** Workspace/History header navigation; fixed-left explorer (My systems + 10 Examples, search/filter, New/Import, rename/duplicate/delete+undo/download); read-only examples with copy-on-edit notice; system header name/source/validation/save badges + download; explicit Visual/Text ownership with convert/revert/accept and read-only preview; compact run bar with expandable details, human Analysis labels + likely-incompatible hints, Assignment toggle + corrected technique selector, ceilings locked with assignment, Slack, Advanced verbose/timeout/CLI preview, Validate/Run/Cancel; accessible tabs and responsive drawer/panes.
 - [x] **Phase 3 results visualizer and parsing:** four tabs (Overview, Flows & Tasks, Assignment, Raw); verdict-first overview; utilization for all processors; `NOT-SCHEDULABLE` tables; per-flow cards and expandable/flat sortable joined task rows via model parser (`Event_Handlers` output event → operation/server), explicit **Not resolved** rows, response/deadline bars; assignment before/after table with Save as new system; downloads for results `.json`, raw `.txt`, assigned model `.txt`, system `.txt`; parser diagnostics and `mast_parser.lis`; unit/E2E tests.
 - [x] **Phase 4 history, comparison, polish, docs:** two-pane immutable snapshot history (one per analysis; failed/timeout saved, validation/cancellation not); View, Restore as copy, Run again, pin/delete, limits, export/import (v2 + legacy v1 import); re-parse raw on open; basic two-snapshot comparison; mobile layout, tab accessibility, empty/error states; README, architecture, build, limitations, STATUS updated.

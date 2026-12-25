@@ -123,7 +123,7 @@ npx playwright install chromium   # or --with-deps chromium on Linux
 npm run test:e2e
 ```
 
-The 12 E2E tests cover: explorer/examples, `classic_rm`/`default`, four result tabs, downloads, restrictions, syntax errors with jump-to-line, `NOT-SCHEDULABLE` tables, visual/text conversion and ownership, per-task preassignment, assignment diff/no-change/save-as-new-system, history snapshots (validation not snapshotted, restore copy with prefs isolation, pin, compare, delete with confirm, export/import, rerun), stale results, IndexedDB v1 → v2 migration, blocked upgrade banner, cancellation (validation and analysis), offline service worker, and mobile drawer/panes without overflow.
+The 12 E2E tests cover: explorer selection vs. double-click opening, examples, `classic_rm`/`default`, four result tabs, downloads, restrictions, syntax errors with jump-to-line, `NOT-SCHEDULABLE` tables, visual/text conversion and ownership, per-task preassignment, assignment diff/no-change/save-as-new-system, history snapshots (validation not snapshotted, restore copy with prefs isolation, pin, compare, delete with confirm, export/import, rerun), stale results, IndexedDB v1 → v2 migration, blocked upgrade banner, cancellation (validation and analysis), offline service worker, and mobile drawer/panes without overflow.
 
 ## Continuous integration and Pages
 
