@@ -22,15 +22,25 @@ async function waitForRunToFinish(page: Page): Promise<void> {
 }
 
 async function ensureRunDetails(page: Page): Promise<void> {
-  const details = page.getByTestId('runbar-details');
-  if (!(await details.isVisible().catch(() => false))) {
-    await page.getByTestId('runbar-details-toggle').click();
-  }
-  await expect(details).toBeVisible();
+  // The configuration inspector is always visible on desktop. On mobile the
+  // Configure pane must be selected first.
+  await expect(page.getByTestId('runbar-details')).toBeVisible();
 }
 
 async function loadExample(page: Page, id: string): Promise<void> {
-  await page.getByTestId(`open-example-${id}`).click();
+  // Examples are opened from the explorer with a double-click.
+  const row = page.getByTestId(`open-example-${id}`);
+  const currentName = await page
+    .getByTestId('model-name-input')
+    .inputValue()
+    .catch(() => '');
+  await row.click();
+  await expect(row.locator('..')).toHaveClass(/selected/);
+  // A single click only selects the row; opening requires a double-click.
+  if (currentName !== id) {
+    await expect(page.getByTestId('model-name-input')).not.toHaveValue(id);
+  }
+  await row.dblclick();
   await expect(page.getByTestId('model-name-input')).toHaveValue(id);
 }
 
@@ -335,7 +345,7 @@ test.describe('MAST-web workspace', () => {
 
     await loadExample(page, 'caseva_example');
     await ensureRunDetails(page);
-    await expect(page.getByTestId('run-summary')).toContainText('Analysis:');
+    await expect(page.getByTestId('run-summary')).toContainText('Tool');
     await page.selectOption('[data-testid="tool-select"]', 'holistic');
     await page.check('[data-testid="opt-assign"]');
     await expect(page.getByTestId('opt-ceilings')).toBeChecked();
@@ -384,7 +394,7 @@ test.describe('MAST-web workspace', () => {
       .getByTestId('my-system-item')
       .filter({ hasText: 'single_processor_example' })
       .locator('.explorer-row-main')
-      .click();
+      .dblclick();
     await ensureRunDetails(page);
     await page.selectOption('[data-testid="tool-select"]', 'holistic');
     await page.check('[data-testid="opt-assign"]');

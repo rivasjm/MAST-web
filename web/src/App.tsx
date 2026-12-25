@@ -214,7 +214,6 @@ export default function App() {
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [mobilePane, setMobilePane] = useState<MobilePane>('model');
-  const [runDetailsOpen, setRunDetailsOpen] = useState(false);
 
   /* ------------------------------- running -------------------------------- */
   const runner = useMemo(() => new MastRunner(), []);
@@ -1756,7 +1755,6 @@ export default function App() {
               examplesError={examplesError}
               activeSystemId={activeSystemId}
               selectedExampleId={selectedExampleId}
-              running={running}
               onOpenSystem={openSystem}
               onOpenExample={(id) => void loadExample(id)}
               onNewVisual={() => void handleNewVisual()}
@@ -1778,7 +1776,7 @@ export default function App() {
             />
           )}
 
-          <main className="workspace-main">
+          <main className={`workspace-main mobile-pane-${mobilePane}`}>
             <section className="panel system-header" aria-label="Active system">
               <div className="system-header-main">
                 <label className="system-name-field">
@@ -1862,10 +1860,7 @@ export default function App() {
               <Tabs
                 tabs={mobileTabs}
                 active={mobilePane}
-                onChange={(pane) => {
-                  setMobilePane(pane);
-                  if (pane === 'configure') setRunDetailsOpen(true);
-                }}
+                onChange={setMobilePane}
                 ariaLabel="Workspace panes"
                 idPrefix="mobile-pane"
                 className="mobile-tabs"
@@ -1873,7 +1868,8 @@ export default function App() {
               />
             </div>
 
-            <div className={`workspace-pane pane-editor ${mobilePane === 'model' ? 'pane-active' : ''}`}>
+            <div className="workbench-grid">
+            <div className="workspace-pane pane-editor">
               <section className="panel workspace-panel" aria-label="Model editor">
                 <div className="panel-head workspace-head">
                   <Tabs
@@ -2040,7 +2036,7 @@ export default function App() {
               </section>
             </div>
 
-            <div className={`workspace-pane pane-run ${mobilePane === 'configure' ? 'pane-active' : ''}`}>
+            <div className="workspace-pane pane-run">
               <RunBar
                 config={runConfig}
                 onChange={handleRunConfigChange}
@@ -2049,15 +2045,13 @@ export default function App() {
                 canRun={canRun}
                 disabledReason={disabledReason}
                 toolHints={toolHints}
-                detailsOpen={runDetailsOpen}
-                onToggleDetails={() => setRunDetailsOpen((open) => !open)}
                 onValidate={handleValidate}
                 onRun={handleRun}
                 onCancel={handleCancel}
               />
             </div>
 
-            <div className={`workspace-pane pane-results ${mobilePane === 'results' ? 'pane-active' : ''}`}>
+            <div className="workspace-pane pane-results">
               <ResultsPanel
                 run={currentRun}
                 parsed={parsed}
@@ -2076,6 +2070,7 @@ export default function App() {
                 }}
                 onJumpToLine={source === 'text' ? handleJumpToLine : undefined}
               />
+            </div>
             </div>
           </main>
         </div>

@@ -9,7 +9,6 @@ interface ExplorerProps {
   examplesError: string | null;
   activeSystemId: string | null;
   selectedExampleId: string | null;
-  running: boolean;
   onOpenSystem: (system: SavedSystemRecord) => void;
   onOpenExample: (exampleId: string) => void;
   onNewVisual: () => void;
@@ -53,7 +52,6 @@ export function Explorer({
   examplesError,
   activeSystemId,
   selectedExampleId,
-  running,
   onOpenSystem,
   onOpenExample,
   onNewVisual,
@@ -70,6 +68,10 @@ export function Explorer({
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [selectedRow, setSelectedRow] = useState<{
+    kind: 'system' | 'example';
+    id: string;
+  } | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const newMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -251,11 +253,13 @@ export function Explorer({
             <ul className="explorer-list" data-testid="my-systems-list">
               {filteredSystems.map((system) => {
                 const active = system.id === activeSystemId;
+                const selected =
+                  selectedRow?.kind === 'system' && selectedRow.id === system.id;
                 const meta = describeSystem(system);
                 return (
                   <li
                     key={system.id}
-                    className={`explorer-row ${active ? 'active' : ''}`}
+                    className={`explorer-row ${active ? 'open' : ''} ${selected ? 'selected' : ''}`}
                     data-testid="my-system-item"
                     data-system-id={system.id}
                   >
@@ -284,12 +288,27 @@ export function Explorer({
                       <button
                         type="button"
                         className="explorer-row-main"
-                        onClick={() => onOpenSystem(system)}
+                        onClick={() =>
+                          setSelectedRow({ kind: 'system', id: system.id })
+                        }
+                        onDoubleClick={() => {
+                          setSelectedRow({ kind: 'system', id: system.id });
+                          onOpenSystem(system);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault();
+                            onOpenSystem(system);
+                          }
+                        }}
                         aria-current={active ? 'true' : undefined}
-                        disabled={running && active ? false : undefined}
+                        title="Click to select, double-click (or Enter) to open in the editor"
                         data-testid={`open-system-${system.id}`}
                       >
-                        <span className="explorer-row-name">{system.name || 'model'}</span>
+                        <span className="explorer-row-name">
+                          {system.name || 'model'}
+                          {active && <span className="explorer-row-open-tag">open</span>}
+                        </span>
                         <span className="explorer-row-meta">
                           {meta.join(' · ')} · {lineCount(system.textContent)} lines
                         </span>
@@ -311,6 +330,16 @@ export function Explorer({
                       </button>
                       {menuFor === system.id && (
                         <div className="explorer-row-menu" role="menu">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setMenuFor(null);
+                              onOpenSystem(system);
+                            }}
+                          >
+                            Open
+                          </button>
                           <button
                             type="button"
                             role="menuitem"
@@ -363,6 +392,7 @@ export function Explorer({
           <h2 className="explorer-section-title">
             Examples <span className="count-pill">{filteredExamples.length}</span>
           </h2>
+          <p className="explorer-dblclick-hint">Double-click an example to open it in the editor</p>
           {examplesError && (
             <p className="explorer-empty" role="alert">
               {examplesError}
@@ -374,18 +404,33 @@ export function Explorer({
           <ul className="explorer-list" data-testid="examples-list">
             {filteredExamples.map((example) => {
               const active = selectedExampleId === example.id;
+              const selected =
+                selectedRow?.kind === 'example' && selectedRow.id === example.id;
               return (
                 <li
                   key={example.id}
-                  className={`explorer-row example-row ${active ? 'active' : ''}`}
+                  className={`explorer-row example-row ${active ? 'open' : ''} ${selected ? 'selected' : ''}`}
                   data-testid="example-item"
                   data-example-id={example.id}
                 >
                   <button
                     type="button"
                     className="explorer-row-main"
-                    onClick={() => onOpenExample(example.id)}
+                    onClick={() =>
+                      setSelectedRow({ kind: 'example', id: example.id })
+                    }
+                    onDoubleClick={() => {
+                      setSelectedRow({ kind: 'example', id: example.id });
+                      onOpenExample(example.id);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        onOpenExample(example.id);
+                      }
+                    }}
                     aria-current={active ? 'true' : undefined}
+                    title="Click to select, double-click (or Enter) to open in the editor"
                     data-testid={`open-example-${example.id}`}
                   >
                     <span className="explorer-row-name">
