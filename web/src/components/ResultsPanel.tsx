@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   diffServerParameters,
   extractRestrictionId,
@@ -10,27 +17,27 @@ import {
   parseModelServers,
   parsePercent,
   type AssignedParameter,
-  type ParsedRun,
   type ParameterChange,
+  type ParameterDiffRow,
+  type ParsedRun,
   type ResponseTime,
   type ResultItem,
   type StatusTone,
+  type TransactionResult,
 } from '../lib/mastOutput';
 import {
   buildTaskRows,
   parseModelStructure,
   type TaskRow,
 } from '../lib/modelStructure';
-import { formatOptions, getTechniqueLabel, getToolInfo } from '../lib/tools';
+import { getTechniqueLabel, getToolInfo } from '../lib/tools';
 import { slugifyModelName } from '../lib/mastModel';
 import { copyToClipboard, downloadTextFile } from '../lib/download';
 import type { RunView } from '../lib/run';
 import { Icon, type IconName } from './Icon';
-import { TabPanel, Tabs } from './Tabs';
 import type { VisualFocusTarget, VisualFocusKind } from '../lib/workbench';
 
 type NotifyTone = 'info' | 'error';
-type ResultTab = 'overview' | 'flows' | 'assignment';
 type ResultMode = 'visual' | 'text';
 
 export interface ResultVerdict {
@@ -174,6 +181,40 @@ function maxWorstResponse(parsed: ParsedRun): string {
   return String(Number(max.toFixed(3)));
 }
 
+function transactionWorstResponse(tx: TransactionResult): {
+  value: string;
+  unbounded: boolean;
+  numeric?: number;
+} {
+  let found = false;
+  let unbounded = false;
+  let max = 0;
+  for (const timing of tx.timingResults) {
+    for (const rt of timing.worstResponseTimes) {
+      found = true;
+      if (isUnboundedValue(rt.value)) {
+        unbounded = true;
+        continue;
+      }
+      const numeric = Number(rt.value);
+      if (Number.isFinite(numeric) && numeric > max) max = numeric;
+    }
+  }
+  if (!found) return { value: '—', unbounded: false };
+  if (unbounded) return { value: '∞', unbounded: true };
+  return {
+    value: String(Number(max.toFixed(3))),
+    unbounded: false,
+    numeric: max,
+  };
+}
+
+function numericValue(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const numeric = Number(value.replace(',', '.'));
+  return Number.isFinite(numeric) ? numeric : undefined;
+}
+
 function utilTone(value: string | undefined): 'ok' | 'warning' | 'danger' {
   const numeric = parsePercent(value);
   if (numeric === null) return 'ok';
@@ -192,15 +233,6 @@ function rawOutputText(run: RunView): string {
   return parts.join('\n') || '(no output)';
 }
 
-function formatParameterSummary(param: AssignedParameter | undefined): string {
-  if (!param) return '—';
-  const parts = [param.policy];
-  if (param.priority !== undefined) parts.push(`priority ${param.priority}`);
-  if (param.deadline !== undefined) parts.push(`deadline ${param.deadline}`);
-  if (param.preassigned !== undefined) parts.push(`preassigned ${param.preassigned}`);
-  return parts.join(' · ');
-}
-
 function ParameterCell({
   param,
   changes,
@@ -210,22 +242,21 @@ function ParameterCell({
 }) {
   if (!param) return <span className="muted">—</span>;
   const changed = (field: string) => changes.some((item) => item.field === field);
+  const hasPriority = param.priority !== undefined;
+  const hasDeadline = param.deadline !== undefined;
+  if (!hasPriority && !hasDeadline) {
+    return <span className="muted">—</span>;
+  }
   return (
     <span className="param-cell">
-      <span className={changed('policy') ? 'diff-changed' : undefined}>{param.policy}</span>
-      {param.priority !== undefined && (
+      {hasPriority && (
         <span className={changed('priority') ? 'diff-changed' : undefined}>
           Priority {param.priority}
         </span>
       )}
-      {param.deadline !== undefined && (
+      {hasDeadline && (
         <span className={changed('deadline') ? 'diff-changed' : undefined}>
           Deadline {param.deadline}
-        </span>
-      )}
-      {param.preassigned !== undefined && (
-        <span className={changed('preassigned') ? 'diff-changed' : undefined}>
-          Preassigned {param.preassigned}
         </span>
       )}
     </span>
@@ -255,14 +286,14 @@ function ResponseDeadlineBar({
   const percent = Math.min(100, Math.max(0, ratio * 100));
   const tone = ratio > 1 ? 'danger' : ratio > 0.8 ? 'warning' : 'ok';
   return (
-    <div className="ratio-cell">
-      <div className="bar bar-thin" title={`Response ${responseNumeric} / deadline ${deadlineNumeric}`}>
-        <div className={`bar-fill bar-${tone}`} style={{ width: `${percent}%` }} />
-      </div>
+    <span className="ratio-cell">
+      <span className="bar bar-thin" title={`Response ${responseNumeric} / deadline ${deadlineNumeric}`}>
+        <span className={`bar-fill bar-${tone}`} style={{ width: `${percent}%` }} />
+      </span>
       <span className={`num tone-${tone === 'ok' ? 'ok' : tone}`}>
         {Math.round(ratio * 100)}%
       </span>
-    </div>
+    </span>
   );
 }
 
@@ -314,6 +345,30 @@ function sortValue(row: TaskRow, key: SortKey): string | number {
   }
 }
 
+function runFlagLabels(options: string[]): string[] {
+  const labels: string[] = [];
+  const add = (label: string) => {
+    if (!labels.includes(label)) labels.push(label);
+  };
+  for (let index = 0; index < options.length; index += 1) {
+    const option = options[index];
+    if (option === '-v' || option === '-verbose') add('Verbose');
+    else if (option === '-c' || option === '-ceilings') add('Ceilings');
+    else if (option === '-s' || option === '-slack') add('Slack');
+    else if (
+      option === '-t' ||
+      option === '-technique' ||
+      option === '-d' ||
+      option === '-description' ||
+      option === '-a' ||
+      option === '-assign_parameters'
+    ) {
+      index += 1;
+    }
+  }
+  return labels;
+}
+
 function EntityLink({
   name,
   kind,
@@ -347,17 +402,27 @@ function EntityLink({
   );
 }
 
+interface AssignmentContext {
+  requested: boolean;
+  hasAssignedModel: boolean;
+  beforeByName: Map<string, AssignedParameter>;
+  assignedByName: Map<string, AssignedParameter>;
+  diffByServer: Map<string, ParameterDiffRow>;
+}
+
 function TaskTable({
   rows,
   showFlow,
   testId,
   sortable = false,
+  assignment,
   onOpenVisual,
 }: {
   rows: TaskRow[];
   showFlow: boolean;
   testId?: string;
   sortable?: boolean;
+  assignment?: AssignmentContext;
   onOpenVisual?: (target: VisualFocusTarget) => void;
 }) {
   const [sortKey, setSortKey] = useState<SortKey>('flow');
@@ -419,8 +484,8 @@ function TaskTable({
   }
 
   return (
-    <div className="table-scroll">
-      <table className="data-table task-table stacked-mobile" data-testid={testId}>
+    <div className="table-scroll analysis-table-scroll">
+      <table className="data-table task-table analysis-table stacked-mobile" data-testid={testId}>
         <thead>
           <tr>
             {sortHeader('flow', 'Flow', showFlow)}
@@ -433,6 +498,8 @@ function TaskTable({
             {sortHeader('period', 'T')}
             {sortHeader('deadline', 'D')}
             <th>Priority / deadline</th>
+            {assignment && <th>Before</th>}
+            {assignment && <th>After</th>}
             {sortHeader('response', 'Response')}
             {sortHeader('slack', 'Slack')}
             {sortHeader('utilization', 'Util.')}
@@ -442,11 +509,19 @@ function TaskTable({
         <tbody>
           {sorted.map((row, index) => {
             const missingLabel = row.unresolvedReason ?? 'Not resolved in the model structure';
+            const serverName = row.server;
+            const diffRow = serverName
+              ? assignment?.diffByServer.get(serverName)
+              : undefined;
+            const changes = diffRow?.changes ?? [];
             return (
               <tr
                 key={`${row.flow}-${row.event}-${index}`}
                 className={row.resolved ? undefined : 'unresolved-row'}
-                data-testid={row.resolved ? undefined : 'task-unresolved-row'}
+                data-testid={
+                  row.resolved ? `task-row-${row.flow}-${row.event}` : 'task-unresolved-row'
+                }
+                data-server={row.server}
                 title={row.resolved ? undefined : missingLabel}
               >
                 {showFlow && (
@@ -511,6 +586,26 @@ function TaskTable({
                       ? `Deadline ${row.deadline}`
                       : '—'}
                 </td>
+                {assignment && (
+                  <td data-label="Before" className="small assignment-cell">
+                    <ParameterCell
+                      param={serverName ? assignment.beforeByName.get(serverName) : undefined}
+                      changes={changes}
+                    />
+                  </td>
+                )}
+                {assignment && (
+                  <td data-label="After" className="small assignment-cell">
+                    <ParameterCell
+                      param={
+                        serverName && assignment.hasAssignedModel
+                          ? assignment.assignedByName.get(serverName)
+                          : undefined
+                      }
+                      changes={changes}
+                    />
+                  </td>
+                )}
                 <td data-label="Response" className="num">
                   {row.worstUnbounded ? (
                     <span className="unbounded" title="Unbounded response time">∞</span>
@@ -559,11 +654,13 @@ export function ResultsTabs({
   onJumpToLine,
   onOpenVisual,
 }: ResultsTabsProps) {
-  const [tab, setTab] = useState<ResultTab>('overview');
   const [mode, setMode] = useState<ResultMode>('visual');
+  const [expandedTransactions, setExpandedTransactions] = useState<Set<number>>(
+    () => new Set(),
+  );
   useEffect(() => {
-    setTab('overview');
     setMode('visual');
+    setExpandedTransactions(new Set());
   }, [run.id]);
 
   const rawText = useMemo(() => rawOutputText(run), [run]);
@@ -594,8 +691,32 @@ export function ResultsTabs({
   const assignmentRequested =
     run.runConfig?.options.assign === true ||
     run.options.some((arg) => arg === '-p' || arg === '-sched_parameters');
-  const technique = run.runConfig?.options.technique;
+  const techniqueOptionIndex = run.options.findIndex(
+    (option) => option === '-t' || option === '-technique',
+  );
+  const technique =
+    run.runConfig?.options.technique ??
+    (techniqueOptionIndex >= 0
+      ? run.options[techniqueOptionIndex + 1]
+      : 'default');
   const noParametersChanged = diff.compared && !diff.hasChanges;
+  const showAssignment = assignmentRequested || Boolean(assignedModel);
+  const assignmentContext = useMemo<AssignmentContext>(
+    () => ({
+      requested: assignmentRequested,
+      hasAssignedModel: Boolean(assignedModel),
+      beforeByName: new Map(beforeParams.map((item) => [item.name, item])),
+      assignedByName: new Map(assignedParams.map((item) => [item.name, item])),
+      diffByServer: new Map(diff.rows.map((row) => [row.server, row])),
+    }),
+    [
+      assignmentRequested,
+      assignedModel,
+      beforeParams,
+      assignedParams,
+      diff.rows,
+    ],
+  );
 
   const extraMessages = useMemo(() => {
     const errorMsg = parsed.errorMessage;
@@ -620,6 +741,7 @@ export function ResultsTabs({
     (count, tx) => count + tx.timingResults.length,
     0,
   );
+  const flagLabels = runFlagLabels(run.options);
 
   const handleCopy = async () => {
     const ok = await copyToClipboard(rawText);
@@ -662,27 +784,18 @@ export function ResultsTabs({
     );
   };
 
-  const tabs = [
-    { id: 'overview' as const, label: 'Overview', icon: <Icon name="list" size={15} />, testId: 'result-tab-overview' },
-    {
-      id: 'flows' as const,
-      label: 'Transactions & Tasks',
-      icon: <Icon name="cpu" size={15} />,
-      count: parsed.transactions.length || undefined,
-      testId: 'result-tab-flows',
-    },
-    {
-      id: 'assignment' as const,
-      label: 'Assignment',
-      icon: <Icon name="sliders" size={15} />,
-      count: assignedParams.length || undefined,
-      testId: 'result-tab-assignment',
-    },
-  ];
+  const toggleTransaction = (index: number) => {
+    setExpandedTransactions((previous) => {
+      const next = new Set(previous);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  };
 
   return (
     <div className="result-tabs-root">
-      <div className="result-tabs-bar">
+      <div className="result-tabs-bar results-action-bar">
         <div className="result-bar-left">
           <div className="result-mode-switch" role="group" aria-label="Result presentation">
             <button
@@ -703,20 +816,14 @@ export function ResultsTabs({
               data-testid="result-mode-text"
             >
               <Icon name="code" size={13} />
-              Text
+              MAST text
             </button>
           </div>
-          {mode === 'visual' && (
-            <Tabs
-              tabs={tabs}
-              active={tab}
-              onChange={setTab}
-              ariaLabel="Results views"
-              idPrefix="results"
-              className="result-view-tabs"
-              tabClassName="result-view-tab"
-            />
-          )}
+          <span className="results-mode-note">
+            {mode === 'visual'
+              ? 'Global, processor, transaction and task results'
+              : 'Raw mast_analysis output'}
+          </span>
         </div>
         <div className="result-actions">
           <button
@@ -726,7 +833,7 @@ export function ResultsTabs({
             title="Copy the raw output"
             data-testid="copy-raw-button"
           >
-            <Icon name="copy" size={15} />
+            <Icon name="copy" size={13} />
             Copy raw
           </button>
           <button
@@ -736,7 +843,7 @@ export function ResultsTabs({
             title="Download raw MAST output (.txt)"
             data-testid="export-raw-button"
           >
-            <Icon name="download" size={15} />
+            <Icon name="download" size={13} />
             Raw .txt
           </button>
           <button
@@ -746,7 +853,7 @@ export function ResultsTabs({
             title="Export results and summary (.json)"
             data-testid="export-json-button"
           >
-            <Icon name="download" size={15} />
+            <Icon name="download" size={13} />
             Results .json
           </button>
           {assignedModel && (
@@ -757,784 +864,718 @@ export function ResultsTabs({
               title="Download assigned model (.txt)"
               data-testid="export-assigned-button"
             >
-              <Icon name="download" size={15} />
+              <Icon name="download" size={13} />
               Assigned .txt
             </button>
           )}
         </div>
       </div>
 
-      <TabPanel idPrefix="results" id="overview" active={mode === 'visual' && tab === 'overview'} className="results-body">
-        <div className={`verdict-card verdict-${verdict.tone}`} data-testid="result-verdict">
-          <span className="verdict-icon">
-            <Icon name={verdict.icon} size={28} />
-          </span>
-          <div>
-            <p className="eyebrow">Result</p>
-            <h3 className="verdict-title">{verdict.label}</h3>
-            <p className="verdict-subtitle">{verdict.subtitle}</p>
-          </div>
-        </div>
+      {mode === 'visual' && (
+        <div className="results-body analysis-visual-results" data-testid="result-visual-view">
+          <section className="analysis-results-section" data-testid="analysis-global">
+            <h3 className="analysis-section-title">Global</h3>
 
-        <div className="result-meta">
-          <span className="chip" title="Tool run">
-            <Icon name="cpu" size={13} /> {run.tool}
-          </span>
-          {assignmentRequested && (
-            <span className="chip chip-soft" data-testid="result-technique-chip">
-              Assignment: {getTechniqueLabel(technique ?? 'default')}
-            </span>
-          )}
-          {run.options
-            .filter((option) => option !== '-d' && option !== 'assigned_model.txt')
-            .map((option, index) => (
-              <span className="chip chip-soft" key={`${option}-${index}`}>
-                {option.startsWith('-') ? option : option}
+            <div className={`verdict-card verdict-${verdict.tone}`} data-testid="result-verdict">
+              <span className="verdict-icon">
+                <Icon name={verdict.icon} size={26} />
               </span>
-            ))}
-          {run.options.length > 0 && (
-            <span className="chip chip-soft" title={run.options.join(' ')}>
-              {formatOptions(run.options)}
-            </span>
-          )}
-          <span className="chip chip-soft">
-            <Icon name="fileText" size={13} /> {run.modelName}
-          </span>
-          <span className="meta-text">
-            {formatDateTime(run.createdAt)} · {formatDuration(parsed.durationMs)} · exit{' '}
-            {parsed.exitCode ?? '—'}
-          </span>
-        </div>
-
-        {(parsed.errorTitle || parsed.errorMessage) && (
-          <div
-            className={`alert ${
-              parsed.status === 'NOT_SCHEDULABLE' ? 'alert-warning' : 'alert-danger'
-            }`}
-            role="alert"
-            data-testid="result-error"
-          >
-            <Icon
-              name={parsed.status === 'NOT_SCHEDULABLE' ? 'alertTriangle' : 'alertOctagon'}
-              size={20}
-            />
-            <div>
-              <p className="alert-title">{parsed.errorTitle}</p>
-              <p className="alert-text" data-testid="result-error-message">
-                {parsed.errorMessage}
-              </p>
-              {parsed.parseError?.line !== undefined && (
-                <p className="alert-detail">
-                  Syntax error at line {parsed.parseError.line}, column{' '}
-                  {parsed.parseError.col}. Check parentheses, commas, semicolons,
-                  and required fields in that part of the model.
-                </p>
-              )}
-              {parsed.parseError?.line !== undefined && onJumpToLine && (
-                  <div className="alert-actions">
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-small"
-                      onClick={() => onJumpToLine(parsed.parseError!.line!)}
-                      data-testid="jump-to-line-button"
-                    >
-                      <Icon name="arrowRight" size={14} />
-                      Go to line {parsed.parseError.line}
-                    </button>
-                  </div>
-                )}
-              {parsed.status === 'ERROR' && extractRestrictionId(parsed.errorMessage) && (
-                <p className="alert-detail">
-                  Restriction not met: <code>{extractRestrictionId(parsed.errorMessage)}</code>.
-                  Try another tool or adapt the model (for example,{' '}
-                  <code>default</code> usually accepts more models than specific
-                  tools).
-                </p>
-              )}
-              {parsed.status === 'TIMEOUT' && (
-                <p className="alert-detail">
-                  Increase the maximum time in Advanced options or try a lighter
-                  tool.
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-
-        {parsed.status === 'DONE' && (run.tool === 'parse' || run.kind === 'validate') && (
-          <div className="alert alert-success" role="status">
-            <Icon name="checkCircle" size={20} />
-            <div>
-              <p className="alert-title">The model is valid</p>
-              <p className="alert-text">
-                MAST {parsed.version ? `(${parsed.version})` : ''} read the model without
-                errors. You can now run any analysis.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {parsed.status === 'NOT_SCHEDULABLE' && !parsed.errorMessage && (
-          <div className="alert alert-warning" role="status">
-            <Icon name="alertTriangle" size={20} />
-            <div>
-              <p className="alert-title">Timing requirements not met</p>
-              <p className="alert-text">
-                MAST analyzed the model, but the system is not schedulable with the
-                selected tool and options. Check response times, utilization, and
-                warnings below.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {parsed.status !== 'DONE' &&
-          parsed.status !== 'NOT_SCHEDULABLE' &&
-          parsed.status !== 'ERROR' &&
-          parsed.status !== 'PARSE_ERROR' && (
-            <div className="alert alert-warning" role="status">
-              <Icon name="info" size={20} />
-              <div>
-                <p className="alert-title">The run did not finish</p>
-                <p className="alert-text">
-                  There are no structured results to display. See the Raw tab if you
-                  need more detail.
-                </p>
-              </div>
-            </div>
-          )}
-
-        {parsed.resultsParseFailed && (
-          <div className="alert alert-info" role="status">
-            <Icon name="info" size={20} />
-            <div>
-              <p className="alert-title">Could not parse structured output</p>
-              <p className="alert-text">
-                The run finished, but the results format could not be read. The
-                complete output is available in the Raw tab.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {assignmentRequested && assignedModel && noParametersChanged && (
-          <div className="alert alert-info" role="status" data-testid="overview-assignment-no-change">
-            <Icon name="info" size={20} />
-            <div>
-              <p className="alert-title">No parameters changed</p>
-              <p className="alert-text">
-                Assignment ran, but the scheduling parameters in the original model
-                are identical. Check whether tasks are marked Fixed (Preassigned =&gt;
-                YES) or try another technique.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {showMetrics && (
-          <>
-            <div className="metrics-grid">
-              <div className="metric-card" data-testid="result-metric-slack">
-                <span className="metric-label">System slack</span>
-                <span className="metric-value">{parsed.system.slack ?? '—'}</span>
-                <span className="metric-sub">
-                  {parsed.system.slack
-                    ? 'Global slack (option -s)'
-                    : 'Enable Slack (-s) to calculate it'}
-                </span>
-              </div>
-              {utilResources.length === 0 ? (
-                <div className="metric-card" data-testid="result-metric-utilization">
-                  <span className="metric-label">Utilization</span>
-                  <span className="metric-value">—</span>
-                  <span className="metric-sub">No utilization data</span>
+              <div className="verdict-content">
+                <p className="eyebrow">Result</p>
+                <h3 className="verdict-title">{verdict.label}</h3>
+                <p className="verdict-subtitle">{verdict.subtitle}</p>
+                <div className="result-meta verdict-meta">
+                  <span className="verdict-meta-item">
+                    <Icon name="clock" size={12} />
+                    Date: {formatDateTime(run.createdAt)}
+                  </span>
+                  <span className="verdict-meta-item">
+                    <Icon name="clock" size={12} />
+                    Duration: {formatDuration(parsed.durationMs)}
+                  </span>
+                  <span className="verdict-meta-item">
+                    <Icon name="cpu" size={12} />
+                    Analysis: {run.tool} — {toolInfo.name}
+                  </span>
+                  <span className="verdict-meta-item">
+                    <Icon name="sliders" size={12} />
+                    Flags: {flagLabels.length > 0 ? flagLabels.join(', ') : 'None'}
+                  </span>
+                  <span
+                    className="verdict-meta-item"
+                    data-testid="result-technique-chip"
+                  >
+                    <Icon name="sliders" size={12} />
+                    Assignment:{' '}
+                    {assignmentRequested
+                      ? getTechniqueLabel(technique ?? 'default')
+                      : 'No assignment'}
+                  </span>
+                  <span className="verdict-meta-item">
+                    <Icon name="fileText" size={12} />
+                    Model: {run.modelName}
+                  </span>
                 </div>
-              ) : (
-                utilResources.map((resource, index) => {
-                  const tone = utilTone(resource.utilization);
-                  const numeric = parsePercent(resource.utilization);
-                  return (
-                    <div
-                      className="metric-card"
-                      key={resource.name}
-                      data-testid={
-                        index === 0
-                          ? 'result-metric-utilization'
-                          : `result-utilization-${resource.name}`
-                      }
-                    >
-                      <span className="metric-label">Utilization · {resource.name}</span>
-                      <span className="metric-value">{resource.utilization ?? '—'}</span>
-                      <div className="bar bar-thin">
-                        <div
-                          className={`bar-fill bar-${tone}`}
-                          style={{
-                            width: `${Math.min(100, Math.max(0, numeric ?? 0))}%`,
-                          }}
-                        />
-                      </div>
-                      <span className="metric-sub">
-                        Processor {resource.name}
-                        {parsed.resources.length > 1
-                          ? ` (${index + 1} of ${utilResources.length} processors with utilization)`
-                          : ''}
-                      </span>
+              </div>
+            </div>
+
+            {(parsed.errorTitle || parsed.errorMessage) && (
+              <div
+                className={`alert ${
+                  parsed.status === 'NOT_SCHEDULABLE' ? 'alert-warning' : 'alert-danger'
+                }`}
+                role="alert"
+                data-testid="result-error"
+              >
+                <Icon
+                  name={parsed.status === 'NOT_SCHEDULABLE' ? 'alertTriangle' : 'alertOctagon'}
+                  size={20}
+                />
+                <div>
+                  <p className="alert-title">{parsed.errorTitle}</p>
+                  <p className="alert-text" data-testid="result-error-message">
+                    {parsed.errorMessage}
+                  </p>
+                  {parsed.parseError?.line !== undefined && (
+                    <p className="alert-detail">
+                      Syntax error at line {parsed.parseError.line}, column{' '}
+                      {parsed.parseError.col}. Check parentheses, commas, semicolons,
+                      and required fields in that part of the model.
+                    </p>
+                  )}
+                  {parsed.parseError?.line !== undefined && onJumpToLine && (
+                    <div className="alert-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-small"
+                        onClick={() => onJumpToLine(parsed.parseError!.line!)}
+                        data-testid="jump-to-line-button"
+                      >
+                        <Icon name="arrowRight" size={14} />
+                        Go to line {parsed.parseError.line}
+                      </button>
                     </div>
-                  );
-                })
-              )}
-              <div className="metric-card">
-                <span className="metric-label">Transactions</span>
-                <span className="metric-value">{parsed.transactions.length}</span>
-                <span className="metric-sub">{totalTimingResults} timing results</span>
-              </div>
-              <div className="metric-card">
-                <span className="metric-label">Worst response time</span>
-                <span className="metric-value">{maxWorstResponse(parsed)}</span>
-                <span className="metric-sub">Maximum over all events</span>
-              </div>
-              {assignmentRequested && (
-                <div className="metric-card" data-testid="result-metric-assignment">
-                  <span className="metric-label">Assignment</span>
-                  <span className="metric-value metric-value-small">
-                    {!assignedModel
-                      ? 'No assigned model'
-                      : !diff.compared
-                        ? 'Not comparable'
-                        : noParametersChanged
-                          ? 'No parameters changed'
-                          : 'Parameters changed'}
-                  </span>
-                  <span className="metric-sub">
-                    {technique ? getTechniqueLabel(technique) : 'Assignment (-p)'}
-                  </span>
+                  )}
+                  {parsed.status === 'ERROR' && extractRestrictionId(parsed.errorMessage) && (
+                    <p className="alert-detail">
+                      Restriction not met: <code>{extractRestrictionId(parsed.errorMessage)}</code>.
+                      Try another tool or adapt the model (for example,{' '}
+                      <code>default</code> usually accepts more models than specific
+                      tools).
+                    </p>
+                  )}
+                  {parsed.status === 'TIMEOUT' && (
+                    <p className="alert-detail">
+                      Increase the maximum time in the toolbar or try a lighter
+                      tool.
+                    </p>
+                  )}
                 </div>
-              )}
-            </div>
-
-            {parsed.system.extra.length > 0 && (
-              <div className="extra-results">
-                <strong>Other system results:</strong> {extraItems(parsed.system.extra)}
               </div>
             )}
 
-            {parsed.transactions.length === 0 && parsed.resources.length === 0 && (
-              <div className="alert alert-info" role="status">
-                <Icon name="info" size={20} />
+            {parsed.status === 'DONE' && (run.tool === 'parse' || run.kind === 'validate') && (
+              <div className="alert alert-success" role="status">
+                <Icon name="checkCircle" size={20} />
                 <div>
-                  <p className="alert-title">No structured results</p>
+                  <p className="alert-title">The model is valid</p>
                   <p className="alert-text">
-                    MAST did not return transactions or resources for this tool. You
-                    can view the complete output in the Raw tab.
+                    MAST {parsed.version ? `(${parsed.version})` : ''} read the model without
+                    errors. You can now run any analysis.
                   </p>
                 </div>
               </div>
             )}
 
-            {parsed.resources.length > 0 && (
-              <div className="table-section">
-                <h3 className="subsection-title">
-                  Processing resources
-                  <span className="count-pill">{parsed.resources.length}</span>
-                </h3>
-                <div className="table-scroll">
-                  <table className="data-table stacked-mobile" data-testid="resources-table">
-                    <thead>
-                      <tr>
-                        <th>Resource</th>
-                        <th>Utilization</th>
-                        <th>Slack</th>
-                        <th>Other</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {parsed.resources.map((resource) => {
-                        const tone = utilTone(resource.utilization);
-                        const numeric = parsePercent(resource.utilization);
-                        return (
-                          <tr key={resource.name}>
-                            <td data-label="Resource" className="mono">
-                              <EntityLink
-                                name={resource.name}
-                                kind="processor"
-                                onOpenVisual={onOpenVisual}
-                              />
-                            </td>
-                            <td data-label="Utilization">
-                              <div className="util-cell">
-                                <div className="bar bar-thin">
-                                  <div
-                                    className={`bar-fill bar-${tone}`}
-                                    style={{
-                                      width: `${Math.min(
-                                        100,
-                                        Math.max(0, numeric ?? 0),
-                                      )}%`,
-                                    }}
-                                  />
-                                </div>
-                                <span className="num">{resource.utilization ?? '—'}</span>
-                              </div>
-                            </td>
-                            <td data-label="Slack" className="num">
-                              {resource.slack ?? <span className="muted">—</span>}
-                            </td>
-                            <td data-label="Other" className="small">
-                              {resource.extra.length > 0 ? (
-                                extraItems(resource.extra)
-                              ) : (
-                                <span className="muted">—</span>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+            {parsed.status === 'NOT_SCHEDULABLE' && !parsed.errorMessage && (
+              <div className="alert alert-warning" role="status">
+                <Icon name="alertTriangle" size={20} />
+                <div>
+                  <p className="alert-title">Timing requirements not met</p>
+                  <p className="alert-text">
+                    MAST analyzed the model, but the system is not schedulable with the
+                    selected tool and options. Check response times, utilization, and
+                    warnings below.
+                  </p>
                 </div>
               </div>
             )}
-          </>
-        )}
 
-        {extraMessages.length > 0 && (
-          <details className="details-box">
-            <summary>
-              <Icon name="list" size={15} />
-              MAST log ({extraMessages.length} lines)
-            </summary>
-            <pre className="log-output">{extraMessages.join('\n')}</pre>
-          </details>
-        )}
-      </TabPanel>
+            {parsed.status !== 'DONE' &&
+              parsed.status !== 'NOT_SCHEDULABLE' &&
+              parsed.status !== 'ERROR' &&
+              parsed.status !== 'PARSE_ERROR' && (
+                <div className="alert alert-warning" role="status">
+                  <Icon name="info" size={20} />
+                  <div>
+                    <p className="alert-title">The run did not finish</p>
+                    <p className="alert-text">
+                      There are no structured results to display. See the MAST text view
+                      if you need more detail.
+                    </p>
+                  </div>
+                </div>
+              )}
 
-      <TabPanel idPrefix="results" id="flows" active={mode === 'visual' && tab === 'flows'} className="results-body">
-        {parsed.transactions.length === 0 ? (
-          <div className="empty-state compact-empty">
-            <h3>No transaction results</h3>
-            <p>
-              This run did not return transaction timing results. If the model is not
-              schedulable, MAST may still report utilization above; see Overview and
-              Raw.
-            </p>
-          </div>
-        ) : (
-          <>
-            <div className="flow-list">
-              {parsed.transactions.map((tx) => {
-                const txRows = taskRows.filter((row) => row.flow === tx.name);
-                const rows = tx.timingResults.length > 0 ? tx.timingResults : [null];
-                const structureTx = modelStructure.transactions.find(
-                  (item) => item.name.toLowerCase() === tx.name.toLowerCase(),
-                );
-                const deadlineForEvent = (eventName: string | undefined) => {
-                  if (!eventName || eventName === '—') return undefined;
-                  const row = txRows.find((item) => item.event === eventName);
-                  if (row?.deadline) return row.deadline;
-                  const deadlines = structureTx?.deadlines ?? [];
-                  return (
-                    deadlines.find(
-                      (item) =>
-                        item.referencedEvent === eventName ||
-                        item.internalEventName === eventName,
-                    ) ?? deadlines[0]
-                  )?.deadline;
-                };
-                return (
-                  <article className="flow-card" key={tx.name} data-testid="flow-card">
-                    <div className="flow-card-head">
-                      <div className="flow-card-heading">
-                        <h3 className="flow-title">
-                          <Icon name="cpu" size={16} />
-                          <EntityLink
-                            name={tx.name}
-                            kind="transaction"
-                            onOpenVisual={onOpenVisual}
-                          />
-                        </h3>
-                        <span className="flow-kind-label">Transaction</span>
-                      </div>
-                      <div className="tx-badges">
-                        {tx.slack !== undefined && (
-                          <span
-                            className={`chip ${
-                              (parsePercent(tx.slack) ?? 0) < 0
-                                ? 'chip-danger'
-                                : 'chip-success'
-                            }`}
-                          >
-                            Slack {tx.slack}
-                          </span>
-                        )}
-                        {tx.extra.length > 0 && (
-                          <span className="chip chip-soft" title={extraItems(tx.extra)}>
-                            {tx.extra[0].type}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="table-scroll">
-                      <table className="data-table stacked-mobile" data-testid="flow-timing-table">
-                        <thead>
-                          <tr>
-                            <th>Event</th>
-                            <th>Deadline</th>
-                            <th>Worst response</th>
-                            <th>Best response</th>
-                            <th>Jitter</th>
-                            <th>Blocking</th>
-                            <th>Susp.</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {rows.map((timing, index) => (
-                            <tr key={`${tx.name}-${timing?.eventName ?? 'none'}-${index}`}>
-                              <td data-label="Event" className="mono">
-                                <EntityLink
-                                  name={timing?.eventName}
-                                  kind="event"
-                                  onOpenVisual={onOpenVisual}
-                                  transactionName={tx.name}
-                                />
-                              </td>
-                              <td data-label="Deadline" className="num">
-                                {displayValue(deadlineForEvent(timing?.eventName))}
-                              </td>
-                              <td data-label="Worst response" className="num">
-                                <ValueList values={timing?.worstResponseTimes ?? []} />
-                              </td>
-                              <td data-label="Best response" className="num">
-                                <ValueList values={timing?.bestResponseTimes ?? []} />
-                              </td>
-                              <td data-label="Jitter" className="num">
-                                <ValueList values={timing?.jitters ?? []} />
-                              </td>
-                              <td data-label="Blocking" className="num">
-                                {timing?.worstBlockingTime !== undefined ? (
-                                  formatTimeValue(timing.worstBlockingTime)
-                                ) : (
-                                  <span className="muted">—</span>
-                                )}
-                              </td>
-                              <td data-label="Susp." className="num">
-                                {timing?.numSuspensions ?? <span className="muted">—</span>}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                    {txRows.length > 0 && (
-                      <details className="flow-tasks">
-                        <summary>
-                          Tasks under this transaction ({txRows.length})
-                        </summary>
-                        <TaskTable
-                          rows={txRows}
-                          showFlow={false}
-                          testId={`flow-tasks-table-${tx.name}`}
-                          onOpenVisual={onOpenVisual}
-                        />
-                      </details>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
+            {parsed.resultsParseFailed && (
+              <div className="alert alert-info" role="status">
+                <Icon name="info" size={20} />
+                <div>
+                  <p className="alert-title">Could not parse structured output</p>
+                  <p className="alert-text">
+                    The run finished, but the results format could not be read. The
+                    complete output is available in the MAST text view.
+                  </p>
+                </div>
+              </div>
+            )}
 
-            <div className="table-section">
-              <h3 className="subsection-title">
-                All tasks (flat sortable view)
-                <span className="count-pill">{taskRows.length}</span>
-              </h3>
-              <TaskTable
-                rows={taskRows}
-                showFlow
-                testId="tasks-flat-table"
-                sortable
-                onOpenVisual={onOpenVisual}
-              />
-            </div>
-          </>
-        )}
-      </TabPanel>
-
-      <TabPanel idPrefix="results" id="assignment" active={mode === 'visual' && tab === 'assignment'} className="results-body">
-        {!assignedModel && !assignmentRequested && (
-          <div className="empty-state compact-empty" data-testid="assignment-empty">
-            <div className="empty-icon">
-              <Icon name="sliders" size={24} />
-            </div>
-            <h3>No assignment ran</h3>
-            <p>
-              Enable <strong>Assignment</strong> in the run details and run the
-              analysis to see assigned priorities or scheduling parameters, compare
-              before and after values, and save the assigned model as a new system.
-            </p>
-          </div>
-        )}
-
-        {!assignedModel && assignmentRequested && (
-          <div className="alert alert-warning" role="status" data-testid="assignment-missing-model">
-            <Icon name="alertTriangle" size={20} />
-            <div>
-              <p className="alert-title">No assigned model was produced</p>
-              <p className="alert-text">
-                Assignment was requested, but MAST did not write an assigned model
-                file. Check the Raw tab for errors or restrictions.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {assignedModel && (
-          <>
-            {noParametersChanged ? (
+            {assignmentRequested && assignedModel && noParametersChanged && (
               <div className="alert alert-info" role="status" data-testid="assignment-no-change">
                 <Icon name="info" size={20} />
                 <div>
-                  <p className="alert-title">No parameters changed</p>
-                  <p className="alert-text">
-                    MAST returned the same scheduling parameters as in the original
-                    model. If you expected changes, check that tasks are not all
-                    marked Fixed (Preassigned =&gt; YES) or try another assignment
-                    technique.
+                  <p className="alert-title" data-testid="overview-assignment-no-change">
+                    No parameters changed
                   </p>
-                </div>
-              </div>
-            ) : diff.compared ? (
-              <div className="alert alert-success" role="status" data-testid="assignment-changed">
-                <Icon name="checkCircle" size={20} />
-                <div>
-                  <p className="alert-title">Scheduling parameters changed</p>
                   <p className="alert-text">
-                    The assigned model differs from the original parameters. Review
-                    the before → after comparison below.
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <div className="alert alert-info" role="status">
-                <Icon name="info" size={20} />
-                <div>
-                  <p className="alert-title">Parameters could not be compared</p>
-                  <p className="alert-text">
-                    The original model or the assigned model did not contain
-                    recognizable Scheduling_Server parameters.
+                    Assignment ran, but the scheduling parameters in the original model
+                    are identical. Check whether tasks are marked Fixed (Preassigned =&gt;
+                    YES) or try another technique.
                   </p>
                 </div>
               </div>
             )}
 
-            <div className="table-section" data-testid="assigned-params-section">
-              <div className="section-head-row">
-                <h3 className="subsection-title">
-                  Assigned scheduling parameters
-                  <span className="count-pill">{assignedParams.length}</span>
-                </h3>
-                {onSaveAssigned && (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-small"
-                    onClick={() => onSaveAssigned(assignedModel, run.modelName)}
-                    data-testid="save-assigned-system-button"
-                  >
-                    <Icon name="save" size={15} />
-                    Create system from assigned model
-                  </button>
-                )}
-              </div>
-              {assignedParams.length === 0 ? (
-                <div className="inline-empty">
-                  The assigned model did not contain recognizable Scheduling_Server
-                  blocks.
-                </div>
-              ) : (
-                <div className="table-scroll">
-                  <table className="data-table stacked-mobile" data-testid="assigned-params-table">
-                    <thead>
-                      <tr>
-                        <th>Server</th>
-                        <th>Policy</th>
-                        <th>Priority</th>
-                        <th>Deadline</th>
-                        <th>Preassigned</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {assignedParams.map((item, index) => (
-                        <tr key={`${item.name}-${index}`}>
-                          <td data-label="Server" className="mono">
-                            <EntityLink
-                              name={item.name}
-                              kind="server"
-                              onOpenVisual={onOpenVisual}
-                            />
-                          </td>
-                          <td data-label="Policy">{item.policy}</td>
-                          <td data-label="Priority" className="num">
-                            {item.priority ?? '—'}
-                          </td>
-                          <td data-label="Deadline" className="num">
-                            {item.deadline ?? '—'}
-                          </td>
-                          <td data-label="Preassigned">
-                            {item.preassigned ?? '—'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            {diff.rows.length > 0 && (
-              <div className="table-section">
-                <h3 className="subsection-title">
-                  Before → after comparison
-                  <span className="count-pill">{diff.rows.length}</span>
-                </h3>
-                <div className="table-scroll">
-                  <table className="data-table stacked-mobile" data-testid="assignment-diff-table">
-                    <thead>
-                      <tr>
-                        <th>Server</th>
-                        <th>Before</th>
-                        <th>After</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {diff.rows.map((row) => (
-                        <tr
-                          key={row.server}
-                          className={row.changed ? 'diff-changed-row' : undefined}
+            {showMetrics && (
+              <>
+                <div className="metrics-grid">
+                  <div className="metric-card" data-testid="result-metric-slack">
+                    <span className="metric-label">System slack</span>
+                    <span className="metric-value">{parsed.system.slack ?? '—'}</span>
+                    <span className="metric-sub">
+                      {parsed.system.slack
+                        ? 'Global slack (option -s)'
+                        : 'Enable Slacks (-s) to calculate it'}
+                    </span>
+                  </div>
+                  {utilResources.length === 0 ? (
+                    <div className="metric-card" data-testid="result-metric-utilization">
+                      <span className="metric-label">Utilization</span>
+                      <span className="metric-value">—</span>
+                      <span className="metric-sub">No utilization data</span>
+                    </div>
+                  ) : (
+                    utilResources.map((resource, index) => {
+                      const tone = utilTone(resource.utilization);
+                      const numeric = parsePercent(resource.utilization);
+                      return (
+                        <div
+                          className="metric-card"
+                          key={resource.name}
+                          data-testid={
+                            index === 0
+                              ? 'result-metric-utilization'
+                              : `result-utilization-${resource.name}`
+                          }
                         >
-                          <td data-label="Server" className="mono">
-                            <EntityLink
-                              name={row.server}
-                              kind="server"
-                              onOpenVisual={onOpenVisual}
+                          <span className="metric-label">
+                            Utilization · {resource.name}
+                          </span>
+                          <span className="metric-value">
+                            {resource.utilization ?? '—'}
+                          </span>
+                          <div className="bar bar-thin">
+                            <div
+                              className={`bar-fill bar-${tone}`}
+                              style={{
+                                width: `${Math.min(100, Math.max(0, numeric ?? 0))}%`,
+                              }}
                             />
-                          </td>
-                          <td data-label="Before" className="small">
-                            <ParameterCell param={row.before} changes={row.changes} />
-                            <span className="visually-hidden">
-                              {formatParameterSummary(row.before)}
-                            </span>
-                          </td>
-                          <td data-label="After" className="small">
-                            <ParameterCell param={row.after} changes={row.changes} />
-                            <span className="visually-hidden">
-                              {formatParameterSummary(row.after)}
-                            </span>
-                          </td>
-                          <td data-label="Status">
-                            {row.changed ? (
-                              <span className="chip chip-warning">
-                                Changed:{' '}
-                                {row.changes
-                                  .map(
-                                    (change) =>
-                                      `${change.field} ${change.before} → ${change.after}`,
-                                  )
-                                  .join(', ')}
-                              </span>
-                            ) : (
-                              <span className="chip chip-soft">Unchanged</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                          </div>
+                          <span className="metric-sub">
+                            Processor {resource.name}
+                            {parsed.resources.length > 1
+                              ? ` (${index + 1} of ${utilResources.length} processors with utilization)`
+                              : ''}
+                          </span>
+                        </div>
+                      );
+                    })
+                  )}
+                  <div className="metric-card">
+                    <span className="metric-label">Transactions</span>
+                    <span className="metric-value">{parsed.transactions.length}</span>
+                    <span className="metric-sub">{totalTimingResults} timing results</span>
+                  </div>
+                  <div className="metric-card">
+                    <span className="metric-label">Worst response time</span>
+                    <span className="metric-value">{maxWorstResponse(parsed)}</span>
+                    <span className="metric-sub">Maximum over all events</span>
+                  </div>
+                  {assignmentRequested && (
+                    <div className="metric-card" data-testid="result-metric-assignment">
+                      <span className="metric-label">Assignment</span>
+                      <span className="metric-value metric-value-small">
+                        {!assignedModel
+                          ? 'No assigned model'
+                          : !diff.compared
+                            ? 'Not comparable'
+                            : noParametersChanged
+                              ? 'No parameters changed'
+                              : 'Parameters changed'}
+                      </span>
+                      <span className="metric-sub">
+                        {technique ? getTechniqueLabel(technique) : 'Assignment (-p)'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {parsed.system.extra.length > 0 && (
+                  <div className="extra-results">
+                    <strong>Other system results:</strong>{' '}
+                    {extraItems(parsed.system.extra)}
+                  </div>
+                )}
+              </>
+            )}
+
+            {!assignedModel && !assignmentRequested && (
+              <div className="analysis-assignment-empty" data-testid="assignment-empty">
+                <Icon name="sliders" size={14} />
+                <span>
+                  No assignment ran. Choose an assignment technique in the toolbar to
+                  compute scheduling parameters; before/after values will appear inside
+                  the transaction and task tables.
+                </span>
+              </div>
+            )}
+
+            {!assignedModel && assignmentRequested && (
+              <div
+                className="alert alert-warning"
+                role="status"
+                data-testid="assignment-missing-model"
+              >
+                <Icon name="alertTriangle" size={20} />
+                <div>
+                  <p className="alert-title">No assigned model was produced</p>
+                  <p className="alert-text">
+                    Assignment was requested, but MAST did not write an assigned model
+                    file. Check the MAST text view for errors or restrictions.
+                  </p>
                 </div>
               </div>
             )}
 
-            <details className="details-box" data-testid="assigned-model-details">
-              <summary>
-                <Icon name="fileText" size={15} />
-                Assigned model (.txt)
-              </summary>
-              <pre className="raw-output" data-testid="assigned-model-output">
-                {assignedModel}
-              </pre>
-            </details>
-          </>
-        )}
-      </TabPanel>
+            {assignedModel && (
+              <div className="analysis-assignment-block" data-testid="analysis-assignment">
+                {noParametersChanged ? (
+                  <div className="alert alert-info" role="status">
+                    <Icon name="info" size={20} />
+                    <div>
+                      <p className="alert-title">Assignment parameters</p>
+                      <p className="alert-text">
+                        MAST returned the same scheduling parameters as in the original
+                        model; before/after columns below are unchanged.
+                      </p>
+                    </div>
+                  </div>
+                ) : diff.compared ? (
+                  <div className="alert alert-success" role="status" data-testid="assignment-changed">
+                    <Icon name="checkCircle" size={20} />
+                    <div>
+                      <p className="alert-title">Scheduling parameters changed</p>
+                      <p className="alert-text">
+                        The assigned model differs from the original parameters. Changed
+                        values are highlighted in the Before/After columns of the
+                        transaction and task tables below.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="alert alert-info" role="status">
+                    <Icon name="info" size={20} />
+                    <div>
+                      <p className="alert-title">Parameters could not be compared</p>
+                      <p className="alert-text">
+                        The original model or the assigned model did not contain
+                        recognizable Scheduling_Server parameters.
+                      </p>
+                    </div>
+                  </div>
+                )}
+                <div className="analysis-assignment-actions">
+                  {onSaveAssigned && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-small"
+                      onClick={() => onSaveAssigned(assignedModel, run.modelName)}
+                      data-testid="save-assigned-system-button"
+                    >
+                      <Icon name="save" size={14} />
+                      Create system from assigned model
+                    </button>
+                  )}
+                  <span className="field-hint">
+                    {diff.rows.filter((row) => row.changed).length} server
+                    {diff.rows.filter((row) => row.changed).length === 1 ? '' : 's'}{' '}
+                    changed of {assignedParams.length} assigned.
+                  </span>
+                </div>
+                <details className="details-box" data-testid="assigned-model-details">
+                  <summary>
+                    <Icon name="fileText" size={15} />
+                    Assigned model (.txt)
+                  </summary>
+                  <pre className="raw-output" data-testid="assigned-model-output">
+                    {assignedModel}
+                  </pre>
+                </details>
+              </div>
+            )}
+
+            {extraMessages.length > 0 && (
+              <details className="details-box">
+                <summary>
+                  <Icon name="list" size={15} />
+                  MAST log ({extraMessages.length} lines)
+                </summary>
+                <pre className="log-output">{extraMessages.join('\n')}</pre>
+              </details>
+            )}
+          </section>
+
+          <section className="analysis-results-section" data-testid="analysis-processors">
+            <h3 className="analysis-section-title">
+              By processor
+              <span className="count-pill">{parsed.resources.length}</span>
+            </h3>
+            {parsed.resources.length === 0 ? (
+              <div className="inline-empty">No processor results in this run.</div>
+            ) : (
+              <div className="table-scroll analysis-table-scroll">
+                <table className="data-table analysis-table" data-testid="resources-table">
+                  <thead>
+                    <tr>
+                      <th>Processor</th>
+                      <th>Utilization</th>
+                      <th>Slack</th>
+                      <th>Other</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {parsed.resources.map((resource) => {
+                      const tone = utilTone(resource.utilization);
+                      const numeric = parsePercent(resource.utilization);
+                      return (
+                        <tr key={resource.name}>
+                          <td data-label="Processor" className="mono">
+                            <EntityLink
+                              name={resource.name}
+                              kind="processor"
+                              onOpenVisual={onOpenVisual}
+                            />
+                          </td>
+                          <td data-label="Utilization">
+                            <div className="util-cell">
+                              <div className="bar bar-thin">
+                                <div
+                                  className={`bar-fill bar-${tone}`}
+                                  style={{
+                                    width: `${Math.min(
+                                      100,
+                                      Math.max(0, numeric ?? 0),
+                                    )}%`,
+                                  }}
+                                />
+                              </div>
+                              <span className="num">{resource.utilization ?? '—'}</span>
+                            </div>
+                          </td>
+                          <td data-label="Slack" className="num">
+                            {resource.slack ?? <span className="muted">—</span>}
+                          </td>
+                          <td data-label="Other" className="small">
+                            {resource.extra.length > 0
+                              ? extraItems(resource.extra)
+                              : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="analysis-results-section" data-testid="analysis-transactions">
+            <h3 className="analysis-section-title">
+              By transaction
+              <span className="count-pill">{parsed.transactions.length}</span>
+            </h3>
+            {parsed.transactions.length === 0 ? (
+              <div className="inline-empty">No transaction results in this run.</div>
+            ) : (
+              <div className="analysis-tree-list">
+                <div className="analysis-tree-row analysis-tree-head analysis-transaction-grid">
+                  <span>Transaction</span>
+                  <span>Tasks</span>
+                  <span>Worst response</span>
+                  <span>Deadline</span>
+                  <span>Slack</span>
+                  <span>Response / deadline</span>
+                </div>
+                {parsed.transactions.map((tx, index) => {
+                  const txRows = taskRows.filter((row) => row.flow === tx.name);
+                  const structureTx = modelStructure.transactions.find(
+                    (item) => item.name.toLowerCase() === tx.name.toLowerCase(),
+                  );
+                  const deadline =
+                    txRows.find((row) => row.deadline)?.deadline ??
+                    structureTx?.deadlines[0]?.deadline;
+                  const expanded = expandedTransactions.has(index);
+                  const txWorst = transactionWorstResponse(tx);
+                  const deadlineNumeric = numericValue(deadline);
+                  return (
+                    <div
+                      className="analysis-tree-item"
+                      key={`${tx.name}-${index}`}
+                      data-testid={`analysis-transaction-row-${index}`}
+                    >
+                      <div className="analysis-tree-row analysis-transaction-grid">
+                        <div className="analysis-tree-name-cell">
+                          <button
+                            type="button"
+                            className="analysis-tree-toggle"
+                            onClick={() => toggleTransaction(index)}
+                            aria-expanded={expanded}
+                            aria-controls={`analysis-transaction-tasks-${index}`}
+                            aria-label={
+                              expanded
+                                ? `Collapse tasks for ${tx.name}`
+                                : `Expand tasks for ${tx.name}`
+                            }
+                            data-testid={`analysis-transaction-toggle-${index}`}
+                          >
+                            <Icon
+                              name={expanded ? 'chevronDown' : 'chevronRight'}
+                              size={13}
+                            />
+                          </button>
+                          <span className="analysis-tree-name-text">
+                            <EntityLink
+                              name={tx.name}
+                              kind="transaction"
+                              onOpenVisual={onOpenVisual}
+                            />
+                            <small>
+                              {tx.timingResults.length} event
+                              {tx.timingResults.length === 1 ? '' : 's'}
+                            </small>
+                          </span>
+                        </div>
+                        <span>{txRows.length}</span>
+                        <span>{txWorst.value}</span>
+                        <span>{displayValue(deadline)}</span>
+                        <span className="analysis-slack-cell">
+                          {tx.slack !== undefined ? (
+                            <span
+                              className={`chip ${
+                                (parsePercent(tx.slack) ?? 0) < 0
+                                  ? 'chip-danger'
+                                  : 'chip-success'
+                              }`}
+                            >
+                              {tx.slack}
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                        </span>
+                        <div className="analysis-tree-ratio">
+                          <ResponseDeadlineBar
+                            responseNumeric={txWorst.numeric}
+                            deadlineNumeric={deadlineNumeric}
+                            unbounded={txWorst.unbounded}
+                          />
+                        </div>
+                      </div>
+                      {expanded && (
+                        <div
+                          className="analysis-tree-expanded"
+                          id={`analysis-transaction-tasks-${index}`}
+                          data-testid={`analysis-transaction-tasks-${index}`}
+                        >
+                          <TaskTable
+                            rows={txRows}
+                            showFlow={false}
+                            testId={`transaction-tasks-table-${index}`}
+                            assignment={showAssignment ? assignmentContext : undefined}
+                            onOpenVisual={onOpenVisual}
+                          />
+                          {tx.timingResults.length > 0 && (
+                            <details className="details-box analysis-timing-details">
+                              <summary>
+                                <Icon name="list" size={14} />
+                                Transaction timing details ({tx.timingResults.length})
+                              </summary>
+                              <div className="table-scroll">
+                                <table
+                                  className="data-table analysis-table"
+                                  data-testid={`flow-timing-table-${index}`}
+                                >
+                                  <thead>
+                                    <tr>
+                                      <th>Event</th>
+                                      <th>Deadline</th>
+                                      <th>Worst response</th>
+                                      <th>Best response</th>
+                                      <th>Jitter</th>
+                                      <th>Blocking</th>
+                                      <th>Susp.</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {tx.timingResults.map((timing, timingIndex) => (
+                                      <tr
+                                        key={`${tx.name}-${timing.eventName}-${timingIndex}`}
+                                      >
+                                        <td className="mono">
+                                          <EntityLink
+                                            name={timing.eventName}
+                                            kind="event"
+                                            onOpenVisual={onOpenVisual}
+                                            transactionName={tx.name}
+                                          />
+                                        </td>
+                                        <td className="num">
+                                          {displayValue(deadline)}
+                                        </td>
+                                        <td className="num">
+                                          <ValueList
+                                            values={timing.worstResponseTimes}
+                                          />
+                                        </td>
+                                        <td className="num">
+                                          <ValueList
+                                            values={timing.bestResponseTimes}
+                                          />
+                                        </td>
+                                        <td className="num">
+                                          <ValueList values={timing.jitters} />
+                                        </td>
+                                        <td className="num">
+                                          {timing.worstBlockingTime !== undefined
+                                            ? formatTimeValue(timing.worstBlockingTime)
+                                            : '—'}
+                                        </td>
+                                        <td className="num">
+                                          {timing.numSuspensions ?? '—'}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </details>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="analysis-results-section" data-testid="analysis-tasks-section">
+            <h3 className="analysis-section-title">
+              Tasks
+              <span className="count-pill">{taskRows.length}</span>
+            </h3>
+            <TaskTable
+              rows={taskRows}
+              showFlow
+              testId="tasks-flat-table"
+              sortable
+              assignment={showAssignment ? assignmentContext : undefined}
+              onOpenVisual={onOpenVisual}
+            />
+          </section>
+        </div>
+      )}
 
       {mode === 'text' && (
         <div className="results-body" data-testid="result-text-view">
-
-        <div className="raw-meta">
-          <span>
-            <strong>{run.tool}</strong>{' '}
-            {run.options.length > 0 && `· ${run.options.join(' ')}`} · model{' '}
-            <code>{run.modelName}</code> · {toolInfo.name}
-          </span>
-          <span>
-            {formatDateTime(run.createdAt)} · {formatDuration(parsed.durationMs)} · exit
-            code {parsed.exitCode ?? '—'}
-          </span>
-        </div>
-        <div className="raw-actions">
-          <button
-            type="button"
-            className="btn btn-secondary btn-small"
-            onClick={() => void handleCopy()}
-          >
-            <Icon name="copy" size={15} />
-            Copy raw output
-          </button>
-        </div>
-        <pre className="raw-output" data-testid="raw-output">
-          {run.outcome.stdout || '(no stdout output)'}
-        </pre>
-        {run.outcome.stderr.trim() && (
-          <>
-            <h3 className="subsection-title">stderr</h3>
-            <pre className="raw-output raw-stderr" data-testid="raw-stderr">
-              {run.outcome.stderr}
-            </pre>
-          </>
-        )}
-        {!run.outcome.stdout && run.outcome.error && (
-          <>
-            <h3 className="subsection-title">Engine error</h3>
-            <pre className="raw-output raw-stderr">{run.outcome.error}</pre>
-          </>
-        )}
-        <details className="details-box" data-testid="parser-diagnostics">
-          <summary>
-            <Icon name="list" size={15} />
-            Parser diagnostics and messages ({parsed.messages.length})
-          </summary>
-          {parsed.resultsParseError && (
-            <p className="alert-text">
-              Structured parser error: {parsed.resultsParseError}
-            </p>
-          )}
-          <pre className="log-output">
-            {[
-              ...parsed.messages,
-              ...(parsed.warnings.length > 0
-                ? ['', 'Warnings:', ...parsed.warnings]
-                : []),
-            ].join('\n') || '(no parser diagnostics)'}
+          <div className="raw-meta">
+            <span>
+              <strong>{run.tool}</strong>{' '}
+              {run.options.length > 0 && `· ${run.options.join(' ')}`} · model{' '}
+              <code>{run.modelName}</code> · {toolInfo.name}
+            </span>
+            <span>
+              {formatDateTime(run.createdAt)} · {formatDuration(parsed.durationMs)} · exit
+              code {parsed.exitCode ?? '—'}
+            </span>
+          </div>
+          <div className="raw-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              onClick={() => void handleCopy()}
+              data-testid="copy-raw-output-button"
+            >
+              <Icon name="copy" size={15} />
+              Copy raw output
+            </button>
+          </div>
+          <pre className="raw-output" data-testid="raw-output">
+            {run.outcome.stdout || '(no stdout output)'}
           </pre>
-        </details>
-        {parserLis && (
-          <details className="details-box" data-testid="parser-lis-details">
+          {run.outcome.stderr.trim() && (
+            <>
+              <h3 className="subsection-title">stderr</h3>
+              <pre className="raw-output raw-stderr" data-testid="raw-stderr">
+                {run.outcome.stderr}
+              </pre>
+            </>
+          )}
+          {!run.outcome.stdout && run.outcome.error && (
+            <>
+              <h3 className="subsection-title">Engine error</h3>
+              <pre className="raw-output raw-stderr">{run.outcome.error}</pre>
+            </>
+          )}
+          <details className="details-box" data-testid="parser-diagnostics">
             <summary>
-              <Icon name="fileText" size={15} />
-              mast_parser.lis ({parserLis.split('\n').length} lines)
+              <Icon name="list" size={15} />
+              Parser diagnostics and messages ({parsed.messages.length})
             </summary>
-            <pre className="raw-output">{parserLis}</pre>
+            {parsed.resultsParseError && (
+              <p className="alert-text">
+                Structured parser error: {parsed.resultsParseError}
+              </p>
+            )}
+            <pre className="log-output">
+              {[
+                ...parsed.messages,
+                ...(parsed.warnings.length > 0
+                  ? ['', 'Warnings:', ...parsed.warnings]
+                  : []),
+              ].join('\n') || '(no parser diagnostics)'}
+            </pre>
           </details>
-        )}
+          {parserLis && (
+            <details className="details-box" data-testid="parser-lis-details">
+              <summary>
+                <Icon name="fileText" size={15} />
+                mast_parser.lis ({parserLis.split('\n').length} lines)
+              </summary>
+              <pre className="raw-output">{parserLis}</pre>
+            </details>
+          )}
         </div>
       )}
     </div>
@@ -1551,11 +1592,12 @@ interface ResultsPanelProps {
   stale: boolean;
   onCancel: () => void;
   onNotify: (message: string, tone?: NotifyTone) => void;
-  onRunAgain?: () => void;
   onSaveAssigned?: (content: string, name: string) => void;
   onJumpToLine?: (line: number) => void;
   onOpenVisual?: (target: VisualFocusTarget) => void;
 }
+
+const MIN_RESULTS_HEIGHT = 160;
 
 export function ResultsPanel({
   run,
@@ -1567,29 +1609,100 @@ export function ResultsPanel({
   stale,
   onCancel,
   onNotify,
-  onRunAgain,
   onSaveAssigned,
   onJumpToLine,
   onOpenVisual,
 }: ResultsPanelProps) {
+  const [open, setOpen] = useState(true);
+  const [height, setHeight] = useState<number | null>(null);
+  const [resizing, setResizing] = useState(false);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const resizeRef = useRef<{
+    startY: number;
+    startHeight: number;
+    maxHeight: number;
+  } | null>(null);
+
   const toolInfo = getToolInfo(running ? runningTool : run?.tool ?? runningTool);
   const verdict = run && parsed ? resultVerdict(run, parsed) : null;
 
+  const resizeBounds = () => {
+    const panel = panelRef.current;
+    const parent = panel?.parentElement;
+    if (!panel || !parent) return null;
+    const startHeight = panel.getBoundingClientRect().height;
+    const maxHeight = Math.max(MIN_RESULTS_HEIGHT, parent.clientHeight);
+    return { startHeight, maxHeight };
+  };
+
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const bounds = resizeBounds();
+    if (!bounds) return;
+    event.preventDefault();
+    resizeRef.current = { startY: event.clientY, ...bounds };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setResizing(true);
+  };
+
+  const moveResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const state = resizeRef.current;
+    if (!state) return;
+    const proposed = state.startHeight + (event.clientY - state.startY);
+    setHeight(
+      Math.max(MIN_RESULTS_HEIGHT, Math.min(state.maxHeight, proposed)),
+    );
+  };
+
+  const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!resizeRef.current) return;
+    resizeRef.current = null;
+    setResizing(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const nudgeResize = (
+    event: ReactKeyboardEvent<HTMLDivElement>,
+    delta: number,
+  ) => {
+    event.preventDefault();
+    const bounds = resizeBounds();
+    if (!bounds) return;
+    setHeight(
+      Math.max(
+        MIN_RESULTS_HEIGHT,
+        Math.min(bounds.maxHeight, bounds.startHeight + delta),
+      ),
+    );
+  };
+
   return (
     <section
-      className="panel results-panel"
+      className={`panel results-panel${open ? ' open' : ' collapsed'}${
+        resizing ? ' resizing' : ''
+      }`}
       aria-label="Analysis results"
       data-testid="results-panel"
+      ref={panelRef}
+      style={
+        open && height !== null
+          ? { height, flex: '0 1 auto', maxHeight: '100%' }
+          : undefined
+      }
     >
-      <div className="panel-head results-head">
-        <div className="panel-head-left">
-          <span className="panel-icon">
-            <Icon name="shieldCheck" size={18} />
-          </span>
-          <div>
-            <p className="eyebrow">Results</p>
-            <h2>Analysis results</h2>
-          </div>
+      <div className="results-panel-head">
+        <button
+          type="button"
+          className="results-panel-toggle"
+          onClick={() => setOpen((value) => !value)}
+          aria-expanded={open}
+          aria-controls="results-panel-body"
+          data-testid="results-panel-toggle"
+        >
+          <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} />
+          <span className="results-panel-title">Analysis results</span>
           {running && (
             <span className="badge tone-info" data-testid="result-status-badge">
               <Icon name="loader" size={14} className="spin" />
@@ -1605,93 +1718,117 @@ export function ResultsPanel({
               {verdict.label}
             </span>
           )}
-          {!running && !run && <span className="badge tone-neutral">Not run</span>}
-          {!running && run && stale && (
-            <>
-              <span
-                className="badge tone-warning results-stale-badge"
-                role="status"
-                data-testid="results-stale-banner"
-                title="The system content or analysis configuration changed after this run"
-              >
-                <Icon name="clock" size={12} />
-                Results from an earlier version
-              </span>
-              {onRunAgain && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-small"
-                  onClick={onRunAgain}
-                  data-testid="rerun-button"
-                >
-                  <Icon name="play" size={12} />
-                  Run again
-                </button>
-              )}
-            </>
+          {!running && !run && (
+            <span className="badge tone-neutral" data-testid="result-status-badge">
+              Not run
+            </span>
           )}
-        </div>
+          {!running && run && stale && (
+            <span
+              className="badge tone-warning results-stale-badge"
+              role="status"
+              data-testid="results-stale-banner"
+              title="The system content or analysis configuration changed after this run"
+            >
+              <Icon name="clock" size={12} />
+              Results from an earlier version
+            </span>
+          )}
+        </button>
       </div>
 
-      {running && (
-        <div className="results-body">
-          <div className="running-card" role="status" aria-live="polite">
-            <div className="running-spinner" aria-hidden="true" />
-            <div>
-              <h3>Running {toolInfo.name} in WebAssembly…</h3>
-              <p>
-                MAST engine compiled to WASM running locally. Elapsed time:{' '}
-                <strong>{formatDuration(elapsedMs)}</strong> of{' '}
-                {formatDuration(timeoutMs)}.
-              </p>
-              <p className="muted">
-                The interface remains available; you can cancel the run at any time.
-              </p>
+      {open && (
+        <div
+          id="results-panel-body"
+          className="results-panel-body"
+          data-testid="results-panel-body"
+        >
+          {running && (
+            <div className="results-body">
+              <div className="running-card" role="status" aria-live="polite">
+                <div className="running-spinner" aria-hidden="true" />
+                <div>
+                  <h3>Running {toolInfo.name} in WebAssembly…</h3>
+                  <p>
+                    MAST engine compiled to WASM running locally. Elapsed time:{' '}
+                    <strong>{formatDuration(elapsedMs)}</strong>
+                    {timeoutMs > 0
+                      ? ` of ${formatDuration(timeoutMs)}.`
+                      : ' (no timeout).'}
+                  </p>
+                  <p className="muted">
+                    The interface remains available; you can cancel the run at any time.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={onCancel}
+                  data-testid="cancel-run-button"
+                >
+                  <Icon name="ban" size={16} />
+                  Cancel
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              className="btn btn-danger"
-              onClick={onCancel}
-              data-testid="cancel-run-button"
-            >
-              <Icon name="ban" size={16} />
-              Cancel
-            </button>
-          </div>
+          )}
+
+          {!running && !run && (
+            <div className="results-body">
+              <div className="empty-state">
+                <div className="empty-icon">
+                  <Icon name="sparkles" size={26} />
+                </div>
+                <h3>No results yet</h3>
+                <p>
+                  Configure the analysis in the toolbar above and press{' '}
+                  <strong>Run analysis</strong>. Everything is computed locally in your
+                  browser.
+                </p>
+                <ul className="empty-hints">
+                  <li>The engine is MAST's real Ada code compiled to WebAssembly.</li>
+                  <li>
+                    Results stay attached to this system and are saved as a snapshot in
+                    History.
+                  </li>
+                  <li>Warnings and errors appear together in the Problems view below.</li>
+                </ul>
+              </div>
+            </div>
+          )}
+
+          {!running && run && parsed && (
+            <ResultsTabs
+              run={run}
+              parsed={parsed}
+              onNotify={onNotify}
+              onSaveAssigned={onSaveAssigned}
+              onJumpToLine={onJumpToLine}
+              onOpenVisual={onOpenVisual}
+            />
+          )}
         </div>
       )}
 
-      {!running && !run && (
-        <div className="results-body">
-          <div className="empty-state">
-            <div className="empty-icon">
-              <Icon name="sparkles" size={26} />
-            </div>
-            <h3>No results yet</h3>
-            <p>
-              Configure the analysis above and press <strong>Run analysis</strong>.
-              Everything is computed locally in your browser.
-            </p>
-            <ul className="empty-hints">
-              <li>The engine is MAST's real Ada code compiled to WebAssembly.</li>
-              <li>Results stay attached to this system and are saved as a snapshot in History.</li>
-              <li>Warnings and errors appear together in the Problems view below.</li>
-            </ul>
-          </div>
-        </div>
-      )}
-
-      {!running && run && parsed && (
-        <>
-          <ResultsTabs
-            run={run}
-            parsed={parsed}
-            onNotify={onNotify}
-            onSaveAssigned={onSaveAssigned}
-            onJumpToLine={onJumpToLine}
-            onOpenVisual={onOpenVisual}
-          />
-        </>
+      {open && (
+        <div
+          className={`analysis-results-resizer${resizing ? ' resizing' : ''}`}
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize analysis results panel"
+          aria-valuemin={MIN_RESULTS_HEIGHT}
+          tabIndex={0}
+          title="Drag to resize the analysis results panel"
+          data-testid="results-panel-resizer"
+          onPointerDown={startResize}
+          onPointerMove={moveResize}
+          onPointerUp={endResize}
+          onPointerCancel={endResize}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowDown') nudgeResize(event, 16);
+            else if (event.key === 'ArrowUp') nudgeResize(event, -16);
+          }}
+        />
       )}
     </section>
   );

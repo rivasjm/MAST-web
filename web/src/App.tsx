@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Header } from './components/Header';
 import { SimpleTasksEditor } from './components/SimpleTasksEditor';
+import {
+  TimelineEditor,
+  type TimelineSimulationSnapshot,
+} from './components/TimelineEditor';
 import { TextEditor } from './components/TextEditor';
 import { VisualEditor, type VisualPage } from './components/VisualEditor';
 import { AnalysisPage } from './components/AnalysisPage';
@@ -20,7 +24,12 @@ import {
 import { parseMastOutput, type ParsedRun, type RawRunResult } from './lib/mastOutput';
 import { normalisePolicy, parseModelStructure, summarizeModelStructure } from './lib/modelStructure';
 import { parseMastToVisual } from './lib/mastToVisual';
-import { projectSimpleTasks } from './lib/simpleTasks';
+import {
+  projectSimpleTasks,
+  type SimpleTaskProjection,
+} from './lib/simpleTasks';
+import type { TimelinePolicy } from './lib/timeline';
+import { analysisWcrtByTask } from './lib/timelineStats';
 import { MastRunner } from './lib/mastRunner';
 import { buildToolOptions, TIMEOUT_OPTIONS, TOOLS, type RunOptionsState } from './lib/tools';
 import type { ExampleMeta } from './lib/examples';
@@ -160,8 +169,62 @@ function defaultPageForRecord(record: SavedSystemRecord): EditorPage {
   return isSimpleRecordEligible(record) ? 'simple' : 'visual';
 }
 
+const EMPTY_TIMELINE_PROJECTION: SimpleTaskProjection = {
+  eligible: false,
+  reasons: ['No system is open.'],
+  tasks: [],
+  resources: [],
+};
+
+/**
+ * The Timeline page always simulates the last saved version of the system,
+ * independently of unsaved edits in the Visual/Simple/Text editors.
+ */
+function projectSavedTimeline(record: SavedSystemRecord): {
+  projection: SimpleTaskProjection;
+  policy: TimelinePolicy;
+} {
+  let model: VisualModel | null = null;
+  let parseReason = '';
+  if (record.source === 'visual') {
+    model = normalizeVisualModel(record.visualModel ?? createDefaultVisualModel());
+  } else {
+    const parsed = parseMastToVisual(record.textContent);
+    if (parsed.parsed && parsed.unsupported.length === 0) {
+      model = parsed.model;
+    } else {
+      parseReason = parsed.parsed
+        ? 'The saved text model contains constructs not supported by the simple periodic-task subset.'
+        : 'The saved text model could not be parsed as MAST text.';
+    }
+  }
+  if (!model) {
+    return {
+      projection: {
+        eligible: false,
+        reasons: [parseReason],
+        tasks: [],
+        resources: [],
+      },
+      policy: 'fixed_priority',
+    };
+  }
+  return {
+    projection: projectSimpleTasks(model),
+    policy: model.schedulers[0]?.policy === 'edf' ? 'edf' : 'fixed_priority',
+  };
+}
+
 function stableConfigKey(config: RunConfig): string {
   return JSON.stringify(config);
+}
+
+function comparableModelText(text: string): string {
+  return text
+    .replace(/\bModel_Name\s*=>[^,\n)]*/i, 'Model_Name =>')
+    .replace(/\bModel_Date\s*=>[^,\n)]*/i, 'Model_Date =>')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export default function App() {
@@ -233,9 +296,7 @@ export default function App() {
     token: number;
     target: VisualFocusTarget;
   } | null>(null);
-  const [bottomPanelOpen, setBottomPanelOpen] = useState(
-    initialDraft?.bottomPanelOpen ?? true,
-  );
+  const [bottomPanelOpen, setBottomPanelOpen] = useState(false);
   const [bottomPanelTab, setBottomPanelTab] = useState<BottomTab>(
     initialDraft?.bottomPanelTab ?? 'problems',
   );
@@ -256,6 +317,9 @@ export default function App() {
 
   /* ------------------------------- results -------------------------------- */
   const [resultsByCase, setResultsByCase] = useState<Record<string, CaseResult>>({});
+  const [timelineSimulations, setTimelineSimulations] = useState<
+    Record<string, TimelineSimulationSnapshot>
+  >({});
   const [jumpToLine, setJumpToLine] = useState<{
     line: number;
     token: number;
@@ -296,6 +360,18 @@ export default function App() {
   const activeCaseRecord = activeCaseId
     ? cases.find((item) => item.id === activeCaseId) ?? null
     : null;
+  const activeCaseSavedSignature = useMemo(
+    () =>
+      activeCaseRecord ? comparableModelText(activeCaseRecord.textContent) : '',
+    [activeCaseRecord],
+  );
+  const activeTimelineSimulation = activeCaseId
+    ? timelineSimulations[activeCaseId] ?? null
+    : null;
+  const timelineOutdated = Boolean(
+    activeTimelineSimulation &&
+      activeTimelineSimulation.sourceSignature !== activeCaseSavedSignature,
+  );
   const activePage: EditorPage = activeCaseId
     ? casePages[activeCaseId] ??
       (activeCaseRecord
@@ -342,6 +418,28 @@ export default function App() {
   const stale = Boolean(
     activeResult && activeResult.contextHash !== currentHash,
   );
+
+  const timelineWcrtByTask = useMemo(() => {
+    if (!currentRun || !parsed || currentRun.kind !== 'analysis') return {};
+    return analysisWcrtByTask(
+      parsed,
+      currentRun.modelContent,
+      currentRun.outcome.files?.['assigned_model.txt'],
+    );
+  }, [currentRun, parsed]);
+  const timelineHasAnalysis = Boolean(
+    currentRun &&
+      parsed &&
+      currentRun.kind === 'analysis' &&
+      parsed.transactions.length > 0,
+  );
+  const timelineAnalysisStale = useMemo(() => {
+    if (!timelineHasAnalysis || !currentRun || !activeCaseRecord) return false;
+    return (
+      comparableModelText(currentRun.modelContent) !==
+      comparableModelText(activeCaseRecord.textContent)
+    );
+  }, [timelineHasAnalysis, currentRun, activeCaseRecord]);
 
   const toolHints = useMemo(() => {
     const hints: Record<string, string> = {};
@@ -422,6 +520,14 @@ export default function App() {
       : textVisualResult?.parsed
         ? textVisualResult.model
         : null;
+  const savedTimeline = useMemo(
+    () => (activeCaseRecord ? projectSavedTimeline(activeCaseRecord) : null),
+    [activeCaseRecord],
+  );
+  const timelineProjection =
+    savedTimeline?.projection ?? EMPTY_TIMELINE_PROJECTION;
+  const timelinePolicy: TimelinePolicy =
+    savedTimeline?.policy ?? 'fixed_priority';
   const parsedTextViewable =
     textVisualResult?.parsed === true &&
     (textVisualResult.model.processors.length > 0 ||
@@ -438,6 +544,13 @@ export default function App() {
     }
     setCasePages((previous) => ({ ...previous, [activeCaseId]: 'visual' }));
   }, [activeCaseId, activePage, simpleProjection.eligible]);
+
+  useEffect(() => {
+    if (!activeCaseId || activePage !== 'timeline' || timelineProjection.eligible) {
+      return;
+    }
+    setCasePages((previous) => ({ ...previous, [activeCaseId]: 'visual' }));
+  }, [activeCaseId, activePage, timelineProjection.eligible]);
 
   const canRun = activeCaseId
     ? source === 'visual'
@@ -980,6 +1093,12 @@ export default function App() {
       for (const snapshot of relatedSnapshots) {
         await deleteSnapshot(snapshot.id);
       }
+      setTimelineSimulations((previous) => {
+        if (!(caseRecord.id in previous)) return previous;
+        const next = { ...previous };
+        delete next[caseRecord.id];
+        return next;
+      });
       const remaining = cases.filter((item) => item.id !== caseRecord.id);
       systemsRef.current = remaining;
       setCases(remaining);
@@ -2166,10 +2285,6 @@ export default function App() {
     runner.cancel();
   };
 
-  const handleRunAgain = () => {
-    handleRun();
-  };
-
   /* ------------------------------- snapshots ------------------------------ */
   const handleRestoreSnapshot = async (snapshot: RunSnapshotRecord) => {
     flushDraft();
@@ -2369,6 +2484,9 @@ export default function App() {
     setBaseRevision(undefined);
     setSaveState('saved');
     setLogEntries([]);
+    setTimelineSimulations({});
+    setBottomPanelOpen(false);
+    setBottomPanelTab('problems');
     try {
       await clearSystems();
       await clearSnapshots();
@@ -2505,6 +2623,14 @@ export default function App() {
           (reason) => `• ${reason}`,
         ),
       ].join('\n');
+  const timelineDisabledReason = timelineProjection.eligible
+    ? undefined
+    : [
+        'Timeline unavailable for this system (only Simple editor-compatible models are simulated for now):',
+        ...Array.from(new Set(timelineProjection.reasons)).map(
+          (reason) => `• ${reason}`,
+        ),
+      ].join('\n');
   const pageTabs = [
     {
       id: 'visual' as const,
@@ -2533,6 +2659,15 @@ export default function App() {
       testId: 'page-tab-analysis',
       className: 'case-page-tab-analysis',
       separatorBefore: true,
+    },
+    {
+      id: 'timeline' as const,
+      label: 'Timeline',
+      icon: <Icon name="timeline" size={14} />,
+      testId: 'page-tab-timeline',
+      className: 'case-page-tab-timeline',
+      disabled: !timelineProjection.eligible,
+      title: timelineDisabledReason,
     },
   ];
 
@@ -3050,7 +3185,6 @@ export default function App() {
                         onValidate={handleValidate}
                         onRun={handleRun}
                         onCancel={handleCancel}
-                        onRunAgain={handleRunAgain}
                         onSaveAssigned={(content, name) => {
                           void handleSaveAssignedModel(content, name);
                         }}
@@ -3070,6 +3204,70 @@ export default function App() {
                             : undefined
                         }
                       />
+                    </div>
+                  )}
+
+                  {activePage === 'timeline' && (
+                    <div
+                      id="case-page-panel-timeline"
+                      role="tabpanel"
+                      aria-labelledby="case-page-tab-timeline"
+                      className="case-page-panel"
+                    >
+                      {activeCaseRecord && timelineProjection.eligible ? (
+                        <TimelineEditor
+                          key={activeCaseId ?? 'timeline'}
+                          projection={timelineProjection}
+                          policy={timelinePolicy}
+                          systemName={activeCaseRecord.name}
+                          dirty={hasUnsavedChanges}
+                          simulation={activeTimelineSimulation}
+                          outdated={timelineOutdated}
+                          onSimulate={(nextResult) => {
+                            if (!activeCaseId) return;
+                            const caseId = activeCaseId;
+                            const sourceSignature = activeCaseSavedSignature;
+                            setTimelineSimulations((previous) => ({
+                              ...previous,
+                              [caseId]: { result: nextResult, sourceSignature },
+                            }));
+                          }}
+                          analysis={{
+                            hasResult: timelineHasAnalysis,
+                            tool: currentRun?.tool ?? null,
+                            stale: timelineAnalysisStale,
+                            byTask: timelineWcrtByTask,
+                            running: running && runningCaseId === activeCaseId,
+                            canRun: canRun && !running,
+                            disabledReason,
+                            onRunAnalysis: handleRun,
+                            onOpenAnalysis: () => {
+                              if (!activeCaseId) return;
+                              setCasePages((previous) => ({
+                                ...previous,
+                                [activeCaseId]: 'analysis',
+                              }));
+                            },
+                          }}
+                        />
+                      ) : (
+                        <div
+                          className="visual-unavailable"
+                          data-testid="timeline-unavailable-panel"
+                        >
+                          <div className="alert alert-info" role="status">
+                            <Icon name="info" size={18} />
+                            <div>
+                              <p className="alert-title">
+                                Timeline is not available for this system
+                              </p>
+                              <p className="alert-text">
+                                {timelineProjection.reasons.join(' ')}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

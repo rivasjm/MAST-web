@@ -86,7 +86,25 @@ interface Selection {
 const NODE_W = 184;
 const NODE_H = 74;
 const CONTEXT_W = 200;
-const CONTEXT_H = 62;
+
+function serverPolicyLabel(server: VisualServer): string {
+  if (server.policy === 'edf') {
+    return `EDF${server.deadline ? ` D=${server.deadline}` : ''}`;
+  }
+  if (server.policy === 'non_preemptible_fp') {
+    return `Non-preemptible FP P=${server.priority}`;
+  }
+  if (server.policy === 'interrupt_fp') {
+    return `Interrupt FP P=${server.priority}`;
+  }
+  if (server.policy === 'polling') {
+    return `Polling P=${server.priority}`;
+  }
+  if (server.policy === 'sporadic_server') {
+    return `Sporadic server P=${server.normalPriority ?? server.priority}`;
+  }
+  return `Fixed priority P=${server.priority}`;
+}
 const TX_W = 330;
 const TX_EVENT_W = 98;
 const TX_ACTIVITY_W = 142;
@@ -168,7 +186,7 @@ const VISUAL_FIELD_HELP: Record<string, string> = {
   'Avg execution time': 'Average-case execution time (Avg_Case_Execution_Time), optional; not used by worst-case schedulability tests.',
   'Best execution time': 'Best-case execution time (Best_Case_Execution_Time), optional lower bound used for jitter/offset analysis.',
   'Shared resources used': 'Shared resources locked during this Simple operation; MAST checks blocking and priority ceilings under the selected resource protocol.',
-  'Member operations': 'Operations contained in this Composite or Enclosing operation; Enclosing operations render them inside their canvas container.',
+  'Member operations': 'Operations contained in this Composite or Enclosing operation; both render their members as boxes inside their canvas container.',
   'SRP synchronization parameters': 'Adds Synchronization_Parameters => (Type => SRP_Parameters) to the server, enabling Stack Resource Policy synchronization/ceiling parameters.',
   'Transaction name': 'Identifier of this Regular transaction; results and analysis refer to transactions by this name.',
   'Event name': 'Identifier of this transaction event used by Event_Handlers Input_Event/Output_Event and timing requirements.',
@@ -1691,35 +1709,119 @@ export function VisualEditor({
 
   const resourceNodes: CanvasNode[] = [];
   const resourceLinks: CanvasLink[] = [];
-  model.processors.forEach((processor, index) => {
+  const processorSchedulers = new Map<string, VisualScheduler[]>();
+  const attachedSchedulerIds = new Set<string>();
+  for (const scheduler of model.schedulers) {
+    const processor = model.processors.find(
+      (item) =>
+        item.name.trim().toLowerCase() ===
+        scheduler.hostProcessor.trim().toLowerCase(),
+    );
+    if (!processor) continue;
+    attachedSchedulerIds.add(scheduler.id);
+    const list = processorSchedulers.get(processor.id) ?? [];
+    list.push(scheduler);
+    processorSchedulers.set(processor.id, list);
+  }
+  const processorBoxSize = (schedulers: VisualScheduler[]) => {
+    const cols = Math.max(1, Math.min(2, schedulers.length));
+    const rows = Math.max(1, Math.ceil(schedulers.length / cols));
+    return {
+      width: Math.max(NODE_W + 12, cols * 160 + (cols - 1) * 6 + 18),
+      height: 70 + rows * 62 + Math.max(0, rows - 1) * 6,
+    };
+  };
+  let resourceCursorY = 26;
+  model.processors.forEach((processor) => {
     const key = `resources:processor:${processor.id}`;
-    const pos = positionOf(model, key, 28, 28 + index * 112);
+    const schedulers = processorSchedulers.get(processor.id) ?? [];
+    const size = processorBoxSize(schedulers);
+    const pos = positionOf(model, key, 24, resourceCursorY);
+    resourceCursorY += size.height + 16;
+    const cols = Math.max(1, Math.min(2, schedulers.length));
     resourceNodes.push({
       key,
       kind: 'processor',
       name: processor.name,
       title: processor.name,
       subtitle: processor.type || 'Regular_Processor',
-      meta: [`Speed ×${processor.speedFactor}`],
       icon: 'cpu',
       accent: 'blue',
-      width: NODE_W,
-      height: NODE_H,
+      className: 'visual-node-op-container visual-node-processor-container',
+      width: size.width,
+      height: size.height,
       ...pos,
       selected: isSelected('processor', processor.id),
       testId: `visual-node-processor-${processor.name}`,
       onSelect: () => select('processor', processor.id),
+      customBody: (
+        <div className="op-enclosure-body processor-container-body">
+          <div className="op-enclosure-summary">
+            <span>{processor.type || 'Regular_Processor'}</span>
+            <span>Speed ×{processor.speedFactor}</span>
+            <span>
+              {schedulers.length} scheduler{schedulers.length === 1 ? '' : 's'}
+            </span>
+          </div>
+          {schedulers.length === 0 ? (
+            <p className="op-enclosure-empty">No schedulers.</p>
+          ) : (
+            <div
+              className="op-enclosure-members scheduler-members-grid"
+              style={{
+                gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+              }}
+            >
+              {schedulers.map((scheduler) => {
+                const schedulerSelected = isSelected('scheduler', scheduler.id);
+                const policyLabel =
+                  scheduler.policy === 'edf' ? 'EDF' : 'Fixed_Priority';
+                const typeLabel = `${scheduler.type || 'Primary_Scheduler'}${
+                  scheduler.implicit ? ' (implicit)' : ''
+                }`;
+                return (
+                  <button
+                    type="button"
+                    key={scheduler.id}
+                    className={`op-member-box scheduler-member-box${
+                      schedulerSelected ? ' selected' : ''
+                    }`}
+                    data-testid={`visual-node-scheduler-${scheduler.name}`}
+                    data-node-kind="scheduler"
+                    data-node-name={scheduler.name}
+                    data-member-scheduler={scheduler.name}
+                    title={`${scheduler.name}: ${typeLabel} · ${policyLabel} · host ${scheduler.hostProcessor}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      select('scheduler', scheduler.id);
+                    }}
+                  >
+                    <span className="op-member-name">{scheduler.name}</span>
+                    <span className="op-member-meta">{policyLabel}</span>
+                    <span className="op-member-meta">{typeLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ),
     });
   });
-  model.schedulers.forEach((scheduler, index) => {
+  let orphanSchedulerY = 26;
+  model.schedulers.forEach((scheduler) => {
+    if (attachedSchedulerIds.has(scheduler.id)) return;
     const key = `resources:scheduler:${scheduler.id}`;
-    const pos = positionOf(model, key, 344, 28 + index * 122);
+    const pos = positionOf(model, key, 344, orphanSchedulerY);
+    orphanSchedulerY += NODE_H + 14;
     resourceNodes.push({
       key,
       kind: 'scheduler',
       name: scheduler.name,
       title: scheduler.name,
-      subtitle: `${scheduler.type || 'Primary_Scheduler'}${scheduler.implicit ? ' (implicit)' : ''}`,
+      subtitle: `${scheduler.type || 'Primary_Scheduler'}${
+        scheduler.implicit ? ' (implicit)' : ''
+      }`,
       meta: [
         scheduler.policy === 'edf' ? 'EDF' : 'Fixed_Priority',
         `host ${scheduler.hostProcessor}`,
@@ -1733,24 +1835,39 @@ export function VisualEditor({
       testId: `visual-node-scheduler-${scheduler.name}`,
       onSelect: () => select('scheduler', scheduler.id),
     });
-    const host = model.processors.find(
-      (processor) => processor.name === scheduler.hostProcessor,
-    );
-    if (host) {
-      resourceLinks.push({
-        key: `link:${host.id}:${scheduler.id}`,
-        from: `resources:processor:${host.id}`,
-        to: key,
-        label: 'host',
-      });
-    }
   });
 
   const serverNodes: CanvasNode[] = [];
   const serverLinks: CanvasLink[] = [];
-  model.schedulers.forEach((scheduler, index) => {
+  const schedulerServers = new Map<string, VisualServer[]>();
+  const attachedServerIds = new Set<string>();
+  for (const server of model.servers) {
+    const scheduler = model.schedulers.find(
+      (item) =>
+        item.name.trim().toLowerCase() === server.scheduler.trim().toLowerCase(),
+    );
+    if (!scheduler) continue;
+    attachedServerIds.add(server.id);
+    const list = schedulerServers.get(scheduler.id) ?? [];
+    list.push(server);
+    schedulerServers.set(scheduler.id, list);
+  }
+  const schedulerBoxSize = (servers: VisualServer[]) => {
+    const cols = Math.max(1, Math.min(2, servers.length));
+    const rows = Math.max(1, Math.ceil(servers.length / cols));
+    return {
+      width: Math.max(CONTEXT_W + 12, cols * 160 + (cols - 1) * 6 + 18),
+      height: 70 + rows * 62 + Math.max(0, rows - 1) * 6,
+    };
+  };
+  let serverCursorY = 26;
+  model.schedulers.forEach((scheduler) => {
     const key = `servers:scheduler:${scheduler.id}`;
-    const pos = positionOf(model, key, 22, 26 + index * 104);
+    const servers = schedulerServers.get(scheduler.id) ?? [];
+    const size = schedulerBoxSize(servers);
+    const pos = positionOf(model, key, 22, serverCursorY);
+    serverCursorY += size.height + 16;
+    const cols = Math.max(1, Math.min(2, servers.length));
     serverNodes.push({
       key,
       kind: 'context-scheduler',
@@ -1761,30 +1878,87 @@ export function VisualEditor({
       }`,
       icon: 'sliders',
       accent: 'violet',
-      width: CONTEXT_W,
-      height: CONTEXT_H,
+      className: 'visual-node-op-container visual-node-server-container',
+      width: size.width,
+      height: size.height,
       ...pos,
       selected: isSelected('scheduler', scheduler.id),
       testId: `visual-node-server-scheduler-${scheduler.name}`,
       onSelect: () => select('scheduler', scheduler.id),
       draggable: false,
+      customBody: (
+        <div className="op-enclosure-body server-container-body">
+          <div className="op-enclosure-summary">
+            <span>{scheduler.type || 'Primary_Scheduler'}</span>
+            <span>
+              {scheduler.policy === 'edf' ? 'EDF' : 'Fixed priority'}
+            </span>
+            <span>host {scheduler.hostProcessor}</span>
+            <span>
+              {servers.length} server{servers.length === 1 ? '' : 's'}
+            </span>
+          </div>
+          {servers.length === 0 ? (
+            <p className="op-enclosure-empty">No scheduling servers.</p>
+          ) : (
+            <div
+              className="op-enclosure-members server-members-grid"
+              style={{
+                gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+              }}
+            >
+              {servers.map((server) => {
+                const serverSelected = isSelected('server', server.id);
+                const policyLabel = serverPolicyLabel(server);
+                const preassignedLabel =
+                  server.policy === 'interrupt_fp'
+                    ? ''
+                    : server.preassigned
+                      ? 'Preassigned YES'
+                      : 'MAST assigns';
+                return (
+                  <button
+                    type="button"
+                    key={server.id}
+                    className={`op-member-box server-member-box${
+                      serverSelected ? ' selected' : ''
+                    }`}
+                    data-testid={`visual-node-server-${server.name}`}
+                    data-node-kind="server"
+                    data-node-name={server.name}
+                    data-member-server={server.name}
+                    title={`${server.name}: Scheduling_Server · ${
+                      server.type || 'Regular'
+                    } · ${policyLabel}${
+                      preassignedLabel ? ` · ${preassignedLabel}` : ''
+                    }`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      select('server', server.id);
+                    }}
+                  >
+                    <span className="op-member-name">{server.name}</span>
+                    <span className="op-member-meta">{policyLabel}</span>
+                    <span className="op-member-meta">
+                      {server.type || 'Regular'}
+                      {preassignedLabel ? ` · ${preassignedLabel}` : ''}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ),
     });
   });
-  model.servers.forEach((server, index) => {
+  // Keep orphan servers visible as standalone nodes when no scheduler matches.
+  model.servers.forEach((server) => {
+    if (attachedServerIds.has(server.id)) return;
     const key = `servers:server:${server.id}`;
-    const pos = positionOf(model, key, 304, 22 + index * 94);
-    const policyLabel =
-      server.policy === 'edf'
-        ? `EDF${server.deadline ? ` D=${server.deadline}` : ''}`
-        : server.policy === 'non_preemptible_fp'
-          ? `Non-preemptible FP P=${server.priority}`
-          : server.policy === 'interrupt_fp'
-            ? `Interrupt FP P=${server.priority}`
-            : server.policy === 'polling'
-              ? `Polling P=${server.priority}`
-              : server.policy === 'sporadic_server'
-                ? `Sporadic server P=${server.normalPriority ?? server.priority}`
-                : `Fixed priority P=${server.priority}`;
+    const pos = positionOf(model, key, 304, serverCursorY);
+    serverCursorY += NODE_H + 14;
+    const policyLabel = serverPolicyLabel(server);
     serverNodes.push({
       key,
       kind: 'server',
@@ -1806,14 +1980,6 @@ export function VisualEditor({
       testId: `visual-node-server-${server.name}`,
       onSelect: () => select('server', server.id),
     });
-    const scheduler = model.schedulers.find((item) => item.name === server.scheduler);
-    if (scheduler) {
-      serverLinks.push({
-        key: `link:${scheduler.id}:${server.id}`,
-        from: `servers:scheduler:${scheduler.id}`,
-        to: key,
-      });
-    }
   });
 
   const sharedNodes: CanvasNode[] = model.sharedResources.map((resource, index) => {
@@ -1847,15 +2013,15 @@ export function VisualEditor({
       operation,
     ]),
   );
-  const operationEnclosingParents = new Map<string, string[]>();
+  const operationContainerParents = new Map<string, string[]>();
   for (const operation of model.operations) {
-    if (operation.type !== 'Enclosing') continue;
+    if (operation.type !== 'Enclosing' && operation.type !== 'Composite') continue;
     for (const memberName of operation.compositeOperations) {
       const target = operationLookup.get(memberName.trim().toLowerCase());
       if (!target || target.id === operation.id) continue;
-      const parents = operationEnclosingParents.get(target.id) ?? [];
+      const parents = operationContainerParents.get(target.id) ?? [];
       parents.push(operation.id);
-      operationEnclosingParents.set(target.id, parents);
+      operationContainerParents.set(target.id, parents);
     }
   }
   const operationMembers = (operation: VisualOperation): VisualOperation[] =>
@@ -1866,10 +2032,10 @@ export function VisualEditor({
           Boolean(item && item.id !== operation.id),
       );
   const topLevelOperations = model.operations.filter(
-    (operation) => !(operationEnclosingParents.get(operation.id)?.length),
+    (operation) => !(operationContainerParents.get(operation.id)?.length),
   );
   const operationBoxSize = (operation: VisualOperation) => {
-    if (operation.type !== 'Enclosing') {
+    if (operation.type !== 'Enclosing' && operation.type !== 'Composite') {
       return { width: NODE_W + 12, height: NODE_H + 2 };
     }
     const members = operationMembers(operation);
@@ -1894,18 +2060,21 @@ export function VisualEditor({
     const pos = positionOf(model, key, opCursorX, opCursorY);
     opCursorX += size.width + 18;
     opRowHeight = Math.max(opRowHeight, size.height);
-    if (operation.type === 'Enclosing') {
+    if (operation.type === 'Enclosing' || operation.type === 'Composite') {
       const members = operationMembers(operation);
       const cols = Math.max(1, Math.min(3, members.length));
+      const isEnclosing = operation.type === 'Enclosing';
       return {
         key,
         kind: 'operation',
         name: operation.name,
         title: operation.name,
-        subtitle: 'Enclosing operation',
+        subtitle: `${operation.type} operation`,
         icon: 'code',
-        accent: 'violet',
-        className: 'visual-node-op-enclosure',
+        accent: isEnclosing ? 'violet' : 'slate',
+        className: `visual-node-op-container ${
+          isEnclosing ? 'visual-node-op-enclosure' : 'visual-node-op-composite'
+        }`,
         width: size.width,
         height: size.height,
         ...pos,
@@ -1915,8 +2084,8 @@ export function VisualEditor({
         customBody: (
           <div className="op-enclosure-body">
             <div className="op-enclosure-summary">
-              <span>Enclosing operation</span>
-              <span>C={operation.worstExecution}</span>
+              <span>{isEnclosing ? 'Enclosing operation' : 'Composite operation'}</span>
+              {isEnclosing && <span>C={operation.worstExecution}</span>}
               <span>
                 {members.length} member{members.length === 1 ? '' : 's'}
               </span>
@@ -4415,7 +4584,7 @@ export function VisualEditor({
                     RM priorities
                   </button>
                 </div>
-                  <span className="visual-toolbar-hint">Servers are attached to schedulers; edit policy and priority in Properties</span>
+                  <span className="visual-toolbar-hint">Servers are grouped inside their scheduler container; edit policy and priority in Properties</span>
               </div>
               <div className="visual-page-body">
                 <div

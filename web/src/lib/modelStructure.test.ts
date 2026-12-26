@@ -127,6 +127,52 @@ describe('MAST model structure parser and result join', () => {
     expect(rows[0].preassigned).toBe('NO');
   });
 
+  it('joins result events case-insensitively when MAST lowercases identifiers', () => {
+    const model = `Processing_Resource ( Type => Fixed_Priority_Processor, Name => CPU_1 );
+Scheduling_Server ( Type => Fixed_Priority, Name => Task_1, Server_Sched_Parameters => ( Type => Fixed_Priority_policy, The_Priority => 60, Preassigned => No ), Server_Processing_Resource => CPU_1 );
+Operation ( Type => Simple, Name => a1, Worst_Case_Execution_Time => 2 );
+Transaction ( Type => Regular, Name => T1,
+  External_Events => ( ( Type => Periodic, Name => E1, Period => 40 ) ),
+  Internal_Events => ( ( Type => regular, Name => O1, Timing_Requirements => ( Type => Hard_Global_Deadline, Deadline => 40, Referenced_Event => E1 ) ) ),
+  Event_Handlers => ( ( Type => Activity, Input_Event => E1, Output_Event => O1, Activity_Operation => a1, Activity_Server => Task_1 ) ) );`;
+    const raw: RawRunResult = {
+      exitCode: 0,
+      stderr: '',
+      durationMs: 5,
+      stdout: `MAST Version: 1.7.0.1
+The system is schedulable
+Results:
+Real_Time_Situation (
+   Model_Name => demo);
+Transaction (
+   Name => t1,
+   Results =>
+      ((Type => Timing_Result,
+        Event_Name => o1,
+        Worst_Global_Response_Times => ((Referenced_Event => e1, Time_Value => 20.000)),
+        Best_Global_Response_Times => ((Referenced_Event => e1, Time_Value => 0.000)),
+        Jitters => ((Referenced_Event => e1, Time_Value => 20.000)))));
+Final analysis status: DONE
+`,
+    };
+    const parsed = parseMastOutput(raw, 'default');
+    const rows = buildTaskRows(parsed, model);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      resolved: true,
+      flow: 't1',
+      event: 'o1',
+      transactionName: 'T1',
+      taskName: 'a1',
+      operation: 'a1',
+      server: 'Task_1',
+      period: '40',
+      deadline: '40',
+      execution: '2',
+      worstResponse: '20.000',
+    });
+  });
+
   it('summarizes model structure and normalizes preassigned flags', () => {
     const summary = summarizeModelStructure(VISUAL_MODEL).join('\n');
     expect(summary).toContain('Model: demo');

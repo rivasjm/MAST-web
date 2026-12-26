@@ -31,13 +31,16 @@ export type IconName =
   | 'arrowRight'
   | 'chevronLeft'
   | 'chevronRight'
+  | 'chevronDown'
   | 'wifiOff'
   | 'ban'
   | 'list'
   | 'external'
   | 'database'
   | 'github'
-  | 'diagram';
+  | 'diagram'
+  | 'timeline'
+  | 'wand';
 
 interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {
   name: IconName;
@@ -194,6 +197,7 @@ const PATHS: Record<IconName, ReactElement> = {
   ),
   chevronLeft: <path d="m14.5 6-6 6 6 6" />,
   chevronRight: <path d="m9.5 6 6 6-6 6" />,
+  chevronDown: <path d="m6 9.5 6 6 6-6" />,
   arrowRight: (
     <>
       <path d="M4 12h16" />
@@ -240,6 +244,21 @@ const PATHS: Record<IconName, ReactElement> = {
       <rect x="15" y="4" width="6" height="5" rx="1.2" />
       <rect x="9" y="15" width="6" height="5" rx="1.2" />
       <path d="M9 6.5h6M6 9v3l6 3M18 9v3l-6 3" />
+    </>
+  ),
+  timeline: (
+    <>
+      <path d="M3 4v16" />
+      <rect x="6" y="5" width="8" height="3" rx="1.2" />
+      <rect x="10" y="10.5" width="8" height="3" rx="1.2" />
+      <rect x="8" y="16" width="6" height="3" rx="1.2" />
+    </>
+  ),
+  wand: (
+    <>
+      <path d="m4 20 11-11" />
+      <path d="m13.5 6.5 4 4" />
+      <path d="M18 3.5v3M16.5 5h3M6 3.5v2M5 4.5h2M19.5 13.5v2M18.5 14.5h2" />
     </>
   ),
   database: (

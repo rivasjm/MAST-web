@@ -114,7 +114,7 @@ export interface DraftState {
   drafts: Record<string, SystemDraft>;
   /** Eclipse-style workbench UI state (optional for legacy drafts). */
   openCaseIds?: string[];
-  casePages?: Record<string, 'visual' | 'simple' | 'text' | 'analysis'>;
+  casePages?: Record<string, 'visual' | 'simple' | 'text' | 'analysis' | 'timeline'>;
   bottomPanelTab?: 'problems' | 'log' | 'history';
   bottomPanelOpen?: boolean;
 }
@@ -379,7 +379,8 @@ export function loadPreferences(): Preferences {
       : DEFAULT_PREFERENCES.tool;
   const options = normalizeOptions(parsed.options);
   const timeoutMs =
-    typeof parsed.timeoutMs === 'number' && parsed.timeoutMs >= 1000
+    typeof parsed.timeoutMs === 'number' &&
+    TIMEOUT_OPTIONS.some((item) => item.value === parsed.timeoutMs)
       ? parsed.timeoutMs
       : DEFAULT_PREFERENCES.timeoutMs;
   const theme =

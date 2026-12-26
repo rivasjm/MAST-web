@@ -130,7 +130,7 @@ export interface AssignTechniqueInfo {
 export const ASSIGN_TECHNIQUES: AssignTechniqueInfo[] = [
   {
     id: 'default',
-    label: 'Automatic (model-dependent)',
+    label: 'Automatic assignment',
     description:
       'Let MAST choose the assignment technique based on the model and scheduler.',
   },
@@ -278,6 +278,7 @@ export const TIMEOUT_OPTIONS = [
   { value: 30000, label: '30 s' },
   { value: 60000, label: '60 s' },
   { value: 120000, label: '2 min' },
+  { value: 0, label: 'No timeout' },
 ];
 
 export function formatOptions(options: string[]): string {

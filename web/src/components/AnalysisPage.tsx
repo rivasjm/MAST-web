@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type { ParsedRun } from '../lib/mastOutput';
 import type { RunView } from '../lib/run';
 import type { RunConfig, SavedSystemRecord } from '../lib/storage';
@@ -25,7 +24,6 @@ interface AnalysisPageProps {
   onValidate: () => void;
   onRun: () => void;
   onCancel: () => void;
-  onRunAgain: () => void;
   onSaveAssigned: (content: string, name: string) => void;
   onNotify: (message: string, tone?: 'info' | 'error') => void;
   onJumpToLine?: (line: number) => void;
@@ -49,44 +47,25 @@ export function AnalysisPage({
   onValidate,
   onRun,
   onCancel,
-  onRunAgain,
   onSaveAssigned,
   onNotify,
   onJumpToLine,
   onOpenVisual,
 }: AnalysisPageProps) {
-  // Keep the configuration visible by default and never auto-collapse it
-  // when a run/validation starts or completes; the user can still hide it
-  // explicitly with the Hide configuration button.
-  const [collapsed, setCollapsed] = useState(false);
-  const runExpanded = () => {
-    setCollapsed(false);
-    onRun();
-  };
-  const validateExpanded = () => {
-    setCollapsed(false);
-    onValidate();
-  };
-
   return (
     <div className="analysis-page" data-testid="analysis-page">
-      <div className="analysis-config-wrap">
-        <RunBar
-          config={normalizeRunConfig(config)}
-          onChange={onConfigChange}
-          running={runningThisCase}
-          busy={busy}
-          elapsedMs={elapsedMs}
-          canRun={canRun}
-          disabledReason={disabledReason}
-          toolHints={toolHints}
-          collapsed={collapsed}
-          onToggleCollapsed={() => setCollapsed((value) => !value)}
-          onValidate={validateExpanded}
-          onRun={runExpanded}
-          onCancel={onCancel}
-        />
-      </div>
+      <RunBar
+        config={normalizeRunConfig(config)}
+        onChange={onConfigChange}
+        running={runningThisCase}
+        busy={busy}
+        canRun={canRun}
+        disabledReason={disabledReason}
+        toolHints={toolHints}
+        onValidate={onValidate}
+        onRun={onRun}
+        onCancel={onCancel}
+      />
       <div className="analysis-results-wrap">
         <ResultsPanel
           run={run}
@@ -98,7 +77,6 @@ export function AnalysisPage({
           stale={stale}
           onCancel={onCancel}
           onNotify={onNotify}
-          onRunAgain={onRunAgain}
           onSaveAssigned={onSaveAssigned}
           onJumpToLine={onJumpToLine}
           onOpenVisual={onOpenVisual}

@@ -29,7 +29,7 @@ async function openCase(page: Page, name: string): Promise<void> {
 
 async function openPage(
   page: Page,
-  pageName: 'visual' | 'text' | 'analysis',
+  pageName: 'visual' | 'simple' | 'text' | 'analysis' | 'timeline',
 ): Promise<void> {
   await page.getByTestId(`page-tab-${pageName}`).click();
   await expect(page.getByTestId(`page-tab-${pageName}`)).toHaveAttribute(
@@ -170,19 +170,69 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.getByTestId('result-metric-utilization')).toContainText('51.84%');
     await expect(page.getByTestId('resources-table').locator('tbody tr')).toHaveCount(1);
 
-    // Visual result presentation: flows and flat sortable tasks.
+    // Visual result presentation: global, processor, transaction tree and flat tasks.
     await expect(page.getByTestId('result-mode-visual')).toHaveAttribute('aria-pressed', 'true');
-    await page.click('[data-testid="result-tab-flows"]');
-    await expect(page.getByTestId('flow-card')).toHaveCount(5);
+    await expect(page.getByTestId('analysis-global')).toBeVisible();
+    await expect(page.getByTestId('analysis-processors')).toBeVisible();
+    await expect(
+      page.locator('[data-testid="analysis-transactions"] .analysis-tree-item'),
+    ).toHaveCount(5);
     await expect(page.getByTestId('tasks-flat-table').locator('tbody tr')).toHaveCount(5);
     await expect(page.getByTestId('tasks-flat-table')).toContainText('servo_control');
     await expect(page.getByTestId('tasks-flat-table')).toContainText('1502.00');
-    const firstFlow = page.getByTestId('flow-card').first();
-    await firstFlow.locator('summary').click();
-    await expect(firstFlow.getByTestId('flow-timing-table')).toBeVisible();
+    // Transactions expand as a tree to their tasks and timing details.
+    await expect(page.getByTestId('analysis-transaction-tasks-0')).toHaveCount(0);
+    await page.getByTestId('analysis-transaction-toggle-0').click();
+    const firstTx = page.getByTestId('analysis-transaction-tasks-0');
+    await expect(firstTx).toBeVisible();
+    await expect(firstTx.getByTestId('transaction-tasks-table-0')).toBeVisible();
+    await firstTx.locator('.analysis-timing-details summary').click();
+    await expect(firstTx.getByTestId('flow-timing-table-0')).toBeVisible();
+    await expect(firstTx.getByTestId('flow-timing-table-0')).toContainText('Deadline');
 
-    await page.click('[data-testid="result-tab-assignment"]');
     await expect(page.getByTestId('assignment-empty')).toContainText('No assignment ran');
+    // Results live in a collapsible, vertically resizable panel.
+    await expect(page.getByTestId('results-panel-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await page.getByTestId('results-panel-toggle').click();
+    await expect(page.getByTestId('results-panel-body')).toHaveCount(0);
+    await page.getByTestId('results-panel-toggle').click();
+    await expect(page.getByTestId('results-panel-body')).toBeVisible();
+    const resultsPanel = page.getByTestId('results-panel');
+    const resultsResizer = page.getByTestId('results-panel-resizer');
+    await expect(resultsResizer).toBeVisible();
+    const panelBefore = await resultsPanel.boundingBox();
+    const resizerBox = await resultsResizer.boundingBox();
+    expect(panelBefore && resizerBox).toBeTruthy();
+    await page.mouse.move(
+      resizerBox!.x + resizerBox!.width / 2,
+      resizerBox!.y + resizerBox!.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      resizerBox!.x + resizerBox!.width / 2,
+      resizerBox!.y + resizerBox!.height / 2 - 40,
+      { steps: 5 },
+    );
+    await page.mouse.up();
+    const panelAfter = await resultsPanel.boundingBox();
+    expect(panelAfter!.height).toBeLessThan(panelBefore!.height - 15);
+    const resizerBack = await resultsResizer.boundingBox();
+    await page.mouse.move(
+      resizerBack!.x + resizerBack!.width / 2,
+      resizerBack!.y + resizerBack!.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      resizerBack!.x + resizerBack!.width / 2,
+      resizerBack!.y + resizerBack!.height / 2 + 300,
+      { steps: 5 },
+    );
+    await page.mouse.up();
+    const panelRestored = await resultsPanel.boundingBox();
+    expect(panelRestored!.height).toBeGreaterThan(panelAfter!.height + 15);
 
     // Text result presentation (raw output and diagnostics).
     await page.click('[data-testid="result-mode-text"]');
@@ -222,7 +272,6 @@ test.describe('MAST-web Eclipse-style workbench', () => {
 
     // Options and validation on the same case.
     await page.click('[data-testid="result-mode-visual"]');
-    await page.click('[data-testid="result-tab-overview"]');
     await ensureConfigVisible(page);
     await page.check('[data-testid="opt-slacks"]');
     await page.click('[data-testid="run-button"]');
@@ -233,8 +282,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await waitForRunToFinish(page);
     await expect(page.getByTestId('result-status-badge')).toContainText('Valid syntax');
     await page.click('[data-testid="result-mode-visual"]');
-    await page.click('[data-testid="result-tab-overview"]');
-    await expect(page.locator('.results-body')).toContainText('The model is valid');
+    await expect(page.getByTestId('result-visual-view')).toContainText('The model is valid');
 
     // Log records events instead of scattering them through the workbench.
     await page.click('[data-testid="dock-tab-log"]');
@@ -305,8 +353,9 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(
       page.getByTestId('problem-row').filter({ hasText: 'Not schedulable' }),
     ).toHaveCount(0);
-    await page.click('[data-testid="result-tab-flows"]');
-    await expect(page.getByTestId('flow-card')).toHaveCount(3);
+    await expect(
+      page.locator('[data-testid="analysis-transactions"] .analysis-tree-item'),
+    ).toHaveCount(3);
     await expect(page.getByTestId('tasks-flat-table').locator('tbody tr')).toHaveCount(3);
 
     // Problems are scoped to the open system: another system's problems are hidden.
@@ -411,7 +460,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
 
     // Every Properties attribute has a compact ? help button with technical
     // info, shown in a portaled tooltip on hover.
-    await page.getByTestId('visual-node-processor-cpu_1').click();
+    await page.getByTestId('visual-node-processor-cpu_1').locator('.visual-node-head').click();
     const processorFields = page.locator(
       '[data-testid="visual-properties"] .visual-field',
     );
@@ -442,7 +491,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.getByTestId('status-save-state')).toContainText('Saved');
 
     // Save becomes the new baseline; later edits are discarded back to it.
-    await page.getByTestId('visual-node-processor-cpu_1').click();
+    await page.getByTestId('visual-node-processor-cpu_1').locator('.visual-node-head').click();
     await page.getByTestId('prop-processor-name').fill('saved_cpu');
     await page.getByTestId('save-visual-button').click();
     await expect(page.getByTestId('save-visual-button')).toBeDisabled();
@@ -450,7 +499,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.getByTestId('status-save-state')).toContainText('Saved');
     await expect(page.getByTestId('visual-node-processor-saved_cpu')).toBeVisible();
 
-    await page.getByTestId('visual-node-processor-saved_cpu').click();
+    await page.getByTestId('visual-node-processor-saved_cpu').locator('.visual-node-head').click();
     await page.getByTestId('prop-processor-name').fill('temporary_cpu');
     await expect(page.getByTestId('save-visual-button')).toBeEnabled();
     await page.getByTestId('discard-visual-button').click();
@@ -494,6 +543,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
       'Simple editor',
       'Text editor',
       'Analysis',
+      'Timeline',
     ]);
     await expect(page.getByTestId('page-tab-visual').locator('rect')).toHaveCount(3);
     // Analysis is styled like the other tabs; only its label text is green.
@@ -715,7 +765,9 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     // Sporadic transactions are outside the simple periodic subset.
     await openCase(page, 'example_5_3_5_4');
     const simpleTab = page.getByTestId('page-tab-simple');
+    const timelineTab = page.getByTestId('page-tab-timeline');
     await expect(simpleTab).toBeDisabled();
+    await expect(timelineTab).toBeDisabled();
     await expect(page.getByTestId('page-tab-visual')).toHaveAttribute(
       'aria-selected',
       'true',
@@ -723,6 +775,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     // Eligible examples open directly in the Simple editor on double-click.
     await openCase(page, 'edf_example');
     await expect(simpleTab).toBeEnabled();
+    await expect(timelineTab).toBeEnabled();
     await expect(simpleTab).toHaveAttribute('aria-selected', 'true');
     await openCase(page, 'single_processor_example');
     await expect(simpleTab).toHaveAttribute('aria-selected', 'true');
@@ -733,12 +786,22 @@ test.describe('MAST-web Eclipse-style workbench', () => {
       'Simple editor unavailable for this system:\n• ',
     );
     expect(simpleUnavailableTitle).toContain('must be Periodic');
+    const timelineUnavailableTitle = await timelineTab.getAttribute('title');
+    expect(timelineUnavailableTitle).toContain(
+      'Timeline unavailable for this system',
+    );
+    expect(timelineUnavailableTitle).toContain('\n• ');
 
     // New empty systems are eligible; adding a task creates the hidden
     // canonical processor/scheduler and opens the task properties.
     await page.click('[data-testid="new-case-button"]');
     await expect(page.getByTestId('status-active-case')).toContainText('system');
     await expect(simpleTab).toBeEnabled();
+    await expect(timelineTab).toBeEnabled();
+    await timelineTab.click();
+    await expect(page.getByTestId('timeline-not-simulated')).toBeVisible();
+    await page.getByTestId('timeline-simulate-button').click();
+    await expect(page.getByTestId('timeline-empty')).toBeVisible();
     await simpleTab.click();
     await expect(page.getByTestId('simple-empty-tasks')).toBeVisible();
     // Right-click empty canvas offers New task / New shared resource.
@@ -775,6 +838,450 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     expect(errors).toEqual([]);
   });
 
+  test('timeline simulates the saved periodic model with views, zoom, tooltips and PNG/PDF export', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+
+    // The Timeline page sits to the right of Analysis with orange label text.
+    await expect(page.getByTestId('page-tab-timeline')).toBeVisible();
+    const timelineTab = page.getByTestId('page-tab-timeline');
+    await expect(timelineTab).toBeEnabled();
+    await expect(timelineTab).toHaveClass(/case-page-tab-timeline/);
+    const timelineTabColor = await timelineTab.evaluate((el) => {
+      const style = getComputedStyle(el);
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--orange)';
+      document.body.appendChild(probe);
+      const orange = getComputedStyle(probe).color;
+      probe.remove();
+      return { color: style.color, orange };
+    });
+    expect(timelineTabColor.color).toBe(timelineTabColor.orange);
+
+    // Create an unsaved edit in the Simple editor; the Timeline must still
+    // simulate the last saved model.
+    await page.getByTestId('page-tab-simple').click();
+    await page.locator('.simple-task-box').nth(0).click();
+    await page.getByTestId('simple-task-wcet').fill('9');
+    await expect(page.getByTestId('simple-dirty-label')).toBeVisible();
+
+    await timelineTab.click();
+    await expect(timelineTab).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('timeline-editor')).toBeVisible();
+    await expect(page.getByTestId('timeline-saved-note')).toBeVisible();
+    // Opening Timeline never simulates automatically; the user must press Simulate.
+    await expect(page.getByTestId('timeline-not-simulated')).toBeVisible();
+    await expect(page.getByTestId('timeline-scroll')).toHaveCount(0);
+    await expect(page.getByTestId('timeline-stats-panel')).toHaveCount(0);
+    await expect(page.getByTestId('timeline-save-button')).toBeDisabled();
+    await expect(page.getByTestId('timeline-toolbar-hint')).toContainText(
+      'Not simulated yet',
+    );
+
+    // Simulate is green and sits at the far right of the main toolbar; the
+    // Processor/Task view selector lives in a second toolbar.
+    const simulateButton = page.getByTestId('timeline-simulate-button');
+    await expect(simulateButton).toHaveClass(/btn-orange/);
+    const toolbarBox = await page.locator('.timeline-toolbar').boundingBox();
+    const simBox = await simulateButton.boundingBox();
+    const saveBox = await page.getByTestId('timeline-save-button').boundingBox();
+    expect(toolbarBox && simBox && saveBox).toBeTruthy();
+    expect(simBox!.x).toBeLessThan(saveBox!.x);
+    expect(simBox!.x - toolbarBox!.x).toBeLessThanOrEqual(12);
+    const viewToolbar = page.locator('.timeline-view-toolbar');
+    await expect(viewToolbar.getByTestId('timeline-view-processor')).toBeVisible();
+    const viewToolbarBox = await viewToolbar.boundingBox();
+    expect(viewToolbarBox).toBeTruthy();
+    expect(viewToolbarBox!.y).toBeGreaterThanOrEqual(
+      toolbarBox!.y + toolbarBox!.height - 1,
+    );
+
+    // The magic wand next to Until sets the task hyperperiod and explains it
+    // in its tooltip.
+    const horizonInput = page.getByTestId('timeline-horizon-input');
+    await expect(horizonInput).toHaveValue('100');
+    const wandButton = page.getByTestId('timeline-hyperperiod-button');
+    await expect(wandButton).toHaveAttribute('title', /hyperperiod/i);
+    await horizonInput.fill('17');
+    await wandButton.click();
+    await expect(horizonInput).toHaveValue('100');
+
+    await simulateButton.click();
+    await expect(page.getByTestId('timeline-not-simulated')).toHaveCount(0);
+    await expect(page.getByTestId('timeline-scroll')).toBeVisible();
+    await expect(page.getByTestId('timeline-toolbar-hint')).toContainText('17 jobs');
+    await expect(page.getByTestId('timeline-view-processor')).toHaveClass(
+      /timeline-view-active/,
+    );
+    // Processor view starts collapsed: only the processor-level lane is shown.
+    const processorToggle = page.getByTestId('timeline-processor-toggle');
+    await expect(processorToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('.timeline-processor-row')).toHaveCount(1);
+    await expect(page.locator('.timeline-task-row')).toHaveCount(0);
+    await expect(page.locator('.timeline-scroll .timeline-arrow-down')).toHaveCount(0);
+    await expect(page.locator('.timeline-scroll .timeline-arrow-up')).toHaveCount(0);
+    await expect(page.locator('.timeline-block').first()).toBeVisible();
+
+    // Tooltip on an execution block shows task and execution details.
+    await page.locator('.timeline-processor-row .timeline-block').first().hover();
+    const tooltip = page.getByTestId('timeline-tooltip');
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText('Task: sensor');
+    await expect(tooltip).toContainText('Execution:');
+    await expect(tooltip).toContainText('WCET 2');
+    await expect(tooltip).not.toContainText('WCET 9');
+    await expect(tooltip).toContainText('Job release: 0');
+    await page.mouse.move(4, 4);
+
+    // Expanding the processor tree reveals individual task timelines with
+    // execution rectangles, releases and deadlines; collapsing hides them.
+    await processorToggle.click();
+    await expect(processorToggle).toHaveAttribute('aria-expanded', 'true');
+    const treeTaskRows = page.locator(
+      '.timeline-processor-children .timeline-task-row',
+    );
+    await expect(treeTaskRows).toHaveCount(3);
+    await expect(treeTaskRows.nth(0)).toContainText('sensor');
+    await expect(treeTaskRows.nth(1)).toContainText('control');
+    await expect(treeTaskRows.nth(2)).toContainText('logging');
+    const treeBlocks = page.locator(
+      '.timeline-processor-children .timeline-block',
+    );
+    await expect(treeBlocks.first()).toBeVisible();
+    await expect(
+      page.locator('.timeline-processor-children .timeline-arrow-down').first(),
+    ).toBeVisible();
+    await expect(
+      page.locator('.timeline-processor-children .timeline-arrow-up').first(),
+    ).toBeVisible();
+    await treeBlocks.first().hover();
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText('Task: sensor');
+    await page.mouse.move(4, 4);
+    await processorToggle.click();
+    await expect(processorToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(treeTaskRows).toHaveCount(0);
+
+    // Horizon control re-simulates up to the requested instant.
+    await expect(horizonInput).toHaveValue('100');
+    await horizonInput.fill('20');
+    await page.getByTestId('timeline-simulate-button').click();
+    await expect(page.locator('.timeline-tick').last()).toHaveText('20');
+    await expect(page.getByTestId('timeline-horizon-error')).toHaveCount(0);
+
+    // Invalid horizon shows a validation message.
+    await horizonInput.fill('0');
+    await page.getByTestId('timeline-simulate-button').click();
+    await expect(page.getByTestId('timeline-horizon-error')).toBeVisible();
+    await horizonInput.fill('20');
+    await page.getByTestId('timeline-simulate-button').click();
+    await expect(page.getByTestId('timeline-horizon-error')).toHaveCount(0);
+
+    // Zoom in and scroll the timeline independently of the page.
+    await expect(page.getByTestId('timeline-zoom-label')).toHaveText('100%');
+    await page.getByTestId('timeline-zoom-in').click();
+    await expect(page.getByTestId('timeline-zoom-label')).toHaveText('125%');
+    await page.getByTestId('timeline-zoom-in').click();
+    await expect(page.getByTestId('timeline-zoom-label')).toHaveText('150%');
+    const scroll = page.getByTestId('timeline-scroll');
+    const scrollMetrics = await scroll.evaluate((el) => {
+      el.scrollLeft = 140;
+      return {
+        scrollLeft: el.scrollLeft,
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      };
+    });
+    expect(scrollMetrics.scrollWidth).toBeGreaterThan(scrollMetrics.clientWidth);
+    expect(scrollMetrics.scrollLeft).toBeGreaterThan(0);
+
+    // Task view shows one lane per task with releases and deadlines.
+    await page.getByTestId('timeline-view-task').click();
+    await expect(page.getByTestId('timeline-view-task')).toHaveClass(
+      /timeline-view-active/,
+    );
+    await expect(page.locator('.timeline-task-row')).toHaveCount(3);
+    await expect(page.locator('.timeline-task-row').nth(0)).toContainText('sensor');
+    await expect(page.locator('.timeline-task-row').nth(1)).toContainText('control');
+    await expect(page.locator('.timeline-task-row').nth(2)).toContainText('logging');
+    await expect(page.locator('.timeline-task-row .timeline-arrow-down').first()).toBeVisible();
+    await expect(page.locator('.timeline-task-row .timeline-arrow-up').first()).toBeVisible();
+    await page.locator('.timeline-task-row .timeline-block').first().hover();
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText('Task:');
+    await page.mouse.move(4, 4);
+
+    // Save the full timeline as PNG.
+    await page.getByTestId('timeline-save-button').click();
+    const exportDialog = page.getByTestId('timeline-export-dialog');
+    await expect(exportDialog).toBeVisible();
+    await expect(page.getByTestId('timeline-export-scope-full')).toBeChecked();
+    await expect(exportDialog).toContainText('Task view');
+    const [pngDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('timeline-export-png').click(),
+    ]);
+    expect(pngDownload.suggestedFilename()).toBe(
+      'single-processor-example-timeline-0-20.png',
+    );
+    const fs = await import('node:fs');
+    const pngBytes = fs.readFileSync((await pngDownload.path())!);
+    expect(pngBytes.subarray(0, 8)).toEqual(
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    );
+    await expect(exportDialog).toHaveCount(0);
+
+    // Save a time range as PDF.
+    await page.getByTestId('timeline-view-processor').click();
+    await page.getByTestId('timeline-save-button').click();
+    await expect(exportDialog).toBeVisible();
+    await page.getByTestId('timeline-export-scope-range').check();
+    await page.getByTestId('timeline-export-from').fill('0');
+    await page.getByTestId('timeline-export-to').fill('10');
+    const [pdfDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('timeline-export-pdf').click(),
+    ]);
+    expect(pdfDownload.suggestedFilename()).toBe(
+      'single-processor-example-timeline-0-10.pdf',
+    );
+    const pdfBytes = fs.readFileSync((await pdfDownload.path())!);
+    expect(pdfBytes.toString('latin1').startsWith('%PDF-1.4')).toBe(true);
+    expect(pdfBytes.toString('latin1')).toContain('%%EOF');
+    await expect(exportDialog).toHaveCount(0);
+
+    // Invalid export ranges stay in the dialog with a visible error.
+    await page.getByTestId('timeline-save-button').click();
+    await page.getByTestId('timeline-export-scope-range').check();
+    await page.getByTestId('timeline-export-from').fill('15');
+    await page.getByTestId('timeline-export-to').fill('10');
+    await page.getByTestId('timeline-export-png').click();
+    await expect(page.getByTestId('timeline-export-error')).toBeVisible();
+    await expect(exportDialog).toBeVisible();
+    await page.getByTestId('timeline-export-close').click();
+    await expect(exportDialog).toHaveCount(0);
+
+    // Switching to another tab and returning keeps the computed timeline.
+    await page.getByTestId('page-tab-analysis').click();
+    await expect(page.getByTestId('page-tab-analysis')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await page.getByTestId('page-tab-timeline').click();
+    await expect(page.getByTestId('timeline-not-simulated')).toHaveCount(0);
+    await expect(page.getByTestId('timeline-scroll')).toBeVisible();
+    await expect(page.getByTestId('timeline-outdated')).toHaveCount(0);
+
+    // Saving a changed system keeps the old timeline visible but marks it
+    // outdated; Simulate refreshes it and clears the warning.
+    await page.getByTestId('page-tab-simple').click();
+    await page.locator('.simple-task-box').nth(0).click();
+    await page.getByTestId('simple-task-wcet').fill('3');
+    await page.getByTestId('save-simple-button').click();
+    await page.getByTestId('page-tab-timeline').click();
+    await expect(page.getByTestId('timeline-not-simulated')).toHaveCount(0);
+    await expect(page.getByTestId('timeline-scroll')).toBeVisible();
+    await expect(page.getByTestId('timeline-outdated')).toContainText(
+      'The saved system has changed since this timeline was computed',
+    );
+    await expect(page.getByTestId('timeline-toolbar-hint')).toContainText(
+      'Outdated',
+    );
+    await page.getByTestId('timeline-simulate-button').click();
+    await expect(page.getByTestId('timeline-outdated')).toHaveCount(0);
+    await expect(page.getByTestId('timeline-toolbar-hint')).not.toContainText(
+      'Outdated',
+    );
+
+    expect(errors).toEqual([]);
+  });
+
+  test('timeline statistics panel shows processor, transaction and task jobs with worst observed response and MAST WCRT', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await page.getByTestId('page-tab-timeline').click();
+    await expect(page.getByTestId('timeline-not-simulated')).toBeVisible();
+    await page.getByTestId('timeline-simulate-button').click();
+    await expect(page.getByTestId('timeline-scroll')).toBeVisible();
+
+    const statsPanel = page.getByTestId('timeline-stats-panel');
+    await expect(statsPanel).toBeVisible();
+    // Statistics panel starts collapsed with summary badges in its header.
+    const statsToggle = page.getByTestId('timeline-stats-toggle');
+    await expect(statsToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('timeline-stats-body')).toHaveCount(0);
+    await expect(statsToggle).toContainText('50.0% busy');
+    await expect(statsToggle).toContainText('17 jobs');
+    const statsBox = await statsPanel.boundingBox();
+    const scrollBox = await page.getByTestId('timeline-scroll').boundingBox();
+    const dockBox = await page.locator('.bottom-dock').boundingBox();
+    expect(statsBox && scrollBox && dockBox).toBeTruthy();
+    // The collapsible statistics panel sits below the timeline and above the dock.
+    expect(statsBox!.y).toBeGreaterThan(scrollBox!.y);
+    expect(statsBox!.y + statsBox!.height).toBeLessThanOrEqual(dockBox!.y + 1);
+
+    // Expanding it reveals the resizable vertical splitter at its top edge.
+    await statsToggle.click();
+    await expect(statsToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('timeline-stats-body')).toBeVisible();
+    const statsResizer = page.getByTestId('timeline-stats-resizer');
+    await expect(statsResizer).toBeVisible();
+    const beforeResize = await statsPanel.boundingBox();
+    const resizerBox = await statsResizer.boundingBox();
+    expect(beforeResize && resizerBox).toBeTruthy();
+    await page.mouse.move(
+      resizerBox!.x + resizerBox!.width / 2,
+      resizerBox!.y + resizerBox!.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      resizerBox!.x + resizerBox!.width / 2,
+      resizerBox!.y + resizerBox!.height / 2 + 30,
+      { steps: 5 },
+    );
+    await page.mouse.up();
+    const shrunkResize = await statsPanel.boundingBox();
+    expect(shrunkResize!.height).toBeLessThan(beforeResize!.height - 10);
+    const resizerAfter = await statsResizer.boundingBox();
+    await page.mouse.move(
+      resizerAfter!.x + resizerAfter!.width / 2,
+      resizerAfter!.y + resizerAfter!.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      resizerAfter!.x + resizerAfter!.width / 2,
+      resizerAfter!.y + resizerAfter!.height / 2 - 200,
+      { steps: 5 },
+    );
+    await page.mouse.up();
+    const restoredResize = await statsPanel.boundingBox();
+    expect(restoredResize!.height).toBeGreaterThan(shrunkResize!.height + 10);
+
+    await expect(page.getByTestId('timeline-proc-utilization')).toHaveText('50.0%');
+    await expect(page.getByTestId('timeline-proc-jobs')).toHaveText('17');
+    await expect(page.getByTestId('timeline-proc-worst')).toContainText('13');
+    await expect(statsToggle).toContainText('50.0% busy');
+    await expect(statsToggle).toContainText('17 jobs');
+
+    // All three sections use the same full-width row/column format; each
+    // processor has a results row, and transactions expand to their jobs.
+    await expect(page.getByTestId('timeline-stats-processor')).toContainText(
+      'By processor',
+    );
+    await expect(page.getByTestId('timeline-processor-stats-row')).toContainText(
+      '50.0%',
+    );
+    const transactionSection = page.getByTestId('timeline-stats-transactions');
+    await expect(transactionSection).toContainText('By transaction');
+    const transactionRows = transactionSection.locator('.timeline-stats-tree-item');
+    await expect(transactionRows).toHaveCount(3);
+    await expect(transactionRows.nth(0)).toContainText('sensor');
+    await expect(transactionRows.nth(1)).toContainText('control');
+    await expect(transactionRows.nth(2)).toContainText('logging');
+    await expect(transactionRows.nth(2)).toContainText('★ 13');
+    await expect(transactionRows.nth(2)).toContainText('1 task · end-to-end');
+    await expect(page.getByTestId('timeline-transaction-stats-jobs-2')).toHaveCount(0);
+    await page.getByTestId('timeline-transaction-stats-toggle-2').click();
+    await expect(
+      page.getByTestId('timeline-transaction-stats-toggle-2'),
+    ).toHaveAttribute('aria-expanded', 'true');
+    const transactionJobs = page.getByTestId('timeline-transaction-stats-jobs-2');
+    await expect(transactionJobs).toBeVisible();
+    await expect(transactionJobs.locator('tbody tr')).toHaveCount(2);
+    await expect(
+      page.getByTestId('timeline-transaction-job-row-2-1').locator('.timeline-worst-badge'),
+    ).toContainText('worst observed');
+    await expect(
+      page.getByTestId('timeline-transaction-job-row-2-2'),
+    ).toContainText('7');
+    await page.getByTestId('timeline-transaction-stats-toggle-2').click();
+    await expect(page.getByTestId('timeline-transaction-stats-jobs-2')).toHaveCount(0);
+
+    // Without an analysis result, the panel explains how to get WCRT and links
+    // to launch the analysis.
+    const analysisBar = page.getByTestId('timeline-stats-analysis');
+    await expect(analysisBar).toContainText('No MAST analysis result yet');
+    await expect(page.getByTestId('timeline-run-analysis-button')).toBeVisible();
+    await expect(page.getByTestId('timeline-task-wcrt-0')).toContainText('—');
+    await expect(page.getByTestId('timeline-task-wcrt-2')).toContainText('—');
+
+    // Task tree rows expand to show every simulated job with the worst observed
+    // response time marked.
+    await expect(
+      page.locator('[data-testid="timeline-stats-tasks"] .timeline-stats-tree-item'),
+    ).toHaveCount(3);
+    await expect(page.getByTestId('timeline-task-stats-jobs-2')).toHaveCount(0);
+    await page.getByTestId('timeline-task-stats-toggle-2').click();
+    await expect(page.getByTestId('timeline-task-stats-toggle-2')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    const jobsPanel = page.getByTestId('timeline-task-stats-jobs-2');
+    await expect(jobsPanel).toBeVisible();
+    const jobRows = jobsPanel.locator('tbody tr');
+    await expect(jobRows).toHaveCount(2);
+    const worstJob = page.getByTestId('timeline-job-row-2-1');
+    await expect(worstJob).toContainText('0');
+    await expect(worstJob).toContainText('50');
+    await expect(worstJob).toContainText('13');
+    await expect(worstJob.locator('[data-worst="true"]')).toHaveCount(1);
+    await expect(worstJob.locator('.timeline-worst-badge')).toContainText(
+      'worst observed',
+    );
+    const secondJob = page.getByTestId('timeline-job-row-2-2');
+    await expect(secondJob).toContainText('50');
+    await expect(secondJob).toContainText('7');
+    await expect(secondJob.locator('[data-worst="true"]')).toHaveCount(0);
+    await page.getByTestId('timeline-task-stats-toggle-2').click();
+    await expect(page.getByTestId('timeline-task-stats-jobs-2')).toHaveCount(0);
+
+    // Collapsing and reopening the whole statistics panel.
+    await statsToggle.click();
+    await expect(statsToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('timeline-stats-body')).toHaveCount(0);
+    await statsToggle.click();
+    await expect(page.getByTestId('timeline-stats-body')).toBeVisible();
+
+    // Launch analysis from the panel, return to Timeline and verify WCRT values.
+    await page.getByTestId('timeline-run-analysis-button').click();
+    await expect(page.getByTestId('page-tab-analysis')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await waitForRunToFinish(page);
+    await page.getByTestId('page-tab-timeline').click();
+    // The computed timeline survives switching tabs; it does not need to be
+    // simulated again when the saved system has not changed.
+    await expect(page.getByTestId('timeline-not-simulated')).toHaveCount(0);
+    await expect(page.getByTestId('timeline-scroll')).toBeVisible();
+    await expect(page.getByTestId('timeline-outdated')).toHaveCount(0);
+    await page.getByTestId('timeline-stats-toggle').click();
+    await expect(page.getByTestId('timeline-stats-analysis')).toContainText(
+      'MAST WCRT from default analysis',
+    );
+    await expect(page.getByTestId('timeline-task-wcrt-0')).toContainText('2.000');
+    await expect(page.getByTestId('timeline-task-wcrt-1')).toContainText('6.000');
+    await expect(page.getByTestId('timeline-task-wcrt-2')).toContainText('13.000');
+    await expect(page.getByTestId('timeline-transaction-wcrt-0')).toContainText('2.000');
+    await expect(page.getByTestId('timeline-transaction-wcrt-1')).toContainText('6.000');
+    await expect(page.getByTestId('timeline-transaction-wcrt-2')).toContainText('13.000');
+    const openAnalysis = page.getByTestId('timeline-open-analysis-button');
+    await expect(openAnalysis).toBeVisible();
+    await openAnalysis.click();
+    await expect(page.getByTestId('page-tab-analysis')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+
+    expect(errors).toEqual([]);
+  });
+
   test('graphical visual editor, pages, properties, RM/EDF and unified text Save', async ({
     page,
   }) => {
@@ -786,8 +1293,10 @@ test.describe('MAST-web Eclipse-style workbench', () => {
       'single_processor_example',
     );
     await expect(page.getByTestId('visual-node-processor-cpu_1')).toBeVisible();
-    await expect(page.getByTestId('visual-node-scheduler-sched_cpu_1')).toBeVisible();
-    await expect(page.locator('.visual-link path')).toHaveCount(1);
+    const processorContainer = page.getByTestId('visual-node-processor-cpu_1');
+    await expect(processorContainer.getByTestId('visual-node-scheduler-sched_cpu_1')).toBeVisible();
+    await expect(processorContainer.locator('.scheduler-member-box')).toHaveCount(1);
+    await expect(page.locator('.visual-link path')).toHaveCount(0);
 
     // The generated-text footer under the canvas is gone; generated text is
     // checked on the Text page, whose toolbar now hosts Copy/Download.
@@ -818,7 +1327,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await openPage(page, 'visual');
 
     // Drag a node and check inline validation appears in Problems, disabling Run.
-    await page.getByTestId('visual-node-processor-cpu_1').click();
+    await page.getByTestId('visual-node-processor-cpu_1').locator('.visual-node-head').click();
     const processorNode = page.getByTestId('visual-node-processor-cpu_1');
     const boxBefore = await processorNode.boundingBox();
     expect(boxBefore).toBeTruthy();
@@ -858,7 +1367,12 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     );
     await expect(schedulerCard).toContainText('Primary_Scheduler');
     await expect(schedulerCard).toContainText('Fixed priority');
-    await schedulerCard.click();
+    // Servers are rendered as boxes inside their scheduler container.
+    await expect(schedulerCard.locator('.server-member-box')).toHaveCount(3);
+    await expect(
+      schedulerCard.getByTestId('visual-node-server-sensor_server'),
+    ).toBeVisible();
+    await schedulerCard.locator('.visual-node-head').click();
     await expect(page.getByTestId('prop-scheduler-name')).toHaveValue(
       'sched_cpu_1',
     );
@@ -1047,6 +1561,34 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     await expect(page.getByTestId('prop-operation-execution')).toHaveValue(
       '1080.0',
     );
+    expect(errors).toEqual([]);
+  });
+
+  test('Composite operations are rendered as containers with member boxes', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openCase(page, 'example_5_2_4_1');
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-operations"]');
+
+    const container = page.getByTestId('visual-node-operation-a2');
+    await expect(container).toBeVisible();
+    await expect(container).toContainText('Composite operation');
+    await expect(container).toContainText('5 members');
+    for (const member of ['a2.1', 'a2.2', 'a2.3', 'a2.4', 'a2.5']) {
+      await expect(page.getByTestId(`op-member-a2-${member}`)).toBeVisible();
+    }
+    // Composite members are nested inside the container, not duplicated at top level.
+    await expect(page.getByTestId('visual-node-operation-a2.1')).toHaveCount(0);
+    await expect(page.getByTestId('visual-node-operation-a1')).toBeVisible();
+
+    await page.getByTestId('op-member-a2-a2.2').click();
+    await expect(page.getByTestId('prop-operation-name')).toHaveValue('a2.2');
+    await container.locator('.visual-node-head').click();
+    await expect(page.getByTestId('prop-operation-name')).toHaveValue('a2');
     expect(errors).toEqual([]);
   });
 
@@ -1568,11 +2110,18 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     const bottomDock = page.locator('.bottom-dock');
     const statusProblems = page.getByTestId('status-problems');
     const statusLog = page.getByTestId('status-log');
+    // The bottom dock starts collapsed when the application opens.
+    await expect(bottomDock).toHaveClass(/collapsed/);
+    await expect(statusProblems).toHaveAttribute('aria-expanded', 'false');
+    await expect(statusLog).toHaveAttribute('aria-expanded', 'false');
+    // Clicking Problems while collapsed opens it on Problems.
+    await statusProblems.click();
     await expect(bottomDock).toHaveClass(/open/);
     await expect(page.getByTestId('dock-tab-problems')).toHaveAttribute(
       'aria-selected',
       'true',
     );
+    await expect(statusProblems).toHaveAttribute('aria-expanded', 'true');
     // Clicking the already-open Problems tab collapses it.
     await statusProblems.click();
     await expect(bottomDock).toHaveClass(/collapsed/);
@@ -1687,7 +2236,7 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     await openCase(page, 'example_5_3_5_2');
     await openPage(page, 'visual');
     await page.click('[data-testid="visual-tab-resources"]');
-    await page.getByTestId('visual-node-processor-CPU_1').click();
+    await page.getByTestId('visual-node-processor-CPU_1').locator('.visual-node-head').click();
     await page.getByTestId('prop-processor-name').fill('CPU_Main');
     await openPage(page, 'text');
     const renamedText = await editorText(page);
@@ -1723,7 +2272,7 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await expect(page.locator('.visual-readonly-banner')).toBeVisible();
     await expect(page.getByTestId('add-processor-button')).toBeDisabled();
     await expect(page.getByTestId('visual-node-processor-cpu')).toBeVisible();
-    await page.getByTestId('visual-node-processor-cpu').click();
+    await page.getByTestId('visual-node-processor-cpu').locator('.visual-node-head').click();
     await expect(page.getByTestId('prop-processor-name')).toBeDisabled();
     await expect(page.getByTestId('prop-delete-button')).toBeDisabled();
 
@@ -1738,7 +2287,7 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     expect(errors).toEqual([]);
   });
 
-  test('analysis config stays open, flow cards show transaction/deadline and results link to Visual', async ({
+  test('analysis toolbar order, transaction tree and results link to Visual', async ({
     page,
   }) => {
     const errors = trackErrors(page);
@@ -1767,15 +2316,76 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     const validateBox = await page.getByTestId('validate-button').boundingBox();
     const runBox = await page.getByTestId('run-button').boundingBox();
     expect(validateBox && runBox).toBeTruthy();
-    expect(validateBox!.x + validateBox!.width).toBeLessThanOrEqual(runBox!.x);
+    // Run analysis is first, Validate second, followed by a separator and the
+    // compact analysis options in the requested order.
+    expect(runBox!.x + runBox!.width).toBeLessThanOrEqual(validateBox!.x);
     await expect(page.getByTestId('run-button')).toHaveClass(/btn-success/);
     const runBg = await page
       .getByTestId('run-button')
       .evaluate((el) => getComputedStyle(el).backgroundColor);
     expect(runBg).not.toBe('rgba(0, 0, 0, 0)');
+    const toolbarOrder = await page
+      .locator('.analysis-toolbar [data-testid]')
+      .evaluateAll((els) =>
+        els
+          .map((el) => el.getAttribute('data-testid'))
+          .filter((id) =>
+            [
+              'run-button',
+              'validate-button',
+              'tool-select',
+              'technique-select',
+              'opt-ceilings',
+              'opt-slacks',
+              'advanced-options-button',
+            ].includes(id ?? ''),
+          ),
+      );
+    expect(toolbarOrder).toEqual([
+      'run-button',
+      'validate-button',
+      'tool-select',
+      'technique-select',
+      'opt-ceilings',
+      'opt-slacks',
+      'advanced-options-button',
+    ]);
+    await expect(page.getByTestId('opt-assign')).toHaveCount(0);
+    await expect(page.getByTestId('opt-verbose')).toHaveCount(0);
+    await expect(page.getByTestId('advanced-options-panel')).toHaveCount(0);
 
-    // Assignment technique combo is always visible (disabled when assignment
-    // is off) and aligned at the same height as the Analysis tool combo.
+    // Advanced options button opens a popover with verbose and timeout.
+    const advancedButton = page.getByTestId('advanced-options-button');
+    await advancedButton.click();
+    const advancedPanel = page.getByTestId('advanced-options-panel');
+    await expect(advancedPanel).toBeVisible();
+    await expect(page.getByTestId('opt-verbose')).not.toBeChecked();
+    const timeoutSelect = page.getByTestId('timeout-select');
+    await expect(timeoutSelect).toHaveValue('30000');
+    await expect(timeoutSelect.locator('option')).toHaveCount(5);
+    await expect(timeoutSelect.locator('option[value="0"]')).toHaveText(
+      'No timeout',
+    );
+    await page.check('[data-testid="opt-verbose"]');
+    await expect(page.getByTestId('opt-verbose')).toBeChecked();
+    await page.uncheck('[data-testid="opt-verbose"]');
+    await page.selectOption('[data-testid="timeout-select"]', '0');
+    await expect(timeoutSelect).toHaveValue('0');
+    // No timeout is selectable and runs to completion when the analysis finishes.
+    await page.click('[data-testid="run-button"]');
+    await waitForRunToFinish(page);
+    await expect(page.getByTestId('result-status-badge')).toContainText(
+      'Schedulable',
+    );
+    await expect(advancedPanel).toHaveCount(0);
+    await advancedButton.click();
+    await page.selectOption('[data-testid="timeout-select"]', '30000');
+    await expect(timeoutSelect).toHaveValue('30000');
+    await page.keyboard.press('Escape');
+    await expect(advancedPanel).toHaveCount(0);
+
+    // The assignment technique combo includes No assignment and is always
+    // visible next to the Analysis tool combo.
     const toolSelect = page.getByTestId('tool-select');
     const techniqueSelect = page.getByTestId('technique-select');
     await expect(toolSelect).toBeVisible();
@@ -1784,26 +2394,29 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await expect(toolSelect).toHaveValue('offset_based_slanted');
     await page.selectOption('[data-testid="tool-select"]', 'default');
     await expect(techniqueSelect).toBeVisible();
-    await expect(techniqueSelect).toBeDisabled();
+    await expect(techniqueSelect).toBeEnabled();
+    await expect(techniqueSelect).toHaveValue('none');
+    await expect(techniqueSelect.locator('option')).toHaveCount(11);
+    await expect(
+      techniqueSelect.locator('option[value="none"]'),
+    ).toHaveText('No assignment');
+    await expect(
+      techniqueSelect.locator('option[value="default"]'),
+    ).toHaveText('Automatic assignment');
     const toolBox = await toolSelect.boundingBox();
     const techniqueBox = await techniqueSelect.boundingBox();
-    expect(toolBox).toBeTruthy();
-    expect(techniqueBox).toBeTruthy();
-    expect(Math.abs(toolBox!.y - techniqueBox!.y)).toBeLessThanOrEqual(2);
-    const checkboxBox = await page.getByTestId('opt-assign').boundingBox();
-    expect(checkboxBox).toBeTruthy();
-    expect(checkboxBox!.y).toBeLessThan(techniqueBox!.y);
+    expect(toolBox && techniqueBox).toBeTruthy();
+    expect(Math.abs(toolBox!.y - techniqueBox!.y)).toBeLessThanOrEqual(3);
+    expect(toolBox!.x + toolBox!.width).toBeLessThanOrEqual(techniqueBox!.x);
 
-    // The assignment help text lives in a hover/focus tooltip next to the checkbox.
+    // The assignment help text lives in a hover/focus tooltip next to the combo.
     const assignHelpButton = page.getByTestId('assign-help-button');
     const assignTooltip = page.getByTestId('assign-help-tooltip');
-    const assignLabelBox = await page
-      .locator('.assign-inline-check')
-      .boundingBox();
     const helpButtonBox = await assignHelpButton.boundingBox();
-    expect(assignLabelBox).toBeTruthy();
     expect(helpButtonBox).toBeTruthy();
-    expect(helpButtonBox!.x - (assignLabelBox!.x + assignLabelBox!.width)).toBeLessThanOrEqual(8);
+    expect(
+      helpButtonBox!.x - (techniqueBox!.x + techniqueBox!.width),
+    ).toBeLessThanOrEqual(8);
     await expect(assignHelpButton).toBeVisible();
     await expect(assignTooltip).not.toBeVisible();
     await assignHelpButton.hover();
@@ -1838,31 +2451,27 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await expect(ceilingsTooltip).toContainText('priority ceiling');
     await expect(ceilingsTooltip).toContainText('SRP');
 
-    // Tool and assignment technique descriptions share the same hint style.
-    await page.check('[data-testid="opt-assign"]');
-    await expect(techniqueSelect).toBeEnabled();
-    await expect(page.getByTestId('tool-description')).toHaveClass(/field-hint/);
-    await expect(page.getByTestId('technique-description')).toHaveClass(
-      /field-hint/,
-    );
-    await expect(page.locator('.tool-description-box')).toHaveCount(0);
-    await page.uncheck('[data-testid="opt-assign"]');
-    await expect(techniqueSelect).toBeDisabled();
+    // Selecting a technique enables assignment and locks ceilings on; No
+    // assignment turns assignment off again. The informational bar stays gone.
+    await expect(page.locator('.analysis-info-line')).toHaveCount(0);
+    await expect(page.getByTestId('tool-description')).toHaveCount(0);
+    await expect(page.getByTestId('cli-preview')).toHaveCount(0);
+    await page.selectOption('[data-testid="technique-select"]', 'annealing');
+    await expect(techniqueSelect).toHaveValue('annealing');
+    await expect(page.getByTestId('opt-ceilings')).toBeChecked();
+    await expect(page.getByTestId('opt-ceilings')).toBeDisabled();
+    await expect(page.getByTestId('technique-description')).toHaveCount(0);
+    await page.selectOption('[data-testid="technique-select"]', 'none');
+    await expect(techniqueSelect).toHaveValue('none');
+    await expect(page.getByTestId('opt-ceilings')).toBeEnabled();
+    await page.uncheck('[data-testid="opt-ceilings"]');
     await page.selectOption('[data-testid="tool-select"]', 'default');
 
     // Configuration remains visible after Run analysis and after Validate.
     await page.click('[data-testid="run-button"]');
     await waitForRunToFinish(page);
     await expect(page.getByTestId('runbar-details')).toBeVisible();
-    const tabsOverflow = await page.locator('.result-view-tabs').evaluate((el) => ({
-      scrollHeight: el.scrollHeight,
-      clientHeight: el.clientHeight,
-      overflowY: getComputedStyle(el).overflowY,
-    }));
-    expect(tabsOverflow.scrollHeight).toBeLessThanOrEqual(
-      tabsOverflow.clientHeight + 1,
-    );
-    expect(tabsOverflow.overflowY).toBe('hidden');
+    await expect(page.getByTestId('results-panel-body')).toBeVisible();
     await page.click('[data-testid="validate-button"]');
     await waitForRunToFinish(page);
     await expect(page.getByTestId('runbar-details')).toBeVisible();
@@ -1870,17 +2479,31 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await waitForRunToFinish(page);
     await expect(page.getByTestId('runbar-details')).toBeVisible();
 
-    // Transactions & Tasks identifies each card as a transaction and shows the deadline.
-    await expect(page.getByTestId('result-tab-flows')).toContainText(
-      'Transactions & Tasks',
+    // The transaction tree row shows the transaction and deadline; expanding
+    // reveals its tasks and timing details.
+    await expect(page.getByTestId('analysis-transactions')).toContainText(
+      'By transaction',
     );
-    await page.click('[data-testid="result-tab-flows"]');
-    const firstFlow = page.getByTestId('flow-card').first();
-    await expect(firstFlow).toContainText('Transaction');
-    await expect(firstFlow.getByTestId('flow-timing-table')).toContainText(
+    const firstTxRow = page.getByTestId('analysis-transaction-row-0');
+    await expect(firstTxRow).toContainText('sensor');
+    await expect(firstTxRow).toContainText('10.00');
+    await expect(
+      page.getByTestId('analysis-transactions'),
+    ).toContainText('Response / deadline');
+    await expect(firstTxRow.locator('.ratio-cell')).toBeVisible();
+    await page.getByTestId('analysis-transaction-toggle-0').click();
+    const firstTxExpanded = page.getByTestId('analysis-transaction-tasks-0');
+    await expect(firstTxExpanded).toBeVisible();
+    await expect(
+      firstTxExpanded.getByTestId('transaction-tasks-table-0'),
+    ).toContainText('sensor_op');
+    await firstTxExpanded.locator('.analysis-timing-details summary').click();
+    await expect(firstTxExpanded.getByTestId('flow-timing-table-0')).toContainText(
       'Deadline',
     );
-    await expect(firstFlow.getByTestId('flow-timing-table')).toContainText('10');
+    await expect(firstTxExpanded.getByTestId('flow-timing-table-0')).toContainText(
+      '10',
+    );
 
     // Clicking a result element opens the Visual editor on its notebook page
     // and selects the matching object.
@@ -1906,22 +2529,22 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
       'true',
     );
 
-    // Processor link from Overview -> Resources.
+    // Processor link from By processor -> Resources.
     await openPage(page, 'analysis');
-    await page.click('[data-testid="result-tab-overview"]');
-    await page.getByTestId('entity-link-processor-cpu_1').click();
+    await page
+      .getByTestId('resources-table')
+      .getByTestId('entity-link-processor-cpu_1')
+      .click();
     await expect(page.getByTestId('visual-tab-resources')).toHaveAttribute(
       'aria-selected',
       'true',
     );
     await expect(page.getByTestId('prop-processor-name')).toHaveValue('cpu_1');
 
-    // Transaction link from Flows & Tasks -> Transactions.
+    // Transaction link from the transaction tree -> Transactions.
     await openPage(page, 'analysis');
-    await page.click('[data-testid="result-tab-flows"]');
     await page
-      .getByTestId('flow-card')
-      .first()
+      .getByTestId('analysis-transaction-row-0')
       .getByTestId('entity-link-transaction-sensor')
       .click();
     await expect(page.getByTestId('visual-tab-transactions')).toHaveAttribute(
@@ -1934,7 +2557,6 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
 
     // Server link from the flat tasks table -> Servers.
     await openPage(page, 'analysis');
-    await page.click('[data-testid="result-tab-flows"]');
     await page
       .getByTestId('tasks-flat-table')
       .getByTestId('entity-link-server-sensor_server')
@@ -1976,6 +2598,7 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     );
     await expect(page.getByTestId('editor-empty')).toBeVisible();
     await expect(page.getByTestId('editor-tab')).toHaveCount(0);
+    await expect(page.locator('.bottom-dock')).toHaveClass(/collapsed/);
     await page.click('[data-testid="dock-tab-history"]');
     await expect(page.getByTestId('history-empty')).toBeVisible();
     await page.click('[data-testid="dock-tab-log"]');
@@ -2153,30 +2776,44 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await openCase(page, 'caseva_example');
     await openPage(page, 'analysis');
     await ensureConfigVisible(page);
-    await expect(page.getByTestId('run-summary')).toContainText('Tool');
+    await expect(page.locator('.analysis-info-line')).toHaveCount(0);
     await page.selectOption('[data-testid="tool-select"]', 'holistic');
-    await page.check('[data-testid="opt-assign"]');
+    await page.selectOption('[data-testid="technique-select"]', 'annealing');
     await expect(page.getByTestId('opt-ceilings')).toBeChecked();
     await expect(page.getByTestId('opt-ceilings')).toBeDisabled();
-    await page.selectOption('[data-testid="technique-select"]', 'annealing');
-    await page.getByTestId('run-advanced').locator('summary').click();
-    await expect(page.getByTestId('cli-preview')).toContainText(
-      'mast_analysis holistic -c -p -t annealing -d assigned_model.txt model.txt',
-    );
+    await page.getByTestId('advanced-options-button').click();
     await page.selectOption('[data-testid="timeout-select"]', '60000');
+    await page.keyboard.press('Escape');
     await page.check('[data-testid="opt-slacks"]');
-    await expect(page.getByTestId('cli-preview')).toContainText(
-      'mast_analysis holistic -c -s -p -t annealing -d assigned_model.txt model.txt',
-    );
     await page.click('[data-testid="run-button"]');
     await waitForRunToFinish(page);
 
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
+    const verdictCard = page.getByTestId('result-verdict');
+    await expect(verdictCard).toContainText('Date:');
+    await expect(verdictCard).toContainText('Duration:');
+    await expect(verdictCard).toContainText('Analysis: holistic');
+    await expect(verdictCard).toContainText('Flags: Ceilings, Slack');
+    await expect(verdictCard).toContainText('Assignment: Simulated annealing');
+    await expect(verdictCard).not.toContainText('-s');
     await expect(page.getByTestId('result-metric-assignment')).toContainText('Parameters changed');
-    await page.click('[data-testid="result-tab-assignment"]');
-    await expect(page.getByTestId('assigned-params-table').locator('tbody tr')).toHaveCount(5);
     await expect(page.getByTestId('assignment-changed')).toBeVisible();
-    await expect(page.getByTestId('assignment-diff-table').locator('.diff-changed-row').first()).toBeVisible();
+    // Assignment before/after parameters are integrated into the task tables.
+    const flatTasksWithAssignment = page.getByTestId('tasks-flat-table');
+    await expect(flatTasksWithAssignment.locator('tbody tr')).toHaveCount(5);
+    await expect(flatTasksWithAssignment.locator('thead')).toContainText('Before');
+    await expect(flatTasksWithAssignment.locator('thead')).toContainText('After');
+    await expect(flatTasksWithAssignment.locator('.diff-changed').first()).toBeVisible();
+    await expect(page.getByTestId('analysis-transactions')).not.toContainText(
+      'Assignment',
+    );
+    await page.getByTestId('analysis-transaction-toggle-0').click();
+    await expect(
+      page
+        .getByTestId('transaction-tasks-table-0')
+        .locator('.diff-changed')
+        .first(),
+    ).toBeVisible();
 
     const [download] = await Promise.all([
       page.waitForEvent('download'),
@@ -2206,7 +2843,6 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await openPage(page, 'analysis');
     await ensureConfigVisible(page);
     await page.selectOption('[data-testid="tool-select"]', 'holistic');
-    await page.check('[data-testid="opt-assign"]');
     await page.selectOption('[data-testid="technique-select"]', 'annealing');
     await page.click('[data-testid="run-button"]');
     await waitForRunToFinish(page);
@@ -2214,7 +2850,6 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await expect(page.getByTestId('overview-assignment-no-change')).toContainText(
       'No parameters changed',
     );
-    await page.click('[data-testid="result-tab-assignment"]');
     await expect(page.getByTestId('assignment-no-change')).toContainText(
       'No parameters changed',
     );
@@ -2338,7 +2973,7 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     expect(errors).toEqual([]);
   });
 
-  test('stale results label after model/config changes and Run again', async ({
+  test('stale results label after model/config changes sits beside status without Run again', async ({
     page,
   }) => {
     const errors = trackErrors(page);
@@ -2363,8 +2998,16 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
       'Results from an earlier version',
     );
     await expect(page.getByTestId('result-verdict')).toBeVisible();
+    // Stale marker sits to the right of the verdict badge; Run again and the
+    // transaction/worst-response summary are gone.
+    const statusBox = await page.getByTestId('result-status-badge').boundingBox();
+    const staleBox = await page.getByTestId('results-stale-banner').boundingBox();
+    expect(statusBox && staleBox).toBeTruthy();
+    expect(staleBox!.x).toBeGreaterThan(statusBox!.x + statusBox!.width);
+    await expect(page.getByTestId('rerun-button')).toHaveCount(0);
+    await expect(page.locator('.results-panel-summary')).toHaveCount(0);
 
-    await page.click('[data-testid="rerun-button"]');
+    await page.click('[data-testid="run-button"]');
     await waitForRunToFinish(page);
     await expect(page.getByTestId('results-stale-banner')).toHaveCount(0);
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
@@ -2634,8 +3277,10 @@ test.describe('Responsive design', () => {
     await expect(page.getByTestId('result-verdict')).toContainText('Schedulable');
     await expect(page.getByTestId('result-metric-utilization')).toContainText('51.84%');
 
-    await page.click('[data-testid="result-tab-flows"]');
-    await expect(page.getByTestId('flow-card').first()).toBeVisible();
+    await expect(page.getByTestId('analysis-transactions')).toBeVisible();
+    await expect(
+      page.locator('[data-testid="analysis-transactions"] .analysis-tree-item').first(),
+    ).toBeVisible();
     const overflowAfter = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
     );

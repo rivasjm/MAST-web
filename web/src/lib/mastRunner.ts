@@ -25,7 +25,7 @@ export interface RunnerRequest {
 interface PendingRun {
   id: number;
   resolve: (result: RawRunResult) => void;
-  timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout> | null;
   startedAt: number;
 }
 
@@ -48,7 +48,7 @@ export class MastRunner {
       if (!data || data.type !== 'result') return;
       const pending = this.pending;
       if (!pending || pending.id !== data.id) return;
-      window.clearTimeout(pending.timer);
+      if (pending.timer !== null) window.clearTimeout(pending.timer);
       this.pending = null;
       pending.resolve({
         exitCode: data.exitCode,
@@ -64,7 +64,7 @@ export class MastRunner {
       const pending = this.pending;
       if (!pending) return;
       event.preventDefault?.();
-      window.clearTimeout(pending.timer);
+      if (pending.timer !== null) window.clearTimeout(pending.timer);
       this.pending = null;
       this.destroyWorker();
       pending.resolve({
@@ -99,22 +99,25 @@ export class MastRunner {
     const startedAt = performance.now();
 
     return new Promise<RawRunResult>((resolve) => {
-      const timer = setTimeout(() => {
-        if (!this.pending || this.pending.id !== id) return;
-        const pending = this.pending;
-        this.pending = null;
-        this.destroyWorker();
-        resolve({
-          exitCode: null,
-          stdout: '',
-          stderr: '',
-          durationMs: performance.now() - pending.startedAt,
-          error: `The run exceeded the ${Math.round(
-            request.timeoutMs / 1000,
-          )} s limit and the engine was stopped. Try a longer timeout or a lighter tool.`,
-          failure: 'timeout',
-        });
-      }, request.timeoutMs);
+      const timer =
+        request.timeoutMs > 0
+          ? setTimeout(() => {
+              if (!this.pending || this.pending.id !== id) return;
+              const pending = this.pending;
+              this.pending = null;
+              this.destroyWorker();
+              resolve({
+                exitCode: null,
+                stdout: '',
+                stderr: '',
+                durationMs: performance.now() - pending.startedAt,
+                error: `The run exceeded the ${Math.round(
+                  request.timeoutMs / 1000,
+                )} s limit and the engine was stopped. Try a longer timeout or a lighter tool.`,
+                failure: 'timeout',
+              });
+            }, request.timeoutMs)
+          : null;
 
       this.pending = { id, resolve, timer, startedAt };
       worker.postMessage({
@@ -139,7 +142,7 @@ export class MastRunner {
     const pending = this.pending;
     if (!pending) return;
     this.pending = null;
-    window.clearTimeout(pending.timer);
+    if (pending.timer !== null) window.clearTimeout(pending.timer);
     this.destroyWorker();
     pending.resolve({
       exitCode: null,
@@ -153,7 +156,7 @@ export class MastRunner {
 
   dispose(): void {
     if (this.pending) {
-      window.clearTimeout(this.pending.timer);
+      if (this.pending.timer !== null) window.clearTimeout(this.pending.timer);
       this.pending = null;
     }
     this.destroyWorker();

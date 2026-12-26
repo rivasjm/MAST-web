@@ -216,6 +216,11 @@ function extractParenBlocks(text: string, keyword: string): string[] {
   return blocks;
 }
 
+function sameIdentifier(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
 export interface EventResolution {
   resolved: boolean;
   unresolvedReason?: string;
@@ -238,33 +243,41 @@ export function resolveOutputEvent(
   assignedServers?: AssignedParameter[],
 ): EventResolution {
   for (const transaction of structure.transactions) {
-    const handler = transaction.handlers.find(
-      (item) => item.outputEvent === outputEvent,
+    const handler = transaction.handlers.find((item) =>
+      sameIdentifier(item.outputEvent, outputEvent),
     );
     if (!handler) continue;
     const operation = handler.operation
-      ? structure.operations.find((item) => item.name === handler.operation)
+      ? structure.operations.find((item) =>
+          sameIdentifier(item.name, handler.operation),
+        )
       : undefined;
     const serverName = handler.server;
     const assignedServer = serverName
-      ? assignedServers?.find((item) => item.name === serverName)
+      ? assignedServers?.find((item) => sameIdentifier(item.name, serverName))
       : undefined;
     const server =
       assignedServer ??
       (serverName
-        ? structure.servers.find((item) => item.name === serverName)
+        ? structure.servers.find((item) =>
+            sameIdentifier(item.name, serverName),
+          )
         : undefined);
     const externalEvent =
-      transaction.externalEvents.find((item) => item.name === handler.inputEvent) ??
-      transaction.externalEvents[0];
+      transaction.externalEvents.find((item) =>
+        sameIdentifier(item.name, handler.inputEvent),
+      ) ?? transaction.externalEvents[0];
     const period = externalEvent?.period ?? externalEvent?.minInterarrival;
     const deadlineEntry =
       transaction.deadlines.find(
         (item) =>
-          item.internalEventName === outputEvent &&
-          (!item.referencedEvent || item.referencedEvent === handler.inputEvent),
+          sameIdentifier(item.internalEventName, outputEvent) &&
+          (!item.referencedEvent ||
+            sameIdentifier(item.referencedEvent, handler.inputEvent)),
       ) ??
-      transaction.deadlines.find((item) => item.referencedEvent === handler.inputEvent) ??
+      transaction.deadlines.find((item) =>
+        sameIdentifier(item.referencedEvent, handler.inputEvent),
+      ) ??
       transaction.deadlines[0];
     const missing: string[] = [];
     if (!operation) missing.push('operation');

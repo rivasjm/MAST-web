@@ -97,6 +97,14 @@ describe('storage v2 identifiers and hashes', () => {
     expect(normalized.timeoutMs).toBe(30000);
     expect(normalized.options.ceilings).toBe(true);
     expect(normalized.options.assign).toBe(true);
+    expect(
+      normalizeRunConfig({
+        tool: 'default',
+        timeoutMs: 0,
+        options: { assign: false, ceilings: false, slacks: false, verbose: false, technique: 'default' },
+        args: [],
+      }).timeoutMs,
+    ).toBe(0);
   });
 });
 
