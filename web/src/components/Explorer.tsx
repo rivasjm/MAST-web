@@ -161,20 +161,20 @@ export function Explorer({
 
       <label className="explorer-search">
         <span className="visually-hidden">Filter systems</span>
-        <Icon name="list" size={14} />
         <input
-          type="search"
+          type="text"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           placeholder="Filter systems…"
           data-testid="explorer-search-input"
         />
-        {search && (
+        {search.length > 0 && (
           <button
             type="button"
             className="explorer-search-clear"
             onClick={() => setSearch('')}
             aria-label="Clear filter"
+            data-testid="explorer-search-clear"
           >
             <Icon name="x" size={13} />
           </button>

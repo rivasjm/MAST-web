@@ -10,6 +10,7 @@ import {
 } from '../lib/tools';
 import type { RunConfig } from '../lib/storage';
 import { formatDuration } from '../lib/mastOutput';
+import { HelpTip } from './HelpTip';
 import { Icon } from './Icon';
 
 interface RunBarProps {
@@ -105,57 +106,71 @@ export function RunBar({
       {!collapsed && (
       <div className="run-inspector-body" id="runbar-details" data-testid="runbar-details">
         <section className="inspector-section">
-          <h3 className="inspector-section-title">Analysis tool</h3>
-          <label className="field">
-            <span className="visually-hidden">Analysis</span>
-            <select
-              value={effective.tool}
-              onChange={(event) =>
-                onChange(withArgs({ ...effective, tool: event.target.value }))
-              }
-              disabled={running}
-              data-testid="tool-select"
-              aria-describedby="tool-hint"
-            >
-              {TOOLS.map((item) => {
-                const incompatible = toolHints[item.id];
-                return (
-                  <option key={item.id} value={item.id}>
-                    {item.name} ({item.id})
-                    {incompatible ? ` — ${incompatible}` : ''}
-                  </option>
-                );
-              })}
-            </select>
-          </label>
-          <p className="field-hint" id="tool-hint" data-testid="tool-description">
-            {toolInfo.name}. {toolInfo.description}
-            {toolInfo.restrictionHint && (
-              <> Restriction hint: {toolInfo.restrictionHint}</>
-            )}
-            {hint && <> Likely incompatible: {hint}.</>}
-          </p>
-        </section>
-
-        <section className="inspector-section">
-          <h3 className="inspector-section-title">Assignment</h3>
-          <label className="option-row">
-            <input
-              type="checkbox"
-              checked={options.assign}
-              onChange={(event) => updateOptions({ assign: event.target.checked })}
-              disabled={busy || isParse}
-              data-testid="opt-assign"
-            />
-            <span>
-              <strong>Assign parameters</strong>
-              <small>Let MAST assign priorities or scheduling parameters (-p)</small>
-            </span>
-          </label>
-          {options.assign && (
-            <>
+          <div className="inspector-controls-grid">
+            <div className="inspector-control">
+              <div className="inspector-control-head">
+                <span className="inspector-control-label">Analysis tool</span>
+                <HelpTip
+                  label="Analysis tool"
+                  testId="analysis-tool-help"
+                  text="MAST analysis backend (mast_analysis <tool>). default selects a method compatible with the model structure; explicit tools require specific processor/scheduler/transaction classes and may use sufficient (approximate) or exact offset-based tests."
+                />
+              </div>
               <label className="field">
-                <span>Technique</span>
+                <select
+                  value={effective.tool}
+                  onChange={(event) =>
+                    onChange(withArgs({ ...effective, tool: event.target.value }))
+                  }
+                  disabled={running}
+                  data-testid="tool-select"
+                  aria-label="Analysis tool"
+                  aria-describedby="tool-hint"
+                >
+                  {TOOLS.map((item) => {
+                    const incompatible = toolHints[item.id];
+                    return (
+                      <option key={item.id} value={item.id}>
+                        {item.name} ({item.id})
+                        {incompatible ? ` — ${incompatible}` : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
+              <p
+                className="field-hint"
+                id="tool-hint"
+                data-testid="tool-description"
+              >
+                {toolInfo.name}. {toolInfo.description}
+                {toolInfo.restrictionHint && (
+                  <> Restriction hint: {toolInfo.restrictionHint}</>
+                )}
+                {hint && <> Likely incompatible: {hint}.</>}
+              </p>
+            </div>
+            <div className="inspector-control">
+              <div className="inspector-control-head">
+                <label className="assign-inline-check">
+                  <input
+                    type="checkbox"
+                    checked={options.assign}
+                    onChange={(event) =>
+                      updateOptions({ assign: event.target.checked })
+                    }
+                    disabled={busy || isParse}
+                    data-testid="opt-assign"
+                  />
+                  <strong>Assign parameters</strong>
+                </label>
+                <HelpTip
+                  label="Assign parameters"
+                  testId="assign-help"
+                  text="Let MAST assign priorities or scheduling parameters (-p). Uses the selected assignment technique to compute feasible priorities, deadlines or ceilings (ceilings are implied with -c) from transaction timing."
+                />
+              </div>
+              <label className="field">
                 <select
                   value={options.technique}
                   onChange={(event) =>
@@ -166,7 +181,7 @@ export function RunBar({
                       }),
                     )
                   }
-                  disabled={running}
+                  disabled={!options.assign || busy || running || isParse}
                   data-testid="technique-select"
                   aria-label="Assignment technique"
                 >
@@ -177,11 +192,13 @@ export function RunBar({
                   ))}
                 </select>
               </label>
-              <p className="field-hint" data-testid="technique-description">
-                {techniqueInfo.description}
-              </p>
-            </>
-          )}
+              {options.assign && (
+                <p className="field-hint" data-testid="technique-description">
+                  {techniqueInfo.description}
+                </p>
+              )}
+            </div>
+          </div>
         </section>
 
         <section className="inspector-section">
@@ -195,7 +212,14 @@ export function RunBar({
               data-testid="opt-slacks"
             />
             <span>
-              <strong>Slack and utilization</strong>
+              <span className="option-title-row">
+                <strong>Slack and utilization</strong>
+                <HelpTip
+                  label="Slack and utilization"
+                  testId="slack-help"
+                  text="Enables MAST -s: computes deadline slack (deadline minus worst-case response time, negative if missed) for the system and each transaction, plus processor utilization (execution demand / available capacity)."
+                />
+              </span>
               <small>Report system, transaction, and processor slack (-s)</small>
             </span>
           </label>
@@ -215,10 +239,17 @@ export function RunBar({
               data-testid="opt-ceilings"
             />
             <span>
-              <strong>
-                Ceilings
-                {options.assign && <span className="lock-note"> · implied by assignment</span>}
-              </strong>
+              <span className="option-title-row">
+                <strong>
+                  Ceilings
+                  {options.assign && <span className="lock-note"> · implied by assignment</span>}
+                </strong>
+                <HelpTip
+                  label="Ceilings"
+                  testId="ceilings-help"
+                  text="Enables MAST -c: computes the priority ceiling of every shared resource (maximum priority of tasks that can lock it) for immediate-ceiling or stack-resource-policy (SRP) blocking analysis. It is implied and locked on when -p assignment is enabled."
+                />
+              </span>
               <small>Calculate resource ceilings (-c)</small>
             </span>
           </label>

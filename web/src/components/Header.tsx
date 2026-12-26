@@ -3,16 +3,14 @@ import { MenuBar, type MenuDef } from './MenuBar';
 
 interface HeaderProps {
   menus: MenuDef[];
-  theme: 'light' | 'dark' | 'system';
+  theme: 'light' | 'dark';
   onCycleTheme: () => void;
   online: boolean;
   onOpenPreferences: () => void;
-  attributionOpen: boolean;
-  onToggleAttribution: () => void;
+  onOpenEngineInfo: () => void;
 }
 
 const THEME_LABEL: Record<HeaderProps['theme'], string> = {
-  system: 'Theme: system',
   light: 'Theme: light',
   dark: 'Theme: dark',
 };
@@ -23,10 +21,9 @@ export function Header({
   onCycleTheme,
   online,
   onOpenPreferences,
-  attributionOpen,
-  onToggleAttribution,
+  onOpenEngineInfo,
 }: HeaderProps) {
-  const themeIcon = theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'monitor';
+  const themeIcon = theme === 'dark' ? 'moon' : 'sun';
   return (
     <header className="app-header workbench-header">
       <div className="header-inner">
@@ -70,15 +67,10 @@ export function Header({
         <div className="header-status">
           <button
             type="button"
-            className={`header-chip header-chip-button ${attributionOpen ? 'is-open' : ''}`}
-            onClick={onToggleAttribution}
-            aria-expanded={attributionOpen}
-            aria-controls="app-attribution"
-            title={
-              attributionOpen
-                ? 'Hide attribution and license'
-                : 'Show attribution and license for the MAST WebAssembly engine'
-            }
+            className="header-chip header-chip-button"
+            onClick={onOpenEngineInfo}
+            aria-haspopup="dialog"
+            title="About the MAST WebAssembly engine, attribution and license"
             data-testid="engine-chip"
           >
             <Icon name="cpu" size={13} />
@@ -111,15 +103,30 @@ export function Header({
             type="button"
             className="header-icon-btn"
             onClick={onCycleTheme}
-            title={`${THEME_LABEL[theme]} (click to change)`}
-            aria-label="Change color theme"
+            title={`${THEME_LABEL[theme]} (click to switch to ${
+              theme === 'dark' ? 'light' : 'dark'
+            })`}
+            aria-label={`Change color theme (currently ${theme}, click to switch to ${
+              theme === 'dark' ? 'light' : 'dark'
+            })`}
             data-testid="theme-toggle"
           >
             <Icon name={themeIcon} size={15} />
             <span className="theme-label">
-              {theme === 'system' ? 'System' : theme === 'dark' ? 'Dark' : 'Light'}
+              {theme === 'dark' ? 'Dark' : 'Light'}
             </span>
           </button>
+          <a
+            className="header-icon-btn header-github-link"
+            href="https://github.com/rivasjm/MAST-web"
+            target="_blank"
+            rel="noreferrer"
+            title="Open MAST-web on GitHub"
+            aria-label="Open MAST-web repository on GitHub"
+            data-testid="github-link"
+          >
+            <Icon name="github" size={15} />
+          </a>
         </div>
       </div>
     </header>

@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import type { CSSProperties } from 'react';
 import {
   assignRateMonotonicPriorities,
   VISUAL_EVENT_HANDLER_TYPES,
@@ -33,6 +34,7 @@ import {
   type VisualValidation,
 } from '../lib/mastModel';
 import type { VisualFocusTarget } from '../lib/workbench';
+import { HelpTip } from './HelpTip';
 import { Icon } from './Icon';
 import { Tabs } from './Tabs';
 import {
@@ -44,12 +46,14 @@ import {
 interface VisualEditorProps {
   model: VisualModel;
   onChange: (model: VisualModel) => void;
-  previewText: string;
+  onSave?: () => void;
+  onDiscard?: () => void;
+  onCopy?: () => void;
+  onDownload?: () => void;
+  dirty?: boolean;
+  saving?: boolean;
   validation: VisualValidation;
-  onDownload: () => void;
-  onCopy: () => void;
   readOnly?: boolean;
-  previewTitle?: string;
   page?: VisualPage;
   onPageChange?: (page: VisualPage) => void;
   focusSelection?: (VisualFocusTarget & { token: number }) | null;
@@ -81,7 +85,7 @@ interface Selection {
 
 const NODE_W = 184;
 const NODE_H = 74;
-const CONTEXT_W = 164;
+const CONTEXT_W = 200;
 const CONTEXT_H = 62;
 const TX_W = 330;
 const TX_EVENT_W = 98;
@@ -122,6 +126,90 @@ function positionOf(
   return model.layout?.[key] ?? { x: fallbackX, y: fallbackY };
 }
 
+const VISUAL_FIELD_HELP: Record<string, string> = {
+  'Name': 'Identifier used by other MAST objects to reference this resource. Must be a unique MAST identifier (letter/underscore start, no spaces).',
+  'Type': 'Processing resource class: Regular_Processor (standard processor) or Fixed_Priority_Processor (legacy fixed-priority processor).',
+  'Speed factor': 'Relative processor speed (Speed_Factor). Execution demands on this processor are divided by this factor; 1.00 is the reference processor.',
+  'Max interrupt priority': 'Highest interrupt priority level available to ISRs on this processor; used when checking interrupt blocking and overheads.',
+  'Min interrupt priority': 'Lowest interrupt priority level available to ISRs on this processor; interrupt priorities must lie within Min/Max_Interrupt_Priority.',
+  'ISR switch worst': 'Worst-case context-switch overhead for an interrupt service routine (Worst_Case_ISR_Switch), in model time units.',
+  'ISR switch avg': 'Average-case context-switch overhead for an interrupt service routine (Avg_Case_ISR_Switch), in model time units.',
+  'ISR switch best': 'Best-case context-switch overhead for an interrupt service routine (Best_Case_ISR_Switch), in model time units.',
+  'Host processor': 'Processing resource that hosts this scheduler; execution and context-switch costs of its servers are charged to this processor.',
+  'Scheduling policy': 'Scheduler policy: Fixed Priority (preemptive fixed-priority) or EDF (Earliest Deadline First). Changing policy converts attached servers and derives EDF deadlines from transactions.',
+  'Context switch worst': 'Worst-case scheduler context-switch overhead charged on dispatch/preemption (Worst_Context_Switch), in model time units.',
+  'Context switch avg': 'Average-case scheduler context-switch overhead (Avg_Context_Switch), in model time units.',
+  'Context switch best': 'Best-case scheduler context-switch overhead (Best_Context_Switch), in model time units.',
+  'Max priority': 'Highest fixed priority number available to servers on this scheduler (higher number means higher priority in MAST).',
+  'Min priority': 'Lowest fixed priority number available to servers on this scheduler (higher number means higher priority in MAST).',
+  'Server name': 'Identifier of this Scheduling_Server, referenced by transaction Event_Handlers as Activity_Server.',
+  'Server type': 'MAST Scheduling_Server type (Regular, Interrupt, etc.) derived from its scheduling parameters; shown read-only here.',
+  'Scheduler': 'Primary scheduler this server is attached to; jobs served here are scheduled on that scheduler host processor.',
+  'Policy type': 'Scheduling policy served by this server: Fixed Priority, Non-Preemptible FP, EDF, Interrupt FP, Polling, or Sporadic Server.',
+  'Deadline': 'Relative deadline of the timing requirement or EDF server (Deadline), used for dynamic priority/eligibility and schedulability checks (T <= D).',
+  'Priority': 'Fixed priority assigned to this server jobs or interrupt thread (The_Priority); larger value means higher priority on fixed-priority processors.',
+  'Interrupt priority': 'Interrupt request priority of this interrupt server; must lie within the hosting processor interrupt priority range.',
+  'Normal priority': 'Priority of the sporadic server thread (Normal_Priority); its capacity/replenishment behavior is tracked separately.',
+  'Preassigned deadline': 'Preassigned => YES fixes the EDF deadline; NO lets MAST priority/parameter assignment tools compute it.',
+  'Preassigned priority': 'Preassigned => YES fixes the server fixed priority; NO lets MAST priority/parameter assignment tools compute it.',
+  'Polling period': 'Period of the Polling_Server (Polling_Period); the server wakes periodically to serve pending jobs.',
+  'Worst overhead': 'Worst-case Polling_Server execution overhead charged per job, in model time units.',
+  'Avg overhead': 'Average-case Polling_Server execution overhead, in model time units.',
+  'Best overhead': 'Best-case Polling_Server execution overhead, in model time units.',
+  'Background priority': 'Priority of the Sporadic_Server background thread used for replenishment accounting.',
+  'Initial capacity': 'Initial execution budget of a Sporadic_Server in the first replenishment interval (Initial_Capacity).',
+  'Replenishment period': 'Period at which a Sporadic_Server replenishes its execution capacity (Replenishment_Period).',
+  'Max pending replenishments': 'Maximum number of queued Sporadic_Server replenishments (Max_Pending_Replenishments) before capacity accounting saturates.',
+  'Resource name': 'Identifier of the shared resource referenced by operations (Shared_Resource / SRP_Resource).',
+  'Resource type': 'Resource sharing protocol: Immediate_Ceiling_Resource (priority ceiling), Priority_Inheritance_Resource (inheritance blocking), or SRP_Resource (Stack Resource Policy).',
+  'Operation name': 'Identifier of the Operation executed by Activity event handlers.',
+  'Operation type': 'Operation kind: Simple (single execution time), Composite (structural grouping of operations) or Enclosing (own execution time plus member operations).',
+  'Execution time C (worst)': 'Worst-case execution time C of the operation on its reference processor (Worst_Case_Execution_Time); response-time analysis uses this bound.',
+  'Avg execution time': 'Average-case execution time (Avg_Case_Execution_Time), optional; not used by worst-case schedulability tests.',
+  'Best execution time': 'Best-case execution time (Best_Case_Execution_Time), optional lower bound used for jitter/offset analysis.',
+  'Shared resources used': 'Shared resources locked during this Simple operation; MAST checks blocking and priority ceilings under the selected resource protocol.',
+  'Member operations': 'Operations contained in this Composite or Enclosing operation; Enclosing operations render them inside their canvas container.',
+  'SRP synchronization parameters': 'Adds Synchronization_Parameters => (Type => SRP_Parameters) to the server, enabling Stack Resource Policy synchronization/ceiling parameters.',
+  'Transaction name': 'Identifier of this Regular transaction; results and analysis refer to transactions by this name.',
+  'Event name': 'Identifier of this transaction event used by Event_Handlers Input_Event/Output_Event and timing requirements.',
+  'Event type': 'External event arrival pattern: Periodic (Period), Sporadic (Min_Interarrival), Unbounded (Avg_Interarrival) or Bursty (Avg_Interarrival + Bound_Interval + Max_Arrivals).',
+  'Period': 'Periodic event activation period (Period). Worst-case analysis assumes simultaneous release at offset Phase.',
+  'Max jitter': 'Maximum release jitter (Max_Jitter) around the nominal period/interarrival; jitter increases worst-case response times.',
+  'Phase': 'Event release phase (Phase) relative to time zero; used by offset and response-time analyses.',
+  'Min interarrival': 'Minimum time between two Sporadic event arrivals (Min_Interarrival), giving the worst-case arrival rate.',
+  'Avg interarrival': 'Mean interarrival time (Avg_Interarrival) for Unbounded or Bursty external event arrivals.',
+  'Bound interval': 'Length in time units of the bounded arrival window (Bound_Interval) for a Bursty external event.',
+  'Max arrivals': 'Maximum number of event arrivals allowed within Bound_Interval for a Bursty external event.',
+  'Timing requirement': 'Internal event Timing_Requirements kind: Hard/Soft Global/Local Deadline. It defines which deadline constraint applies and its reference event.',
+  'Referenced event': 'Event whose activation starts this timing requirement deadline window (Referenced_Event); links a deadline to an external/internal event.',
+  'Handler type': 'MAST Event_Handler type selecting graph and timing semantics: Activity, System_Timed_Activity, Concentrator, Barrier, Delivery_Server, Query_Server, Multicast, Rate_Divisor, Delay, Offset.',
+  'Input event': 'Event consumed by this handler; must be declared in the transaction External_Events or Internal_Events.',
+  'Output event': 'Event produced by this handler; must be declared in the transaction Internal_Events.',
+  'Operation': 'Operation executed by this Activity handler (Activity_Operation).',
+  'Server': 'Scheduling server that executes this Activity handler operation (Activity_Server).',
+  'Delivery policy': 'Delivery_Server output selection policy: SCAN (ordered scan) or RANDOM among ready output events.',
+  'Request policy': 'Query_Server request ordering policy: PRIORITY, FIFO, LIFO or SCAN.',
+  'Rate factor (positive integer)': 'Rate_Divisor positive integer factor relating input and output event rates (Rate_Factor).',
+  'Delay min interval': 'Minimum Delay or Offset interval inserted between input and output event (Delay_Min_Interval), in model time units.',
+  'Delay max interval': 'Maximum Delay or Offset interval inserted between input and output event (Delay_Max_Interval), in model time units.',
+  'Input events (merge/join)': 'Input_Events_List consumed by a Concentrator or Barrier; these events are merged into the single Output_Event.',
+  'Output events (fork/branch)': 'Output_Events_List produced by a Multicast, Delivery_Server or Query_Server; each event gets its own clickable output arrow from the handler box.',
+  'Interrupt priorities': 'Available processor interrupt priority range (Min_Interrupt_Priority..Max_Interrupt_Priority) used when validating interrupt servers.',
+  'Priority range': 'Fixed-priority range available on the host processor/scheduler (Min_Priority..Max_Priority).',
+};
+
+function visualFieldHelp(label: string): string | undefined {
+  return VISUAL_FIELD_HELP[label];
+}
+
+function eventDataHelp(label: string): string | undefined {
+  if (label === 'Kind') return 'MAST event category: external trigger event or internal event produced/consumed inside the transaction.';
+  if (label === 'Transaction') return VISUAL_FIELD_HELP['Transaction name'];
+  if (label === 'Name') return VISUAL_FIELD_HELP['Event name'];
+  if (label === 'Type') return VISUAL_FIELD_HELP['Event type'];
+  return visualFieldHelp(label);
+}
+
 function Field({
   label,
   children,
@@ -131,9 +219,13 @@ function Field({
   children: ReactNode;
   hint?: string;
 }) {
+  const help = visualFieldHelp(label);
   return (
     <label className="field visual-field">
-      <span>{label}</span>
+      <span className="field-label">
+        <span>{label}</span>
+        {help && <HelpTip text={help} label={label} />}
+      </span>
       {children}
       {hint && <small className="field-hint">{hint}</small>}
     </label>
@@ -148,15 +240,26 @@ interface TxEventRef {
   internal?: VisualInternalEvent;
 }
 
-interface TxFlowStep {
+interface TxHandlerPlacement {
   handler: VisualEventHandler;
-  output: TxEventRef | null;
+  handlerIndex: number;
+  depth: number;
+  top: number;
+  bottom: number;
 }
 
-interface TxFlowChain {
+interface TxEventArrowPlacement {
   key: string;
-  entry: TxEventRef | null;
-  steps: TxFlowStep[];
+  ref: TxEventRef;
+  col: number;
+  row: number;
+}
+
+interface TxGraphLayout {
+  handlers: TxHandlerPlacement[];
+  arrows: TxEventArrowPlacement[];
+  columns: number;
+  rows: number;
 }
 
 function txEventRef(tx: VisualTransaction, rawName: string): TxEventRef | null {
@@ -268,134 +371,230 @@ function handlerBoxContent(handler: VisualEventHandler): {
   };
 }
 
-function buildTransactionFlows(tx: VisualTransaction): TxFlowChain[] {
-  const flows: TxFlowChain[] = [];
-  const usedHandlers = new Set<string>();
-  const shownEvents = new Set<string>();
-  const handlersByInput = new Map<string, VisualEventHandler[]>();
+/**
+ * Lay out a transaction as a small grid graph so every event handler is drawn
+ * exactly once. Multi-output handlers (Multicast, Delivery_Server,
+ * Query_Server) span one grid row per output event, with all output arrows
+ * stacked at the right edge of the same box. Multi-input handlers
+ * (Concentrator, Barrier) likewise span the rows of their incoming branches.
+ */
+function buildTransactionLayout(tx: VisualTransaction): TxGraphLayout {
+  const handlerIndexById = new Map(tx.handlers.map((handler, index) => [handler.id, index]));
+  const producerByEvent = new Map<string, VisualEventHandler>();
+  for (const handler of tx.handlers) {
+    for (const outputName of handlerOutputNames(handler)) {
+      const key = outputName.trim().toLowerCase();
+      if (key && !producerByEvent.has(key)) producerByEvent.set(key, handler);
+    }
+  }
+  const consumersByEvent = new Map<string, VisualEventHandler[]>();
   for (const handler of tx.handlers) {
     for (const inputName of handlerInputNames(handler)) {
       const key = inputName.trim().toLowerCase();
-      const list = handlersByInput.get(key) ?? [];
+      const list = consumersByEvent.get(key) ?? [];
       if (!list.some((item) => item.id === handler.id)) list.push(handler);
-      handlersByInput.set(key, list);
+      consumersByEvent.set(key, list);
     }
   }
-  const markRef = (ref: TxEventRef | null) => {
-    if (ref && ref.source !== 'unknown') {
-      shownEvents.add(`${ref.source}:${ref.id}`);
-    }
-  };
-  const pushChain = (entry: TxEventRef | null, steps: TxFlowStep[]) => {
-    flows.push({
-      key: `flow:${flows.length}:${entry ? `${entry.source}:${entry.id}` : 'none'}:${
-        steps.map((step) => step.handler.id).join('>') || 'empty'
-      }`,
-      entry,
-      steps,
-    });
-  };
-  const walk = (
-    entry: TxEventRef | null,
-    handler: VisualEventHandler,
-    prefixSteps: TxFlowStep[],
-    pathSeen: Set<string>,
-  ) => {
-    if (pathSeen.has(handler.id)) {
-      if (prefixSteps.length > 0) pushChain(entry, prefixSteps);
-      return;
-    }
-    usedHandlers.add(handler.id);
-    markRef(entry);
-    const nextSeen = new Set(pathSeen);
-    nextSeen.add(handler.id);
-    const outputNames = handlerOutputNames(handler);
-    if (outputNames.length === 0) {
-      pushChain(entry, [...prefixSteps, { handler, output: null }]);
-      return;
-    }
-    for (const outputName of outputNames) {
-      const output = txEventRef(tx, outputName);
-      markRef(output);
-      const steps = [...prefixSteps, { handler, output }];
-      const nextCandidates =
-        output && output.source !== 'unknown'
-          ? (handlersByInput.get(output.name.trim().toLowerCase()) ?? []).filter(
-              (candidate) => !nextSeen.has(candidate.id),
-            )
-          : [];
-      if (nextCandidates.length === 0) {
-        pushChain(entry, steps);
-      } else {
-        for (const next of nextCandidates) {
-          walk(entry, next, steps, nextSeen);
+
+  // Longest-path depth determines the handler column (arrows sit between).
+  const depthById = new Map<string, number>();
+  for (const handler of tx.handlers) depthById.set(handler.id, 0);
+  for (let pass = 0; pass < tx.handlers.length; pass += 1) {
+    let changed = false;
+    for (const handler of tx.handlers) {
+      const current = depthById.get(handler.id) ?? 0;
+      let next = current;
+      for (const inputName of handlerInputNames(handler)) {
+        const producer = producerByEvent.get(inputName.trim().toLowerCase());
+        if (producer && producer.id !== handler.id) {
+          next = Math.max(next, (depthById.get(producer.id) ?? 0) + 1);
         }
       }
-    }
-  };
-
-  for (const external of tx.externalEvents) {
-    const entry: TxEventRef = {
-      source: 'external',
-      id: external.id,
-      name: external.name,
-      external,
-    };
-    const candidates = handlersByInput.get(external.name.trim().toLowerCase()) ?? [];
-    if (candidates.length === 0) {
-      markRef(entry);
-      flows.push({
-        key: `external:${external.id}:empty`,
-        entry,
-        steps: [],
-      });
-    } else {
-      for (const handler of candidates) {
-        walk(entry, handler, [], new Set());
+      if (next !== current) {
+        depthById.set(handler.id, next);
+        changed = true;
       }
     }
+    if (!changed) break;
   }
 
-  for (const handler of tx.handlers) {
-    if (usedHandlers.has(handler.id)) continue;
-    const firstInput = handlerInputNames(handler)[0] ?? '';
-    const entry = txEventRef(tx, firstInput);
-    if (entry) markRef(entry);
-    walk(entry, handler, [], new Set());
-  }
+  const placements = new Map<string, TxHandlerPlacement>();
+  const arrows: TxEventArrowPlacement[] = [];
+  const shownEvents = new Set<string>();
+  let nextRow = 0;
+  let arrowSeq = 0;
 
-  for (const internal of tx.internalEvents) {
-    const eventKey = `internal:${internal.id}`;
-    if (shownEvents.has(eventKey)) continue;
-    const entry: TxEventRef = {
-      source: 'internal',
-      id: internal.id,
-      name: internal.name,
-      internal,
+  const unknownRef = (name: string): TxEventRef => ({
+    source: 'unknown',
+    id: `unknown:${name}`,
+    name,
+  });
+
+  const addArrow = (ref: TxEventRef, col: number, row: number) => {
+    shownEvents.add(`${ref.source}:${ref.id}`);
+    arrows.push({
+      key: `arrow:${arrowSeq}:${ref.source}:${ref.id}:${col}:${row}`,
+      ref,
+      col,
+      row,
+    });
+    arrowSeq += 1;
+  };
+
+  const placeHandler = (
+    handler: VisualEventHandler,
+    startRow: number,
+    forcedBottom?: number,
+  ): TxHandlerPlacement => {
+    const existing = placements.get(handler.id);
+    if (existing) {
+      existing.top = Math.min(existing.top, startRow);
+      existing.bottom = Math.max(existing.bottom, startRow);
+      nextRow = Math.max(nextRow, existing.bottom + 1);
+      return existing;
+    }
+    const depth = depthById.get(handler.id) ?? 0;
+    const top = startRow;
+    const outNames = handlerOutputNames(handler);
+    const branchRows: number[] = [];
+    if (outNames.length === 1) {
+      branchRows.push(top);
+    } else if (outNames.length > 1) {
+      branchRows.push(top);
+      for (let index = 1; index < outNames.length; index += 1) {
+        const row = Math.max(nextRow, top + index);
+        branchRows.push(row);
+        nextRow = row + 1;
+      }
+    }
+    const bottom = Math.max(top, forcedBottom ?? top, ...branchRows);
+    const placement: TxHandlerPlacement = {
+      handler,
+      handlerIndex: handlerIndexById.get(handler.id) ?? 0,
+      depth,
+      top,
+      bottom,
     };
-    markRef(entry);
-    flows.push({ key: `${eventKey}:dangling`, entry, steps: [] });
+    placements.set(handler.id, placement);
+    nextRow = Math.max(nextRow, bottom + 1);
+
+    outNames.forEach((outputName, index) => {
+      const row = branchRows[index];
+      const ref = txEventRef(tx, outputName) ?? unknownRef(outputName);
+      addArrow(ref, 2 * depth + 2, row);
+      const consumers = consumersByEvent.get(outputName.trim().toLowerCase()) ?? [];
+      for (const consumer of consumers) {
+        if (consumer.id === handler.id) continue;
+        placeHandler(consumer, row);
+      }
+    });
+    return placement;
+  };
+
+  const rootHandlers = tx.handlers.filter((handler) => {
+    const inputs = handlerInputNames(handler);
+    return (
+      inputs.length === 0 ||
+      inputs.some(
+        (name) => !producerByEvent.has(name.trim().toLowerCase()),
+      )
+    );
+  });
+
+  for (const handler of rootHandlers) {
+    if (placements.has(handler.id)) continue;
+    const inputs = handlerInputNames(handler);
+    const rootInputs = inputs.filter(
+      (name) => !producerByEvent.has(name.trim().toLowerCase()),
+    );
+    if (rootInputs.length === 0) {
+      const row = nextRow;
+      nextRow += 1;
+      placeHandler(handler, row);
+      continue;
+    }
+    const rows: number[] = [];
+    for (let index = 0; index < rootInputs.length; index += 1) {
+      rows.push(nextRow);
+      nextRow += 1;
+    }
+    const top = Math.min(...rows);
+    const bottom = Math.max(...rows);
+    rootInputs.forEach((name, index) => {
+      addArrow(txEventRef(tx, name) ?? unknownRef(name), 0, rows[index]);
+    });
+    placeHandler(handler, top, bottom);
   }
-  return flows;
+
+  // Defensive fallback for cyclic or otherwise unreachable handlers.
+  for (const handler of tx.handlers) {
+    if (placements.has(handler.id)) continue;
+    const row = nextRow;
+    nextRow += 1;
+    placeHandler(handler, row);
+  }
+
+  // Events that are not rendered as a root or handler output stay visible.
+  for (const external of tx.externalEvents) {
+    if (shownEvents.has(`external:${external.id}`)) continue;
+    const row = nextRow;
+    nextRow += 1;
+    addArrow(
+      { source: 'external', id: external.id, name: external.name, external },
+      0,
+      row,
+    );
+  }
+  for (const internal of tx.internalEvents) {
+    const key = `internal:${internal.id}`;
+    if (shownEvents.has(key)) continue;
+    const row = nextRow;
+    nextRow += 1;
+    addArrow(
+      { source: 'internal', id: internal.id, name: internal.name, internal },
+      0,
+      row,
+    );
+  }
+
+  let maxCol = -1;
+  let maxRow = -1;
+  for (const placement of placements.values()) {
+    maxCol = Math.max(maxCol, 2 * placement.depth + 1);
+    maxRow = Math.max(maxRow, placement.bottom);
+  }
+  for (const arrow of arrows) {
+    maxCol = Math.max(maxCol, arrow.col);
+    maxRow = Math.max(maxRow, arrow.row);
+  }
+
+  return {
+    handlers: [...placements.values()],
+    arrows,
+    columns: maxCol + 1,
+    rows: maxRow + 1,
+  };
 }
 
-function transactionFlowWidth(chain: TxFlowChain): number {
-  let items = 0;
+function transactionFlowWidth(layout: TxGraphLayout): number {
+  if (layout.columns <= 0) return TX_FLOW_PAD * 2;
   let width = TX_FLOW_PAD * 2;
-  if (chain.entry) {
-    items += 1;
-    width += TX_EVENT_W;
+  for (let col = 0; col < layout.columns; col += 1) {
+    width += col % 2 === 0 ? TX_EVENT_W : TX_ACTIVITY_W;
   }
-  for (const step of chain.steps) {
-    items += 1;
-    width += TX_ACTIVITY_W;
-    if (step.output) {
-      items += 1;
-      width += TX_EVENT_W;
-    }
-  }
-  if (items > 1) width += (items - 1) * TX_FLOW_GAP;
+  width += Math.max(0, layout.columns - 1) * TX_FLOW_GAP;
   return width;
+}
+
+function transactionGridColumns(columns: number): string {
+  return Array.from({ length: columns }, (_, col) =>
+    col % 2 === 0 ? `${TX_EVENT_W}px` : `${TX_ACTIVITY_W}px`,
+  ).join(' ');
+}
+
+function transactionGridRows(rows: number): string {
+  return Array.from({ length: rows }, () => `${TX_ROW_H}px`).join(' ');
 }
 
 function transactionFlowHeight(rows: number): number {
@@ -448,7 +647,15 @@ interface TxMenuItem {
   testId: string;
   danger?: boolean;
   separatorBefore?: boolean;
+  disabled?: boolean;
+  title?: string;
   action: () => void;
+}
+
+interface CanvasContextMenuState {
+  x: number;
+  y: number;
+  page: VisualPage;
 }
 
 interface TxContextMenuState {
@@ -507,6 +714,15 @@ function insertTransactionElement(
 ): { model: VisualModel; created: TxCreatedRef | null } {
   const tx = state.transactions.find((item) => item.id === txId);
   if (!tx) return { model: state, created: null };
+  // Events cannot follow events directly: an event-to-event insertion would
+  // create a disconnected, dangling event. Transaction-level additions (no
+  // specific event target) and handlers after events remain allowed.
+  if (
+    (element === 'external-event' || element === 'internal-event') &&
+    (target.kind === 'external-event' || target.kind === 'internal-event')
+  ) {
+    return { model: state, created: null };
+  }
   const targetHandler =
     target.kind === 'handler'
       ? tx.handlers.find((handler) => handler.id === target.id)
@@ -784,12 +1000,14 @@ function transactionEventNames(tx: VisualTransaction): string[] {
 export function VisualEditor({
   model,
   onChange,
-  previewText,
-  validation,
-  onDownload,
+  onSave,
+  onDiscard,
   onCopy,
+  onDownload,
+  dirty = false,
+  saving = false,
+  validation,
   readOnly = false,
-  previewTitle = 'Generated MAST model',
   page: controlledPage,
   onPageChange,
   focusSelection = null,
@@ -802,6 +1020,7 @@ export function VisualEditor({
   };
   const [selection, setSelection] = useState<Selection | null>(null);
   const [txMenu, setTxMenu] = useState<TxContextMenuState | null>(null);
+  const [canvasMenu, setCanvasMenu] = useState<CanvasContextMenuState | null>(null);
 
   useEffect(() => {
     if (!focusSelection) return;
@@ -882,16 +1101,19 @@ export function VisualEditor({
   }, [focusSelection?.token]);
 
   useEffect(() => {
-    if (!txMenu) return;
+    if (!txMenu && !canvasMenu) return;
+    const close = () => {
+      setTxMenu(null);
+      setCanvasMenu(null);
+    };
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest('.tx-context-menu')) return;
-      setTxMenu(null);
+      close();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setTxMenu(null);
+      if (event.key === 'Escape') close();
     };
-    const close = () => setTxMenu(null);
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('resize', close);
@@ -902,7 +1124,7 @@ export function VisualEditor({
       window.removeEventListener('resize', close);
       window.removeEventListener('wheel', close);
     };
-  }, [txMenu]);
+  }, [txMenu, canvasMenu]);
 
   const utilization = validation.utilization;
   const utilTone =
@@ -939,12 +1161,45 @@ export function VisualEditor({
   ) => {
     const maxX = typeof window === 'undefined' ? x : window.innerWidth - 250;
     const maxY = typeof window === 'undefined' ? y : window.innerHeight - 320;
+    setCanvasMenu(null);
     setTxMenu({
       x: Math.max(6, Math.min(x, maxX)),
       y: Math.max(6, Math.min(y, maxY)),
       txId,
       target,
     });
+  };
+
+  const openCanvasContextMenu = (
+    x: number,
+    y: number,
+    targetPage: VisualPage,
+  ) => {
+    const maxX = typeof window === 'undefined' ? x : window.innerWidth - 260;
+    const maxY = typeof window === 'undefined' ? y : window.innerHeight - 240;
+    setTxMenu(null);
+    setCanvasMenu({
+      x: Math.max(6, Math.min(x, maxX)),
+      y: Math.max(6, Math.min(y, maxY)),
+      page: targetPage,
+    });
+  };
+
+  const handleCanvasContextMenu = (
+    event: MouseEvent<HTMLDivElement>,
+    targetPage: VisualPage,
+  ) => {
+    const target = event.target as HTMLElement | null;
+    if (
+      target?.closest(
+        '.visual-node, button, a, input, select, textarea, .tx-context-menu, .visual-properties',
+      )
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    openCanvasContextMenu(event.clientX, event.clientY, targetPage);
   };
 
   const handleTxInsert = (
@@ -1501,13 +1756,17 @@ export function VisualEditor({
       kind: 'context-scheduler',
       name: scheduler.name,
       title: scheduler.name,
-      subtitle: scheduler.policy === 'edf' ? 'EDF scheduler' : 'Fixed priority',
+      subtitle: `${scheduler.type || 'Primary_Scheduler'} · ${
+        scheduler.policy === 'edf' ? 'EDF' : 'Fixed priority'
+      }`,
       icon: 'sliders',
       accent: 'violet',
       width: CONTEXT_W,
       height: CONTEXT_H,
       ...pos,
-      selectable: false,
+      selected: isSelected('scheduler', scheduler.id),
+      testId: `visual-node-server-scheduler-${scheduler.name}`,
+      onSelect: () => select('scheduler', scheduler.id),
       draggable: false,
     });
   });
@@ -1758,11 +2017,18 @@ export function VisualEditor({
   const renderTransactionEventArrow = (
     transaction: VisualTransaction,
     ref: TxEventRef,
+    col: number,
+    row: number,
   ) => {
+    const placementStyle: CSSProperties = {
+      gridColumn: col + 1,
+      gridRow: row + 1,
+    };
     if (ref.source === 'unknown') {
       return (
         <span
           className="tx-event-unknown"
+          style={placementStyle}
           title="Event is referenced but not declared in this transaction"
         >
           {ref.name || '(none)'}
@@ -1790,6 +2056,7 @@ export function VisualEditor({
       <button
         type="button"
         className={`tx-event-arrow ${selected ? 'selected' : ''}`}
+        style={placementStyle}
         data-testid={`tx-event-${transaction.name}-${ref.name}`}
         data-event-kind={source}
         aria-label={`View ${source} event ${ref.name}`}
@@ -1819,12 +2086,9 @@ export function VisualEditor({
   let txCursorY = 24;
   const transactionNodes: CanvasNode[] = model.transactions.map((transaction) => {
     const key = `transactions:transaction:${transaction.id}`;
-    const flows = buildTransactionFlows(transaction);
-    const width = Math.max(
-      TX_W,
-      ...flows.map((chain) => transactionFlowWidth(chain)),
-    );
-    const height = transactionFlowHeight(flows.length);
+    const layout = buildTransactionLayout(transaction);
+    const width = Math.max(TX_W, transactionFlowWidth(layout));
+    const height = transactionFlowHeight(layout.rows);
     const pos = positionOf(model, key, 24, txCursorY);
     txCursorY = pos.y + height + 16;
     return {
@@ -1849,68 +2113,82 @@ export function VisualEditor({
         <div
           className="tx-flow"
           data-testid={`tx-flow-${transaction.name}`}
+          style={
+            layout.rows > 0 && layout.columns > 0
+              ? {
+                  gridTemplateColumns: transactionGridColumns(layout.columns),
+                  gridTemplateRows: transactionGridRows(layout.rows),
+                }
+              : undefined
+          }
         >
-          {flows.length === 0 ? (
+          {layout.rows === 0 ? (
             <p className="tx-flow-empty">
               Empty transaction. Right-click here to add events or event
               handlers.
             </p>
           ) : (
-            flows.map((chain) => (
-              <div className="tx-flow-row" key={chain.key}>
-                {chain.entry && renderTransactionEventArrow(transaction, chain.entry)}
-                {chain.steps.map((step, stepIndex) => {
-                  const activitySelected =
-                    selection?.kind === 'transaction-handler' &&
-                    selection.transactionId === transaction.id &&
-                    selection.id === step.handler.id;
-                  const box = handlerBoxContent(step.handler);
-                  return (
-                    <Fragment key={`${step.handler.id}:${step.output?.id ?? 'none'}`}>
-                      <button
-                        type="button"
-                        className={`tx-activity-box ${
-                          activitySelected ? 'selected' : ''
-                        }`}
-                        data-testid={`tx-activity-${transaction.name}-${stepIndex}`}
-                        data-handler-type={step.handler.type}
-                        title={`${step.handler.type}: ${box.subtitle} (right-click for actions)`}
-                        onClick={(domEvent) => {
-                          domEvent.stopPropagation();
-                          select('transaction-handler', step.handler.id, {
-                            transactionId: transaction.id,
-                          });
-                        }}
-                        onContextMenu={(domEvent) => {
-                          domEvent.preventDefault();
-                          domEvent.stopPropagation();
-                          select('transaction-handler', step.handler.id, {
-                            transactionId: transaction.id,
-                          });
-                          openTxContextMenu(
-                            domEvent.clientX,
-                            domEvent.clientY,
-                            transaction.id,
-                            { kind: 'handler', id: step.handler.id },
-                          );
-                        }}
-                      >
-                        <span className="tx-activity-title">{box.title}</span>
-                        <span className="tx-activity-server">{box.subtitle}</span>
-                        {box.badge && (
-                          <span className="tx-activity-badge">{box.badge}</span>
-                        )}
-                      </button>
-                      {step.output &&
-                        renderTransactionEventArrow(transaction, step.output)}
-                    </Fragment>
-                  );
-                })}
-                {chain.entry && chain.steps.length === 0 && (
-                  <span className="tx-flow-empty-inline">no activity</span>
-                )}
-              </div>
-            ))
+            <>
+              {layout.handlers.map((placement) => {
+                const handler = placement.handler;
+                const activitySelected =
+                  selection?.kind === 'transaction-handler' &&
+                  selection.transactionId === transaction.id &&
+                  selection.id === handler.id;
+                const box = handlerBoxContent(handler);
+                return (
+                  <button
+                    type="button"
+                    key={handler.id}
+                    className={`tx-activity-box ${
+                      activitySelected ? 'selected' : ''
+                    }`}
+                    style={{
+                      gridColumn: 2 * placement.depth + 2,
+                      gridRow: `${placement.top + 1} / ${placement.bottom + 2}`,
+                    }}
+                    data-testid={`tx-activity-${transaction.name}-${placement.handlerIndex}`}
+                    data-handler-type={handler.type}
+                    title={`${handler.type}: ${box.subtitle} (right-click for actions)`}
+                    onClick={(domEvent) => {
+                      domEvent.stopPropagation();
+                      select('transaction-handler', handler.id, {
+                        transactionId: transaction.id,
+                      });
+                    }}
+                    onContextMenu={(domEvent) => {
+                      domEvent.preventDefault();
+                      domEvent.stopPropagation();
+                      select('transaction-handler', handler.id, {
+                        transactionId: transaction.id,
+                      });
+                      openTxContextMenu(
+                        domEvent.clientX,
+                        domEvent.clientY,
+                        transaction.id,
+                        { kind: 'handler', id: handler.id },
+                      );
+                    }}
+                  >
+                    <span className="tx-activity-title">{box.title}</span>
+                    <span className="tx-activity-server">{box.subtitle}</span>
+                    {box.badge && (
+                      <span className="tx-activity-badge">{box.badge}</span>
+                    )}
+                  </button>
+                );
+              })}
+              {layout.arrows.map((arrow) => (
+                <Fragment key={arrow.key}>
+                  {renderTransactionEventArrow(
+                    transaction,
+                    arrow.ref,
+                    arrow.col,
+                    arrow.row,
+                  )}
+                </Fragment>
+              ))}
+            </>
           )}
         </div>
       ),
@@ -2107,7 +2385,12 @@ export function VisualEditor({
       ];
       return (
         <div className="visual-checkbox-group">
-          <span className="visual-group-label">{label}</span>
+          <span className="visual-group-label field-label">
+            <span>{label}</span>
+            {visualFieldHelp(label) && (
+              <HelpTip text={visualFieldHelp(label)!} label={label} />
+            )}
+          </span>
           {checkboxOptions.length === 0 ? (
             <p className="field-hint">No events defined yet.</p>
           ) : (
@@ -2425,45 +2708,44 @@ export function VisualEditor({
     );
   };
 
-  const renderTxInsertActions = (tx: VisualTransaction, target: TxTarget) => (
-    <div className="visual-subsection">
-      <div className="visual-subsection-head">
-        <h4>Add after selected</h4>
+  const renderTxInsertActions = (tx: VisualTransaction, target: TxTarget) => {
+    const eventTarget =
+      target.kind === 'external-event' || target.kind === 'internal-event';
+    return (
+      <div className="visual-subsection">
+        <div className="visual-subsection-head">
+          <h4>Add after selected</h4>
+        </div>
+        <div className="tx-insert-actions">
+          {!eventTarget && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              onClick={() => handleTxInsert(tx.id, target, 'internal-event', 'after')}
+              data-testid="add-internal-event-button"
+            >
+              <Icon name="plus" size={13} />
+              Add internal event
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-small"
+            onClick={() => handleTxInsert(tx.id, target, 'handler', 'after')}
+            data-testid="add-handler-button"
+          >
+            <Icon name="plus" size={13} />
+            Add handler
+          </button>
+        </div>
+        <p className="field-hint">
+          {eventTarget
+            ? 'A new event handler is inserted after the selected event. Events are added from the transaction.'
+            : 'New handlers or internal events are inserted after the selected handler. Events are added from the transaction.'}
+        </p>
       </div>
-      <div className="tx-insert-actions">
-        <button
-          type="button"
-          className="btn btn-secondary btn-small"
-          onClick={() => handleTxInsert(tx.id, target, 'external-event', 'after')}
-          data-testid="add-external-event-button"
-        >
-          <Icon name="plus" size={13} />
-          Add external event
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary btn-small"
-          onClick={() => handleTxInsert(tx.id, target, 'internal-event', 'after')}
-          data-testid="add-internal-event-button"
-        >
-          <Icon name="plus" size={13} />
-          Add internal event
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary btn-small"
-          onClick={() => handleTxInsert(tx.id, target, 'handler', 'after')}
-          data-testid="add-handler-button"
-        >
-          <Icon name="plus" size={13} />
-          Add handler
-        </button>
-      </div>
-      <p className="field-hint">
-        New elements are inserted after the selected element.
-      </p>
-    </div>
-  );
+    );
+  };
 
   /* ------------------------------ inspector ------------------------------ */
 
@@ -2490,12 +2772,18 @@ export function VisualEditor({
             change its fields in the transaction inspector.
           </p>
           <dl className="tx-event-data" data-testid="tx-event-data">
-            {eventDataRows.map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value.trim() !== '' ? value : '—'}</dd>
-              </div>
-            ))}
+            {eventDataRows.map(([label, value]) => {
+              const help = eventDataHelp(label);
+              return (
+                <div key={label}>
+                  <dt>
+                    <span>{label}</span>
+                    {help && <HelpTip text={help} label={label} />}
+                  </dt>
+                  <dd>{value.trim() !== '' ? value : '—'}</dd>
+                </div>
+              );
+            })}
           </dl>
           <div className="tx-focused-actions">
             <button
@@ -2644,6 +2932,11 @@ export function VisualEditor({
       );
     } else if (selectedScheduler) {
       const isEdf = selectedScheduler.policy === 'edf';
+      const hostProcessor = model.processors.find(
+        (item) =>
+          item.name.trim().toLowerCase() ===
+          selectedScheduler.hostProcessor.trim().toLowerCase(),
+      );
       body = (
         <>
           <Field
@@ -2783,6 +3076,43 @@ export function VisualEditor({
                   }
                 />
               </Field>
+            </div>
+          )}
+          {hostProcessor && (
+            <div className="visual-subsection">
+              <div className="visual-subsection-head">
+                <h4>Host processor</h4>
+              </div>
+              <dl
+                className="tx-event-data"
+                data-testid="scheduler-host-info"
+              >
+                {(
+                  [
+                    ['Name', hostProcessor.name],
+                    ['Type', hostProcessor.type || 'Regular_Processor'],
+                    ['Speed factor', hostProcessor.speedFactor],
+                    [
+                      'Interrupt priorities',
+                      `${hostProcessor.minInterruptPriority}..${hostProcessor.maxInterruptPriority}`,
+                    ],
+                    [
+                      'Priority range',
+                      `${hostProcessor.minPriority}..${hostProcessor.maxPriority}`,
+                    ],
+                  ] as Array<[string, string]>
+                ).map(([label, value]) => (
+                  <div key={label}>
+                    <dt>
+                      <span>{label}</span>
+                      {visualFieldHelp(label) && (
+                        <HelpTip text={visualFieldHelp(label)!} label={label} />
+                      )}
+                    </dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
             </div>
           )}
         </>
@@ -3041,7 +3371,13 @@ export function VisualEditor({
               }
             />
             <span>
-              <strong>SRP synchronization parameters</strong>
+              <span className="option-title-row">
+                <strong>SRP synchronization parameters</strong>
+                <HelpTip
+                  text={visualFieldHelp('SRP synchronization parameters')!}
+                  label="SRP synchronization parameters"
+                />
+              </span>
               <small>Synchronization_Parameters =&gt; (Type =&gt; SRP_Parameters)</small>
             </span>
           </label>
@@ -3169,7 +3505,13 @@ export function VisualEditor({
           )}
           {opType === 'Simple' && (
             <div className="visual-checkbox-group">
-              <span className="visual-group-label">Shared resources used</span>
+              <span className="visual-group-label field-label">
+                <span>Shared resources used</span>
+                <HelpTip
+                  text={visualFieldHelp('Shared resources used')!}
+                  label="Shared resources used"
+                />
+              </span>
               {model.sharedResources.length === 0 ? (
                 <p className="field-hint">No shared resources defined yet.</p>
               ) : (
@@ -3202,7 +3544,13 @@ export function VisualEditor({
           )}
           {showsMembers && (
             <div className="visual-checkbox-group">
-              <span className="visual-group-label">Member operations</span>
+              <span className="visual-group-label field-label">
+                <span>Member operations</span>
+                <HelpTip
+                  text={visualFieldHelp('Member operations')!}
+                  label="Member operations"
+                />
+              </span>
               {model.operations.filter(
                 (operation) => operation.id !== selectedOperation.id,
               ).length === 0 ? (
@@ -3771,17 +4119,156 @@ export function VisualEditor({
         add('Add internal event after', 'tx-menu-add-internal-event-after', 'internal-event', 'after');
         remove('Delete event handler');
       } else if (target.kind === 'external-event') {
-        add('Add external event after', 'tx-menu-add-external-event-after', 'external-event', 'after');
-        add('Add internal event after', 'tx-menu-add-internal-event-after', 'internal-event', 'after');
         add('Add event handler after', 'tx-menu-add-handler-after', 'handler', 'after');
         remove('Delete external event');
       } else {
-        add('Add internal event after', 'tx-menu-add-internal-event-after', 'internal-event', 'after');
         add('Add event handler after', 'tx-menu-add-handler-after', 'handler', 'after');
         remove('Delete internal event');
       }
     }
   }
+
+  const hasRegularProcessor = model.processors.some(
+    (processor) =>
+      (processor.type || 'Regular_Processor') !== 'Fixed_Priority_Processor',
+  );
+  const canvasMenuItems: TxMenuItem[] = [];
+  if (canvasMenu) {
+    const addCanvasItem = (
+      label: string,
+      testId: string,
+      action: () => void,
+      disabled = false,
+      title?: string,
+    ) => {
+      canvasMenuItems.push({ label, testId, action, disabled, title });
+    };
+    if (canvasMenu.page === 'resources') {
+      addCanvasItem('New Processor', 'canvas-menu-new-processor', addProcessor, readOnly);
+      addCanvasItem(
+        'New Primary Scheduler',
+        'canvas-menu-new-scheduler',
+        addScheduler,
+        readOnly || !hasRegularProcessor,
+        model.processors.length === 0
+          ? 'Create a processor first'
+          : 'Add a primary scheduler hosted by the first processor',
+      );
+    } else if (canvasMenu.page === 'servers') {
+      addCanvasItem(
+        'New Scheduling Server',
+        'canvas-menu-new-server',
+        addServer,
+        readOnly || model.schedulers.length === 0,
+        model.schedulers.length === 0
+          ? 'Create a scheduler first'
+          : 'Add a regular scheduling server',
+      );
+    } else if (canvasMenu.page === 'shared') {
+      addCanvasItem(
+        'New Shared Resource',
+        'canvas-menu-new-shared',
+        addSharedResource,
+        readOnly,
+      );
+    } else if (canvasMenu.page === 'operations') {
+      addCanvasItem(
+        'New Simple Operation',
+        'canvas-menu-new-simple-operation',
+        () => addOperation('Simple'),
+        readOnly,
+      );
+      addCanvasItem(
+        'New Composite Operation',
+        'canvas-menu-new-composite-operation',
+        () => addOperation('Composite'),
+        readOnly,
+      );
+    } else if (canvasMenu.page === 'transactions') {
+      addCanvasItem(
+        'New Transaction',
+        'canvas-menu-new-transaction',
+        addTransaction,
+        readOnly,
+      );
+    }
+  }
+
+  const renderVisualEditorToolbar = () => {
+    const toolbarActions =
+      onCopy || onDownload ? (
+        <div className="toolbar-group editor-toolbar-actions">
+          {onCopy && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              onClick={onCopy}
+              title="Copy the MAST model text to the clipboard"
+              data-testid="copy-mast-button"
+            >
+              <Icon name="copy" size={14} />
+              Copy MAST
+            </button>
+          )}
+          {onDownload && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              onClick={onDownload}
+              title="Download the current MAST model as a .txt file"
+              data-testid="download-mast-button"
+            >
+              <Icon name="download" size={14} />
+              Download .txt
+            </button>
+          )}
+        </div>
+      ) : null;
+    return (
+      <div
+        className="editor-toolbar visual-editor-toolbar"
+        data-testid="visual-editor-toolbar"
+      >
+        <div className="toolbar-group">
+          {readOnly && (
+            <span className="editor-hint">Read-only visual preview.</span>
+          )}
+          {!readOnly && onSave && (
+            <button
+              type="button"
+              className="btn btn-primary btn-small"
+              onClick={onSave}
+              disabled={saving || !dirty}
+              title="Save the current visual system"
+              data-testid="save-visual-button"
+            >
+              <Icon name="save" size={16} />
+              {saving ? 'Saving…' : 'Save'}
+            </button>
+          )}
+          {!readOnly && onDiscard && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              onClick={onDiscard}
+              disabled={saving || !dirty}
+              title="Discard unsaved changes and restore the last saved system"
+              data-testid="discard-visual-button"
+            >
+              <Icon name="x" size={14} />
+              Discard unsaved changes
+            </button>
+          )}
+          {!readOnly && dirty && (
+            <span className="editor-dirty-label" data-testid="visual-dirty-label">
+              Unsaved changes
+            </span>
+          )}
+        </div>
+        {toolbarActions}
+      </div>
+    );
+  };
 
   const pageForId = page;
 
@@ -3790,6 +4277,7 @@ export function VisualEditor({
       className={`visual-editor ${readOnly ? 'visual-readonly' : ''}`}
       data-testid="visual-editor"
     >
+      {renderVisualEditorToolbar()}
       {readOnly && (
         <div className="visual-readonly-banner" role="status">
           <Icon name="info" size={14} />
@@ -3805,6 +4293,8 @@ export function VisualEditor({
             onChange={(next) => {
               setPage(next);
               setSelection(null);
+              setTxMenu(null);
+              setCanvasMenu(null);
             }}
             ariaLabel="Visual editor notebooks"
             idPrefix="visual-page"
@@ -3867,12 +4357,13 @@ export function VisualEditor({
                     New Primary Scheduler
                   </button>
                 </div>
-                <span className="visual-toolbar-hint">
-                  Click to select · drag to arrange · right-click to select
-                </span>
+                  <span className="visual-toolbar-hint">Click to select · drag to arrange · right-click to select</span>
               </div>
               <div className="visual-page-body">
-                <div className="visual-canvas-pane">
+                <div
+                  className="visual-canvas-pane"
+                  onContextMenu={(event) => handleCanvasContextMenu(event, page)}
+                >
                   <VisualCanvasBoard
                     nodes={resourceNodes}
                     links={resourceLinks}
@@ -3924,12 +4415,13 @@ export function VisualEditor({
                     RM priorities
                   </button>
                 </div>
-                <span className="visual-toolbar-hint">
-                  Servers are attached to schedulers; edit policy and priority in Properties
-                </span>
+                  <span className="visual-toolbar-hint">Servers are attached to schedulers; edit policy and priority in Properties</span>
               </div>
               <div className="visual-page-body">
-                <div className="visual-canvas-pane">
+                <div
+                  className="visual-canvas-pane"
+                  onContextMenu={(event) => handleCanvasContextMenu(event, page)}
+                >
                   <VisualCanvasBoard
                     nodes={serverNodes}
                     links={serverLinks}
@@ -3959,12 +4451,13 @@ export function VisualEditor({
                     New Shared Resource
                   </button>
                 </div>
-                <span className="visual-toolbar-hint">
-                  Priority inheritance, immediate ceiling, and SRP resources
-                </span>
+                  <span className="visual-toolbar-hint">Priority inheritance, immediate ceiling, and SRP resources</span>
               </div>
               <div className="visual-page-body">
-                <div className="visual-canvas-pane">
+                <div
+                  className="visual-canvas-pane"
+                  onContextMenu={(event) => handleCanvasContextMenu(event, page)}
+                >
                   {sharedNodes.length === 0 ? (
                     <div className="visual-empty-canvas" data-testid="visual-empty-shared">
                       <Icon name="database" size={24} />
@@ -4011,12 +4504,13 @@ export function VisualEditor({
                     New Composite Operation
                   </button>
                 </div>
-                <span className="visual-toolbar-hint">
-                  Simple operations have execution times; composite and enclosing operations may reference other operations
-                </span>
+                  <span className="visual-toolbar-hint">Simple operations have execution times; composite and enclosing operations may reference other operations</span>
               </div>
               <div className="visual-page-body">
-                <div className="visual-canvas-pane">
+                <div
+                  className="visual-canvas-pane"
+                  onContextMenu={(event) => handleCanvasContextMenu(event, page)}
+                >
                   <VisualCanvasBoard
                     nodes={operationNodes}
                     links={operationLinks}
@@ -4046,12 +4540,13 @@ export function VisualEditor({
                     New Transaction
                   </button>
                 </div>
-                <span className="visual-toolbar-hint">
-                  Each event handler is a box; events are clickable arrows between them
-                </span>
+                  <span className="visual-toolbar-hint">Each event handler is a box; events are clickable arrows between them</span>
               </div>
               <div className="visual-page-body">
-                <div className="visual-canvas-pane">
+                <div
+                  className="visual-canvas-pane"
+                  onContextMenu={(event) => handleCanvasContextMenu(event, page)}
+                >
                   <VisualCanvasBoard
                     nodes={transactionNodes}
                     links={[]}
@@ -4077,32 +4572,6 @@ export function VisualEditor({
               hidden
             />
           ))}
-      </div>
-
-      <div className="visual-footer">
-        <div className="visual-footer-bar">
-          <div className="visual-footer-actions" />
-          <div className="visual-footer-actions">
-            <button type="button" className="btn btn-ghost btn-small" onClick={onCopy}>
-              <Icon name="copy" size={14} />
-              Copy MAST
-            </button>
-            <button type="button" className="btn btn-ghost btn-small" onClick={onDownload}>
-              <Icon name="download" size={14} />
-              Download .txt
-            </button>
-          </div>
-        </div>
-
-        <details className="visual-generated-details" data-testid="visual-generated-details">
-          <summary>
-            <Icon name="code" size={14} />
-            {previewTitle} ({previewText.split('\n').length} lines)
-          </summary>
-          <pre className="code-preview" data-testid="visual-preview">
-            {previewText}
-          </pre>
-        </details>
       </div>
 
       {txMenu && txMenuItems.length > 0 && (
@@ -4133,6 +4602,37 @@ export function VisualEditor({
                 {item.label}
               </button>
             </Fragment>
+          ))}
+        </div>
+      )}
+
+      {canvasMenu && canvasMenuItems.length > 0 && (
+        <div
+          className="tx-context-menu"
+          role="menu"
+          aria-label="Canvas actions"
+          data-testid="canvas-context-menu"
+          style={{ left: canvasMenu.x, top: canvasMenu.y }}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          {canvasMenuItems.map((item) => (
+            <button
+              key={item.testId}
+              type="button"
+              role="menuitem"
+              className="tx-context-menu-item"
+              data-testid={item.testId}
+              disabled={item.disabled}
+              title={item.title}
+              onClick={() => {
+                if (item.disabled) return;
+                setCanvasMenu(null);
+                item.action();
+              }}
+            >
+              <Icon name="plus" size={12} />
+              {item.label}
+            </button>
           ))}
         </div>
       )}

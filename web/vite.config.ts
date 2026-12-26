@@ -7,6 +7,54 @@ import { defineConfig, type Plugin } from 'vitest/config';
 const BASE = '/MAST-web/';
 
 /**
+ * In development, a service worker left over from an earlier production
+ * preview on the same localhost origin can serve stale cached JS/CSS forever
+ * because dev asset URLs are stable. Unregister it and clear MAST caches once
+ * when serving the dev server, then reload to get fresh modules.
+ */
+function devServiceWorkerCleanupPlugin(): Plugin {
+  return {
+    name: 'mast-web-dev-service-worker-cleanup',
+    apply: 'serve',
+    transformIndexHtml(html) {
+      const script = `(function () {
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.getRegistrations().then(function (regs) {
+    if (!regs.length) return;
+    Promise.all(regs.map(function (reg) { return reg.unregister(); }))
+      .then(function () {
+        if (!('caches' in window)) return;
+        return caches.keys().then(function (keys) {
+          return Promise.all(
+            keys
+              .filter(function (key) { return key.indexOf('mast-web-') === 0; })
+              .map(function (key) { return caches.delete(key); })
+          );
+        });
+      })
+      .then(function () {
+        if (sessionStorage.getItem('mast-web-dev-sw-reset')) return;
+        sessionStorage.setItem('mast-web-dev-sw-reset', '1');
+        window.location.reload();
+      });
+  }).catch(function () {});
+})();`;
+      return {
+        html,
+        tags: [
+          {
+            tag: 'script',
+            attrs: {},
+            children: script,
+            injectTo: 'head-prepend',
+          },
+        ],
+      };
+    },
+  };
+}
+
+/**
  * Generates dist/sw.js after the build with the exact artifact list
  * (hashed JS/CSS, wasm, examples, icons) so the application works
  * offline after the first load.
@@ -125,7 +173,7 @@ self.addEventListener('fetch', (event) => {
 
 export default defineConfig({
   base: BASE,
-  plugins: [react(), serviceWorkerPlugin()],
+  plugins: [react(), devServiceWorkerCleanupPlugin(), serviceWorkerPlugin()],
   build: {
     target: 'es2022',
     sourcemap: false,

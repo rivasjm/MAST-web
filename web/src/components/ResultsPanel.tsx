@@ -666,7 +666,7 @@ export function ResultsTabs({
     { id: 'overview' as const, label: 'Overview', icon: <Icon name="list" size={15} />, testId: 'result-tab-overview' },
     {
       id: 'flows' as const,
-      label: 'Flows & Tasks',
+      label: 'Transactions & Tasks',
       icon: <Icon name="cpu" size={15} />,
       count: parsed.transactions.length || undefined,
       testId: 'result-tab-flows',
@@ -1111,7 +1111,7 @@ export function ResultsTabs({
       <TabPanel idPrefix="results" id="flows" active={mode === 'visual' && tab === 'flows'} className="results-body">
         {parsed.transactions.length === 0 ? (
           <div className="empty-state compact-empty">
-            <h3>No flow or transaction results</h3>
+            <h3>No transaction results</h3>
             <p>
               This run did not return transaction timing results. If the model is not
               schedulable, MAST may still report utilization above; see Overview and
@@ -1227,7 +1227,7 @@ export function ResultsTabs({
                     {txRows.length > 0 && (
                       <details className="flow-tasks">
                         <summary>
-                          Tasks under this flow ({txRows.length})
+                          Tasks under this transaction ({txRows.length})
                         </summary>
                         <TaskTable
                           rows={txRows}

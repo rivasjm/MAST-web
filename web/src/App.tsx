@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Header } from './components/Header';
-import { Footer } from './components/Footer';
 import { TextEditor } from './components/TextEditor';
 import { VisualEditor, type VisualPage } from './components/VisualEditor';
 import { AnalysisPage } from './components/AnalysisPage';
@@ -139,6 +138,15 @@ function defaultPageForSource(source: 'visual' | 'text'): EditorPage {
   return source === 'visual' ? 'visual' : 'text';
 }
 
+function defaultPageForRecord(
+  record: SavedSystemRecord,
+  source: 'visual' | 'text',
+): EditorPage {
+  // Built-in examples always open in the graphical Visual editor by default.
+  if (record.origin?.startsWith('builtin:')) return 'visual';
+  return defaultPageForSource(source);
+}
+
 function stableConfigKey(config: RunConfig): string {
   return JSON.stringify(config);
 }
@@ -147,9 +155,14 @@ export default function App() {
   /* ------------------------------ preferences ----------------------------- */
   const [preferences, setPreferences] = useState<Preferences>(() => loadPreferences());
   const [theme, setTheme] = useState(preferences.theme);
+  const [systemDark, setSystemDark] = useState(() =>
+    typeof window === 'undefined'
+      ? false
+      : window.matchMedia('(prefers-color-scheme: dark)').matches,
+  );
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
-  const [attributionOpen, setAttributionOpen] = useState(false);
+  const [engineInfoOpen, setEngineInfoOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const resettingRef = useRef(false);
   const [prefsDraft, setPrefsDraft] = useState<Preferences>(preferences);
@@ -166,6 +179,7 @@ export default function App() {
   const [textContent, setTextContent] = useState(initialEntry?.textContent ?? '');
   const [textDraft, setTextDraft] = useState(initialEntry?.textContent ?? '');
   const [textDirty, setTextDirty] = useState(false);
+  const [visualDirty, setVisualDirty] = useState(false);
   const [textSaving, setTextSaving] = useState(false);
   const [textSaveError, setTextSaveError] = useState<{
     message: string;
@@ -253,6 +267,7 @@ export default function App() {
   const runningRef = useRef(false);
   const convertingRef = useRef(false);
   const textDirtyRef = useRef(false);
+  const visualDirtyRef = useRef(false);
   const initializedRef = useRef(false);
   const globalImportInputRef = useRef<HTMLInputElement | null>(null);
   const workspaceImportInputRef = useRef<HTMLInputElement | null>(null);
@@ -269,7 +284,10 @@ export default function App() {
     ? cases.find((item) => item.id === activeCaseId) ?? null
     : null;
   const activePage: EditorPage = activeCaseId
-    ? casePages[activeCaseId] ?? defaultPageForSource(source)
+    ? casePages[activeCaseId] ??
+      (activeCaseRecord
+        ? defaultPageForRecord(activeCaseRecord, source)
+        : defaultPageForSource(source))
     : 'visual';
 
   const generated = useMemo(
@@ -284,6 +302,7 @@ export default function App() {
   const validation = generated.validation;
   const previewText = generated.text;
   const currentText = source === 'visual' ? previewText : textContent;
+  const hasUnsavedChanges = textDirty || visualDirty;
 
   const effectiveRunConfig = useMemo(() => withComputedArgs(runConfig), [runConfig]);
   const validationRunConfig = useMemo(
@@ -333,9 +352,14 @@ export default function App() {
     if (hasEdf && !hasFixed) {
       hints.classic_rm = 'requires a Fixed_Priority scheduler';
       hints.non_preemptive_rm = 'requires a Fixed_Priority scheduler';
+      hints.non_preemptive_regions = 'requires a Fixed_Priority processor';
     }
     if (hasFixed && !hasEdf) {
       hints.edf_monoprocessor = 'requires an EDF scheduler (EDF_Only)';
+    }
+    if (!/Secondary_Scheduler/i.test(currentText)) {
+      hints.edf_within_priorities =
+        'requires a Secondary_Scheduler (EDF within fixed priorities)';
     }
     return hints;
   }, [currentText]);
@@ -546,20 +570,19 @@ export default function App() {
   }, [persistDraft, activeCaseId, systemName, source, textContent, visualModel, runConfig]);
 
   /* ------------------------------- effects -------------------------------- */
+  const effectiveTheme: 'light' | 'dark' =
+    theme === 'system' ? (systemDark ? 'dark' : 'light') : theme;
+
   useEffect(() => {
-    const applyTheme = () => {
-      const dark =
-        theme === 'dark' ||
-        (theme === 'system' &&
-          window.matchMedia('(prefers-color-scheme: dark)').matches);
-      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    };
-    applyTheme();
-    if (theme !== 'system') return;
     const media = window.matchMedia('(prefers-color-scheme: dark)');
-    media.addEventListener('change', applyTheme);
-    return () => media.removeEventListener('change', applyTheme);
-  }, [theme]);
+    const onChange = () => setSystemDark(media.matches);
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = effectiveTheme;
+  }, [effectiveTheme]);
 
   useEffect(() => {
     const onOnline = () => setOnline(true);
@@ -617,10 +640,24 @@ export default function App() {
         (nextSource === 'visual' && hasVisualObjects
           ? generateMastModel(nextVisual, caseRecord.name || 'system', today()).text
           : '');
+      const recordVisual = normalizeVisualModel(
+        caseRecord.visualModel ?? createDefaultVisualModel(),
+      );
+      const draftModelDiffers =
+        Boolean(useDraft) &&
+        (nextSource !== caseRecord.source ||
+          resolvedText !== caseRecord.textContent ||
+          (nextSource === 'visual' &&
+            JSON.stringify(normalizeVisualModel(nextVisual)) !==
+              JSON.stringify(recordVisual)));
+      const nextVisualDirty = draftModelDiffers && nextSource === 'visual';
+      const nextTextDirty = draftModelDiffers && nextSource === 'text';
       setTextContent(resolvedText);
       setTextDraft(resolvedText);
-      setTextDirty(false);
-      textDirtyRef.current = false;
+      setTextDirty(nextTextDirty);
+      textDirtyRef.current = nextTextDirty;
+      setVisualDirty(nextVisualDirty);
+      visualDirtyRef.current = nextVisualDirty;
       setTextSaving(false);
       setTextSaveError(null);
       setBaseRevision(caseRecord.revision);
@@ -631,7 +668,7 @@ export default function App() {
               caseRecord.analysisConfig ?? defaultConfigFromPreferences(preferences),
             ),
       );
-      setSaveState('saved');
+      setSaveState(draftModelDiffers ? 'dirty' : 'saved');
       setConflict(null);
       setJumpToLine(null);
     },
@@ -652,7 +689,8 @@ export default function App() {
         const nextPage =
           pageOverride ??
           previous[system.id] ??
-          defaultPageForSource(
+          defaultPageForRecord(
+            system,
             draft && draft.baseRevision === system.revision
               ? draft.source
               : system.source,
@@ -666,6 +704,9 @@ export default function App() {
 
   const openCaseRecord = useCallback(
     (caseRecord: SavedSystemRecord, pageOverride?: EditorPage) => {
+      const resolvedPage =
+        pageOverride ??
+        (caseRecord.origin?.startsWith('builtin:') ? 'visual' : undefined);
       if (!openCaseIds.includes(caseRecord.id)) {
         setOpenCaseIds((previous) =>
           previous.includes(caseRecord.id) ? previous : [...previous, caseRecord.id],
@@ -673,13 +714,13 @@ export default function App() {
       }
       if (activeCaseIdRef.current === caseRecord.id) {
         setSelectedCaseId(caseRecord.id);
-        if (pageOverride) {
-          setCasePages((previous) => ({ ...previous, [caseRecord.id]: pageOverride }));
+        if (resolvedPage) {
+          setCasePages((previous) => ({ ...previous, [caseRecord.id]: resolvedPage }));
         }
         setSidebarOpen(false);
         return;
       }
-      activateCase(caseRecord.id, pageOverride);
+      activateCase(caseRecord.id, resolvedPage);
     },
     [openCaseIds, activateCase],
   );
@@ -812,17 +853,24 @@ export default function App() {
     }
   };
 
-  const handleDownloadCase = (caseRecord?: SavedSystemRecord) => {
+  const handleDownloadCase = (
+    caseRecord?: SavedSystemRecord,
+    contentOverride?: string,
+  ) => {
     const target = caseRecord
       ? {
           name: caseRecord.name,
           content:
-            caseRecord.id === activeCaseId && caseRecord.source === source
+            contentOverride ??
+            (caseRecord.id === activeCaseId && caseRecord.source === source
               ? currentText
-              : caseRecord.textContent,
+              : caseRecord.textContent),
         }
       : activeCaseRecord
-        ? { name: caseRecordName(activeCaseRecord), content: currentText }
+        ? {
+            name: caseRecordName(activeCaseRecord),
+            content: contentOverride ?? currentText,
+          }
         : null;
     if (!target) return;
     const filename = `${slugifyModelName(target.name || 'system')}.txt`;
@@ -1136,7 +1184,7 @@ export default function App() {
               loadCaseState(freshActive);
               setCasePages((previous) => ({
                 ...previous,
-                [activeId]: defaultPageForSource(freshActive.source),
+                [activeId]: defaultPageForRecord(freshActive, freshActive.source),
               }));
             }
           }
@@ -1252,7 +1300,8 @@ export default function App() {
           const draft = draftsRef.current[system.id];
           const page =
             initialDraft?.casePages?.[system.id] ??
-            defaultPageForSource(
+            defaultPageForRecord(
+              system,
               draft && draft.baseRevision === system.revision
                 ? draft.source
                 : system.source,
@@ -1282,32 +1331,40 @@ export default function App() {
     const current = cases.find((item) => item.id === activeCaseId);
     if (!current) return;
     const trimmedName = systemName.trim() || current.name || 'system';
-    const savedContent = source === 'visual' ? generated.text : textContent;
-    const nextVisual = source === 'visual' ? visualModel : undefined;
+    const workingContent = source === 'visual' ? generated.text : textContent;
+    const workingVisual = source === 'visual' ? visualModel : undefined;
     const nextConfig = normalizeRunConfig(runConfig);
-    const changed =
+    const modelDirtyNow = textDirtyRef.current || visualDirtyRef.current;
+    const metaChanged =
       current.name !== trimmedName ||
-      current.source !== source ||
-      current.textContent !== savedContent ||
-      JSON.stringify(current.visualModel ?? null) !== JSON.stringify(nextVisual ?? null) ||
       stableConfigKey(current.analysisConfig ?? defaultConfigFromPreferences(preferences)) !==
         stableConfigKey(nextConfig);
+    const modelChanged =
+      current.source !== source ||
+      current.textContent !== workingContent ||
+      JSON.stringify(current.visualModel ?? null) !== JSON.stringify(workingVisual ?? null);
+    // Model edits stay unsaved until Save/Discard. Metadata (name/analysis
+    // configuration) still autosaves without touching pending model changes.
+    const changed = metaChanged || (!modelDirtyNow && modelChanged);
     if (!changed) {
-      if (saveState !== 'saved' && saveState !== 'conflict') setSaveState('saved');
+      if (modelDirtyNow) {
+        if (saveState === 'saving') setSaveState('dirty');
+      } else if (saveState !== 'saved' && saveState !== 'conflict') {
+        setSaveState('saved');
+      }
       return;
     }
     setSaveState('saving');
-    if (textDirtyRef.current) return;
     const timer = setTimeout(async () => {
-      if (resettingRef.current || textDirtyRef.current) return;
+      if (resettingRef.current) return;
       try {
         const result = await updateSystemWithRevision(
           activeCaseId,
           {
             name: trimmedName,
-            source,
-            textContent: savedContent,
-            visualModel: nextVisual,
+            source: modelDirtyNow ? current.source : source,
+            textContent: modelDirtyNow ? current.textContent : workingContent,
+            visualModel: modelDirtyNow ? current.visualModel : workingVisual,
             analysisConfig: nextConfig,
           },
           baseRevision ?? current.revision,
@@ -1317,7 +1374,7 @@ export default function App() {
             previous.map((item) => (item.id === result.record.id ? result.record : item)),
           );
           setBaseRevision(result.record.revision);
-          setSaveState('saved');
+          setSaveState(modelDirtyNow ? 'dirty' : 'saved');
         } else if (result.status === 'conflict') {
           setConflict({ caseId: activeCaseId, current: result.current });
           setSaveState('conflict');
@@ -1349,6 +1406,8 @@ export default function App() {
     cases,
     conflict,
     preferences,
+    textDirty,
+    visualDirty,
   ]);
 
   /* ------------------------------ editing actions ------------------------- */
@@ -1459,6 +1518,8 @@ export default function App() {
         setSaveState('saved');
         setTextDirty(false);
         textDirtyRef.current = false;
+        setVisualDirty(false);
+        visualDirtyRef.current = false;
         setTextSaveError(null);
         addLog(`Saved changes to "${caseName}".`, 'info', activeCaseId, caseName);
         return true;
@@ -1553,6 +1614,60 @@ export default function App() {
     setTextSaving(false);
   };
 
+  const handleSaveVisual = async () => {
+    if (!activeCaseId || !activeCaseRecord || saveState === 'saving') return;
+    if (textDirtyRef.current) {
+      await handleSaveText();
+      return;
+    }
+    if (!visualDirtyRef.current) return;
+    const caseName = systemName.trim() || activeCaseRecord.name || 'system';
+    setTextSaveError(null);
+    const nextText = generateMastModel(visualModel, caseName, today()).text;
+    const saved = await persistSavedText('visual', visualModel, nextText, caseName);
+    if (saved) {
+      setSource('visual');
+      setTextContent(nextText);
+      setTextDraft(nextText);
+    }
+  };
+
+  const handleDiscardChanges = () => {
+    if (!activeCaseRecord || !activeCaseId) return;
+    if (saveState === 'saving' || textSaving) return;
+    const savedVisual = normalizeVisualModel(
+      activeCaseRecord.visualModel ?? createDefaultVisualModel(),
+    );
+    const savedText = activeCaseRecord.textContent;
+    const savedSource = activeCaseRecord.source;
+    setSystemName(activeCaseRecord.name);
+    setSource(savedSource);
+    setVisualModel(savedVisual);
+    setTextContent(savedText);
+    setTextDraft(savedText);
+    setTextDirty(false);
+    textDirtyRef.current = false;
+    setVisualDirty(false);
+    visualDirtyRef.current = false;
+    setTextSaving(false);
+    setTextSaveError(null);
+    setRunConfig(
+      normalizeRunConfig(
+        activeCaseRecord.analysisConfig ?? defaultConfigFromPreferences(preferences),
+      ),
+    );
+    setBaseRevision(activeCaseRecord.revision);
+    setSaveState('saved');
+    setJumpToLine(null);
+    const caseName = activeCaseRecord.name || 'system';
+    addLog(
+      `Discarded unsaved changes in "${systemName.trim() || caseName}".`,
+      'info',
+      activeCaseId,
+      systemName.trim() || caseName,
+    );
+  };
+
   const convertTextCaseToVisual = (nextModel: VisualModel) => {
     const currentParsed = parseMastToVisual(textContent);
     if (!currentParsed.parsed || currentParsed.unsupported.length > 0) return;
@@ -1577,6 +1692,8 @@ export default function App() {
     setTextDraft(nextText);
     setTextDirty(false);
     textDirtyRef.current = false;
+    setVisualDirty(true);
+    visualDirtyRef.current = true;
     setTextSaveError(null);
     setSaveState('dirty');
     addLog(
@@ -1599,6 +1716,8 @@ export default function App() {
       setTextDraft(nextText);
       setTextDirty(false);
       textDirtyRef.current = false;
+      setVisualDirty(true);
+      visualDirtyRef.current = true;
       setTextSaveError(null);
       setSaveState('dirty');
       return;
@@ -2233,12 +2352,20 @@ export default function App() {
 
   /* ------------------------------ preferences ----------------------------- */
   const openPreferences = () => {
-    setPrefsDraft({ ...preferences, options: { ...preferences.options } });
+    setPrefsDraft({
+      ...preferences,
+      theme: preferences.theme === 'system' ? effectiveTheme : preferences.theme,
+      options: { ...preferences.options },
+    });
     setPreferencesOpen(true);
   };
 
   const savePreferencesModal = () => {
-    const next = { ...prefsDraft, options: { ...prefsDraft.options } };
+    const next = {
+      ...prefsDraft,
+      theme: prefsDraft.theme === 'system' ? effectiveTheme : prefsDraft.theme,
+      options: { ...prefsDraft.options },
+    };
     setPreferences(next);
     setTheme(next.theme);
     savePreferences(next);
@@ -2247,8 +2374,8 @@ export default function App() {
   };
 
   const handleCycleTheme = () => {
-    const order: Array<'system' | 'light' | 'dark'> = ['system', 'light', 'dark'];
-    const next = order[(order.indexOf(theme) + 1) % order.length];
+    const next: 'light' | 'dark' =
+      effectiveTheme === 'dark' ? 'light' : 'dark';
     setTheme(next);
     const nextPrefs = { ...preferences, theme: next };
     setPreferences(nextPrefs);
@@ -2259,6 +2386,7 @@ export default function App() {
     if (preferencesOpen) setPreferencesOpen(false);
     if (aboutOpen) setAboutOpen(false);
     if (resetOpen) setResetOpen(false);
+    if (engineInfoOpen) setEngineInfoOpen(false);
   };
 
   const toggleCasesView = () => {
@@ -2344,12 +2472,11 @@ export default function App() {
     <div className="app-shell">
       <Header
         menus={menus}
-        theme={theme}
+        theme={effectiveTheme}
         onCycleTheme={handleCycleTheme}
         online={online}
         onOpenPreferences={openPreferences}
-        attributionOpen={attributionOpen}
-        onToggleAttribution={() => setAttributionOpen((open) => !open)}
+        onOpenEngineInfo={() => setEngineInfoOpen(true)}
       />
       <input
         ref={globalImportInputRef}
@@ -2645,14 +2772,30 @@ export default function App() {
                                   : null
                               }
                               onChange={handleVisualChange}
-                              previewText={
-                                source === 'visual' ? previewText : textContent
+                              onSave={() => void handleSaveVisual()}
+                              onDiscard={handleDiscardChanges}
+                              onCopy={async () => {
+                                const content = source === 'visual' ? previewText : textContent;
+                                const ok = await copyToClipboard(content);
+                                addLog(
+                                  ok
+                                    ? source === 'visual'
+                                      ? 'Copied generated MAST model to clipboard.'
+                                      : 'Copied model text to clipboard.'
+                                    : 'Could not copy to clipboard.',
+                                  ok ? 'info' : 'error',
+                                  activeCaseId,
+                                  systemName,
+                                );
+                              }}
+                              onDownload={() =>
+                                handleDownloadCase(
+                                  undefined,
+                                  source === 'visual' ? previewText : textContent,
+                                )
                               }
-                              previewTitle={
-                                source === 'visual'
-                                  ? 'Generated MAST model'
-                                  : 'Original MAST text'
-                              }
+                              dirty={hasUnsavedChanges}
+                              saving={saveState === 'saving'}
                               validation={
                                 source === 'visual'
                                   ? validation
@@ -2663,30 +2806,6 @@ export default function App() {
                                       utilization: 0,
                                     }
                               }
-                              onDownload={() => handleDownloadCase()}
-                              onCopy={async () => {
-                                if (source === 'visual') {
-                                  const ok = await copyToClipboard(previewText);
-                                  addLog(
-                                    ok
-                                      ? 'Copied generated MAST model to clipboard.'
-                                      : 'Could not copy to clipboard.',
-                                    ok ? 'info' : 'error',
-                                    activeCaseId,
-                                    systemName,
-                                  );
-                                } else {
-                                  const ok = await copyToClipboard(textContent);
-                                  addLog(
-                                    ok
-                                      ? 'Copied model text to clipboard.'
-                                      : 'Could not copy to clipboard.',
-                                    ok ? 'info' : 'error',
-                                    activeCaseId,
-                                    systemName,
-                                  );
-                                }
-                              }}
                               readOnly={
                                 source === 'text' &&
                                 (textVisualResult?.unsupported.length ?? 0) > 0
@@ -2753,8 +2872,21 @@ export default function App() {
                           onOpenFile={(file) => void handleImportFiles([file])}
                           jumpToLine={jumpToLine}
                           onSave={() => void handleSaveText()}
+                          onDiscard={handleDiscardChanges}
+                          onCopy={async () => {
+                            const ok = await copyToClipboard(textDraft);
+                            addLog(
+                              ok
+                                ? 'Copied MAST text to clipboard.'
+                                : 'Could not copy to clipboard.',
+                              ok ? 'info' : 'error',
+                              activeCaseId,
+                              systemName,
+                            );
+                          }}
+                          onDownload={() => handleDownloadCase(undefined, textDraft)}
                           saving={textSaving}
-                          dirty={textDirty}
+                          dirty={hasUnsavedChanges}
                         />
                       </div>
                     </div>
@@ -2842,55 +2974,73 @@ export default function App() {
         <div className="status-section">
           <span className="status-item" data-testid="status-active-case">
             <Icon name="fileText" size={12} />
-            {activeCaseRecord
-              ? systemName.trim() || activeCaseRecord.name
-              : 'No system open'}
+            <span className="status-text">
+              {activeCaseRecord
+                ? systemName.trim() || activeCaseRecord.name
+                : 'No system open'}
+            </span>
           </span>
           <span className="status-item" data-testid="status-save-state">
-            {saveLabel}
+            <span className="status-text">{saveLabel}</span>
           </span>
           {running && (
             <span className="status-item status-running" data-testid="status-running">
               <Icon name="loader" size={12} className="spin" />
-              Running {runningTool} for {runningCaseName}… {Math.round(elapsedMs)} ms
+              <span className="status-text">
+                Running {runningTool} for {runningCaseName}… {Math.round(elapsedMs)} ms
+              </span>
             </span>
           )}
         </div>
         <div className="status-section">
-          <button
-            type="button"
-            className={`status-button ${totalErrors > 0 ? 'has-errors' : ''}`}
-            onClick={() => {
-              setBottomPanelTab('problems');
-              setBottomPanelOpen(true);
-            }}
-            data-testid="status-problems"
+          <span
+            className="status-item status-storage"
+            title="Local storage estimate"
+            data-testid="status-storage"
           >
-            {totalErrors} error{totalErrors === 1 ? '' : 's'}, {totalWarnings} warning
-            {totalWarnings === 1 ? '' : 's'}
-          </button>
-          <span className="status-item status-storage" title="Local storage estimate">
-            {storageEstimate?.usage !== undefined
-              ? `${Math.round(storageEstimate.usage / 1024)} KB used`
-              : 'Local storage'}
+            <span className="status-text">
+              {storageEstimate?.usage !== undefined
+                ? `${Math.round(storageEstimate.usage / 1024)} KB used`
+                : 'Local storage'}
+            </span>
           </span>
           <button
             type="button"
             className="status-button"
             onClick={() => {
-              setBottomPanelTab('log');
-              setBottomPanelOpen(true);
+              if (bottomPanelOpen && bottomPanelTab === 'log') {
+                setBottomPanelOpen(false);
+              } else {
+                setBottomPanelTab('log');
+                setBottomPanelOpen(true);
+              }
             }}
+            aria-expanded={bottomPanelOpen && bottomPanelTab === 'log'}
             data-testid="status-log"
           >
-            Log ({logEntries.length})
+            <span className="status-text">Log ({logEntries.length})</span>
+          </button>
+          <button
+            type="button"
+            className={`status-button ${totalErrors > 0 ? 'has-errors' : ''}`}
+            onClick={() => {
+              if (bottomPanelOpen && bottomPanelTab === 'problems') {
+                setBottomPanelOpen(false);
+              } else {
+                setBottomPanelTab('problems');
+                setBottomPanelOpen(true);
+              }
+            }}
+            aria-expanded={bottomPanelOpen && bottomPanelTab === 'problems'}
+            data-testid="status-problems"
+          >
+            <span className="status-text">
+              {totalErrors} error{totalErrors === 1 ? '' : 's'}, {totalWarnings}{' '}
+              warning{totalWarnings === 1 ? '' : 's'}
+            </span>
           </button>
         </div>
       </div>
-
-      {attributionOpen && (
-        <Footer onClose={() => setAttributionOpen(false)} />
-      )}
 
       {toast && (
         <div
@@ -3009,13 +3159,19 @@ export default function App() {
               <label className="field">
                 <span>Theme</span>
                 <select
-                  value={prefsDraft.theme}
+                  value={
+                    prefsDraft.theme === 'system'
+                      ? effectiveTheme
+                      : prefsDraft.theme
+                  }
                   onChange={(event) =>
-                    setPrefsDraft({ ...prefsDraft, theme: event.target.value as Preferences['theme'] })
+                    setPrefsDraft({
+                      ...prefsDraft,
+                      theme: event.target.value as Preferences['theme'],
+                    })
                   }
                   data-testid="pref-theme"
                 >
-                  <option value="system">System</option>
                   <option value="light">Light</option>
                   <option value="dark">Dark</option>
                 </select>
@@ -3096,6 +3252,83 @@ export default function App() {
                 data-testid="preferences-save"
               >
                 Save preferences
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {engineInfoOpen && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setEngineInfoOpen(false);
+          }}
+        >
+          <div
+            className="modal about-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="MAST WebAssembly engine"
+            data-testid="engine-info-dialog"
+          >
+            <div className="modal-head">
+              <div>
+                <p className="eyebrow">Engine</p>
+                <h2>MAST 1.7.0.1 · WebAssembly</h2>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon btn-small"
+                onClick={() => setEngineInfoOpen(false)}
+                aria-label="Close engine information"
+                data-testid="engine-info-close"
+              >
+                <Icon name="x" size={15} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <p>
+                <strong>MAST-web</strong> · MAST engine 1.7.0.1 (Universidad de
+                Cantabria) compiled to WebAssembly with GNAT-LLVM · License{' '}
+                <a
+                  href="https://github.com/rivasjm/MAST-web/blob/main/LICENSE"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  GPL-3.0-or-later
+                </a>
+                .
+              </p>
+              <p className="muted">
+                Source code, patches, and build scripts at{' '}
+                <a
+                  href="https://github.com/rivasjm/MAST-web"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  github.com/rivasjm/MAST-web
+                </a>{' '}
+                · Original MAST at{' '}
+                <a
+                  href="https://github.com/istr-uc/MAST"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  github.com/istr-uc/MAST
+                </a>
+                . No backend or telemetry: models and results stay in your
+                browser.
+              </p>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-primary btn-small"
+                onClick={() => setEngineInfoOpen(false)}
+              >
+                Close
               </button>
             </div>
           </div>

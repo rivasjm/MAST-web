@@ -13,7 +13,7 @@ export const TOOLS: ToolInfo[] = [
     name: 'Automatic analysis',
     summary: 'Default analysis',
     description:
-      'Automatically selects the appropriate analysis for the model (EDF, fixed priorities, servers, etc.). It is the safest option to start with. Automatic selection may choose tools that are not exposed in this UI (for example offset_based_slanted).',
+      'Automatically selects the best analysis available for the model (for example offset_based_slanted for fixed-priority linear transactions, offset_based_approx for EDF, or edf_monoprocessor / non_preemptive_rm for simple transactions).',
   },
   {
     id: 'classic_rm',
@@ -42,11 +42,68 @@ export const TOOLS: ToolInfo[] = [
     restrictionHint: 'Requires an EDF scheduler (EDF_Only).',
   },
   {
+    id: 'non_preemptive_regions',
+    name: 'Non-preemptive regions',
+    summary: 'Non-preemptive regions',
+    description:
+      'Non-preemptive response-time analysis for single-processor fixed-priority systems composed of transactions with sequences of non-preemptible regions.',
+    restrictionHint:
+      'Requires a Fixed_Priority processor and transactions containing non-preemptible regions.',
+  },
+  {
+    id: 'varying_priorities',
+    name: 'Varying priorities',
+    summary: 'Varying priorities',
+    description:
+      'Varying-priorities response-time analysis for linear monoprocessor systems.',
+    restrictionHint:
+      'Requires a linear monoprocessor system with varying priorities.',
+  },
+  {
+    id: 'edf_within_priorities',
+    name: 'EDF within fixed priorities',
+    summary: 'EDF within fixed priorities',
+    description:
+      'Response-time analysis for single-processor systems with hierarchical scheduling: EDF on top of fixed priorities (Secondary_Scheduler).',
+    restrictionHint:
+      'Requires hierarchical scheduling: EDF on top of fixed priorities (Secondary_Scheduler).',
+  },
+  {
+    id: 'offset_based',
+    name: 'Offset-based (automatic)',
+    summary: 'Offset-based (automatic)',
+    description:
+      'Offset-based analysis that defaults to offset_based_slanted on fixed-priority processors and offset_based_approx on EDF processors.',
+  },
+  {
+    id: 'offset_based_slanted',
+    name: 'Offset-based slanted',
+    summary: 'Offset-based slanted',
+    description:
+      'Offset-based linear analysis optimized for the slanted consumption of execution time; on EDF processors it uses offset_based_approx.',
+  },
+  {
+    id: 'offset_based_approx_w_pr',
+    name: 'Offset-based approx. with precedence',
+    summary: 'Offset-based approx. with precedence',
+    description:
+      'Offset-based linear analysis with precedence-relation optimization; on EDF processors it uses offset_based_approx.',
+  },
+  {
     id: 'offset_based_approx',
     name: 'Approximate offset-based',
     summary: 'Approximate offset-based',
     description:
-      'Approximate offset-based analysis for single-processor or distributed systems.',
+      'Offset-based linear analysis without optimizations; on fixed-priority processors it is less precise than offset_based_slanted.',
+  },
+  {
+    id: 'offset_based_brute_force',
+    name: 'Offset-based brute force (exact)',
+    summary: 'Offset-based brute force (exact)',
+    description:
+      'Exact offset-based linear analysis trying all combinations for the critical instant; it does not take precedence relations into account and on EDF processors it uses offset_based_approx.',
+    restrictionHint:
+      'Exponential analysis time; use only for very small models.',
   },
   {
     id: 'holistic',
@@ -87,7 +144,7 @@ export const ASSIGN_TECHNIQUES: AssignTechniqueInfo[] = [
     id: 'hospa',
     label: 'HOSPA',
     description:
-      'Holistic scheduling parameter assignment for distributed fixed-priority systems.',
+      'Heuristic Optimized Scheduling Parameters Assignment (HOSPA) for distributed fixed-priority systems.',
   },
   {
     id: 'pd',

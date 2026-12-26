@@ -38,6 +38,20 @@ async function openPage(
   );
 }
 
+async function editorText(page: Page): Promise<string> {
+  const content = page.locator('.cm-content');
+  await expect(content).toBeVisible();
+  return content.evaluate((el) => {
+    const tile = (
+      el as unknown as {
+        cmTile?: { view?: { state?: { doc?: { toString(): string } } } };
+      }
+    ).cmTile;
+    const raw = tile?.view?.state?.doc?.toString() ?? (el as HTMLElement).innerText;
+    return raw.replace(/\s+/g, ' ').trim();
+  });
+}
+
 async function ensureConfigVisible(page: Page): Promise<void> {
   const details = page.getByTestId('runbar-details');
   if (!(await details.isVisible().catch(() => false))) {
@@ -131,10 +145,15 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await casevaRow.locator('.explorer-row-main').dblclick();
     await expect(page.getByTestId('status-active-case')).toContainText('caseva_example');
     await expect(page.getByTestId('editor-tab')).toHaveCount(2);
-    await expect(page.getByTestId('page-tab-text')).toHaveAttribute(
+    // Built-in examples open in the graphical Visual editor by default.
+    await expect(page.getByTestId('page-tab-visual')).toHaveAttribute(
       'aria-selected',
       'true',
     );
+    await expect(
+      page.locator('[data-testid="visual-editor"] [data-node-kind="processor"]').first(),
+    ).toBeVisible();
+    await openPage(page, 'text');
     await expect(page.locator('.editor-status')).toContainText('617 lines');
 
     await openPage(page, 'analysis');
@@ -326,19 +345,139 @@ test.describe('MAST-web Eclipse-style workbench', () => {
       page.locator('[data-testid="visual-editor"] [data-node-kind]'),
     ).toHaveCount(0);
     await expect(page.getByTestId('add-processor-button')).toBeEnabled();
+    await expect(page.getByTestId('save-visual-button')).toBeDisabled();
+    await expect(page.getByTestId('discard-visual-button')).toBeDisabled();
     await openPage(page, 'text');
     await expect(page.locator('.cm-content')).toHaveText('');
     await expect(page.getByTestId('save-text-button')).toBeDisabled();
+    await expect(page.getByTestId('discard-text-button')).toBeDisabled();
     await expect(page.getByTestId('text-save-error')).toHaveCount(0);
 
-    // Adding something in the visual editor regenerates the text automatically.
+    // Adding something in the visual editor regenerates the text automatically
+    // and marks the system as edited in both editors.
     await openPage(page, 'visual');
     await page.click('[data-testid="add-processor-button"]');
     await expect(page.getByTestId('visual-node-processor-cpu_1')).toBeVisible();
+    await expect(page.getByTestId('save-visual-button')).toBeEnabled();
+    await expect(page.getByTestId('discard-visual-button')).toBeEnabled();
     await openPage(page, 'text');
     await expect(page.locator('.cm-content')).toContainText('Name => cpu_1');
+    await expect(page.getByTestId('save-text-button')).toBeEnabled();
+    await expect(page.getByTestId('discard-text-button')).toBeEnabled();
+    await expect(page.getByTestId('text-dirty-label')).toBeVisible();
+
+    // Discard returns to the initial saved (empty) state.
+    await page.getByTestId('discard-text-button').click();
     await expect(page.getByTestId('save-text-button')).toBeDisabled();
+    await expect(page.getByTestId('discard-text-button')).toBeDisabled();
     await expect(page.getByTestId('text-dirty-label')).toHaveCount(0);
+    await expect(page.locator('.cm-content')).toHaveText('');
+    await openPage(page, 'visual');
+    await expect(
+      page.locator('[data-testid="visual-editor"] [data-node-kind]'),
+    ).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('Save and Discard unsaved changes work in Visual and Text editors', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openPage(page, 'visual');
+
+    // Same editor toolbar directly below the Visual/Text/Analysis tabs.
+    await expect(page.getByTestId('visual-editor-toolbar')).toBeVisible();
+    await expect(page.getByTestId('copy-mast-button')).toBeVisible();
+    await expect(page.getByTestId('download-mast-button')).toBeVisible();
+    const pageTabsBox = await page.locator('.case-page-tabs').boundingBox();
+    const visualToolbarBox = await page
+      .getByTestId('visual-editor-toolbar')
+      .boundingBox();
+    const notebookHeadBox = await page
+      .locator('.visual-notebook-head')
+      .boundingBox();
+    expect(pageTabsBox && visualToolbarBox && notebookHeadBox).toBeTruthy();
+    expect(visualToolbarBox!.y).toBeGreaterThanOrEqual(
+      pageTabsBox!.y + pageTabsBox!.height - 1,
+    );
+    expect(notebookHeadBox!.y).toBeGreaterThanOrEqual(
+      visualToolbarBox!.y + visualToolbarBox!.height - 1,
+    );
+    // Untouched built-in: both Save/Discard actions are disabled.
+    await expect(page.getByTestId('save-visual-button')).toBeDisabled();
+    await expect(page.getByTestId('discard-visual-button')).toBeDisabled();
+
+    // Every Properties attribute has a compact ? help button with technical
+    // info, shown in a portaled tooltip on hover.
+    await page.getByTestId('visual-node-processor-cpu_1').click();
+    const processorFields = page.locator(
+      '[data-testid="visual-properties"] .visual-field',
+    );
+    await expect(processorFields).toHaveCount(8);
+    await expect(
+      page.locator('[data-testid="visual-properties"] .visual-field .help-tip-button'),
+    ).toHaveCount(8);
+    const speedHelp = page.getByRole('button', { name: 'Speed factor help' });
+    const speedHelpBox = await speedHelp.boundingBox();
+    expect(speedHelpBox && speedHelpBox.width <= 14 && speedHelpBox.height <= 14).toBe(
+      true,
+    );
+    await speedHelp.hover();
+    const speedTooltip = page.locator('[role="tooltip"]');
+    await expect(speedTooltip).toBeVisible();
+    await expect(speedTooltip).toContainText('Speed_Factor');
+
+    // Discard with no prior save restores the initial built-in state.
+    await page.getByTestId('prop-processor-name').fill('draft_cpu');
+    await expect(page.getByTestId('visual-node-processor-draft_cpu')).toBeVisible();
+    await expect(page.getByTestId('save-visual-button')).toBeEnabled();
+    await expect(page.getByTestId('discard-visual-button')).toBeEnabled();
+    await page.getByTestId('discard-visual-button').click();
+    await expect(page.getByTestId('visual-node-processor-cpu_1')).toBeVisible();
+    await expect(page.getByTestId('visual-node-processor-draft_cpu')).toHaveCount(0);
+    await expect(page.getByTestId('save-visual-button')).toBeDisabled();
+    await expect(page.getByTestId('discard-visual-button')).toBeDisabled();
+    await expect(page.getByTestId('status-save-state')).toContainText('Saved');
+
+    // Save becomes the new baseline; later edits are discarded back to it.
+    await page.getByTestId('visual-node-processor-cpu_1').click();
+    await page.getByTestId('prop-processor-name').fill('saved_cpu');
+    await page.getByTestId('save-visual-button').click();
+    await expect(page.getByTestId('save-visual-button')).toBeDisabled();
+    await expect(page.getByTestId('discard-visual-button')).toBeDisabled();
+    await expect(page.getByTestId('status-save-state')).toContainText('Saved');
+    await expect(page.getByTestId('visual-node-processor-saved_cpu')).toBeVisible();
+
+    await page.getByTestId('visual-node-processor-saved_cpu').click();
+    await page.getByTestId('prop-processor-name').fill('temporary_cpu');
+    await expect(page.getByTestId('save-visual-button')).toBeEnabled();
+    await page.getByTestId('discard-visual-button').click();
+    await expect(page.getByTestId('visual-node-processor-saved_cpu')).toBeVisible();
+    await expect(page.getByTestId('visual-node-processor-temporary_cpu')).toHaveCount(0);
+    await expect(page.getByTestId('save-visual-button')).toBeDisabled();
+
+    // Text editor shows the saved text and its own Discard button mirrors the
+    // unsaved state, restoring the last saved model.
+    await openPage(page, 'text');
+    await expect(page.getByTestId('save-text-button')).toBeDisabled();
+    await expect(page.getByTestId('discard-text-button')).toBeDisabled();
+    const editor = page.locator('.cm-content');
+    await editor.click();
+    await editor.fill('Model ( Model_Name => unsaved_text );');
+    await expect(page.getByTestId('save-text-button')).toBeEnabled();
+    await expect(page.getByTestId('discard-text-button')).toBeEnabled();
+    await expect(page.getByTestId('text-dirty-label')).toBeVisible();
+    await page.getByTestId('discard-text-button').click();
+    await expect(page.getByTestId('save-text-button')).toBeDisabled();
+    await expect(page.getByTestId('discard-text-button')).toBeDisabled();
+    await expect(page.getByTestId('text-dirty-label')).toHaveCount(0);
+    const restoredText = await editorText(page);
+    expect(restoredText).toContain('Name => saved_cpu');
+    expect(restoredText).not.toContain('unsaved_text');
+    await openPage(page, 'visual');
+    await expect(page.getByTestId('visual-node-processor-saved_cpu')).toBeVisible();
     expect(errors).toEqual([]);
   });
 
@@ -356,13 +495,33 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.getByTestId('visual-node-scheduler-sched_cpu_1')).toBeVisible();
     await expect(page.locator('.visual-link path')).toHaveCount(1);
 
-    await page.getByTestId('visual-generated-details').locator('summary').click();
-    const preview = page.getByTestId('visual-preview');
-    await expect(preview).toContainText('Type => Fixed_Priority');
-    await expect(preview).toContainText('Type => Fixed_Priority_Policy');
-    await expect(preview).toContainText('Preassigned => YES');
-    await expect(preview).toContainText('Type => Activity');
+    // The generated-text footer under the canvas is gone; generated text is
+    // checked on the Text page, whose toolbar now hosts Copy/Download.
+    await expect(page.getByTestId('visual-generated-details')).toHaveCount(0);
+    await expect(page.locator('.visual-footer')).toHaveCount(0);
     await expect(page.getByTestId('visual-utilization')).toContainText('50.00 %');
+    await openPage(page, 'text');
+    const preview = await editorText(page);
+    expect(preview).toContain('Type => Fixed_Priority');
+    expect(preview).toContain('Type => Fixed_Priority_Policy');
+    expect(preview).toContain('Preassigned => YES');
+    expect(preview).toContain('Type => Activity');
+    await expect(page.getByTestId('copy-mast-button')).toBeVisible();
+    await expect(page.getByTestId('download-mast-button')).toBeVisible();
+    await expect(page.locator('.editor-toolbar .editor-hint')).toHaveCount(0);
+    await expect(page.getByTestId('text-editor')).not.toContainText('Drag a .txt');
+    const saveBox = await page.getByTestId('save-text-button').boundingBox();
+    const copyBox = await page.getByTestId('copy-mast-button').boundingBox();
+    const downloadBox = await page.getByTestId('download-mast-button').boundingBox();
+    expect(saveBox && copyBox && downloadBox).toBeTruthy();
+    expect(copyBox!.x).toBeGreaterThan(saveBox!.x + saveBox!.width);
+    expect(downloadBox!.x).toBeGreaterThan(copyBox!.x + copyBox!.width);
+    const [toolbarDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('download-mast-button').click(),
+    ]);
+    expect(toolbarDownload.suggestedFilename()).toBe('single_processor_example.txt');
+    await openPage(page, 'visual');
 
     // Drag a node and check inline validation appears in Problems, disabling Run.
     await page.getByTestId('visual-node-processor-cpu_1').click();
@@ -397,8 +556,24 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await page.click('[data-testid="prop-delete-button"]');
     await expect(page.getByTestId('visual-node-processor-cpu_2')).toHaveCount(0);
 
-    // Servers page: preassigned and RM priorities.
+    // Servers page: selecting the scheduler/processor card shows its info,
+    // and its subtitle says what it is instead of only the policy.
     await page.click('[data-testid="visual-tab-servers"]');
+    const schedulerCard = page.getByTestId(
+      'visual-node-server-scheduler-sched_cpu_1',
+    );
+    await expect(schedulerCard).toContainText('Primary_Scheduler');
+    await expect(schedulerCard).toContainText('Fixed priority');
+    await schedulerCard.click();
+    await expect(page.getByTestId('prop-scheduler-name')).toHaveValue(
+      'sched_cpu_1',
+    );
+    await expect(page.getByTestId('scheduler-host-info')).toContainText('cpu_1');
+    await expect(page.getByTestId('scheduler-host-info')).toContainText(
+      'Speed factor',
+    );
+
+    // Servers page: preassigned and RM priorities.
     await expect(page.getByTestId('visual-node-server-sensor_server')).toBeVisible();
     await page.getByTestId('visual-node-server-sensor_server').click();
     await expect(page.getByTestId('prop-server-preassigned')).toHaveValue('yes');
@@ -410,7 +585,6 @@ test.describe('MAST-web Eclipse-style workbench', () => {
         .filter({ hasText: 'All tasks are Fixed' }),
     ).toHaveCount(1);
     await page.getByTestId('prop-server-preassigned').selectOption('no');
-    await expect(preview).toContainText('Preassigned => NO');
     await expect(
       page
         .getByTestId('problem-row')
@@ -420,6 +594,9 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await page.getByTestId('prop-server-priority').fill('9');
     await page.click('[data-testid="rm-priorities-button"]');
     await expect(page.getByTestId('prop-server-priority')).toHaveValue('3');
+    await openPage(page, 'text');
+    expect(await editorText(page)).toContain('Preassigned => NO');
+    await openPage(page, 'visual');
 
     // Shared resources and operations.
     await page.click('[data-testid="visual-tab-shared"]');
@@ -427,12 +604,18 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.getByTestId('visual-node-shared-data_1')).toBeVisible();
     await page.getByTestId('prop-shared-name').fill('data_bus');
     await expect(page.getByTestId('visual-node-shared-data_bus')).toBeVisible();
-    await expect(preview).toContainText('Type => Immediate_Ceiling_Resource');
 
     await page.click('[data-testid="visual-tab-operations"]');
     await page.getByTestId('visual-node-operation-sensor_op').click();
+    await expect(
+      page.getByRole('button', { name: 'Shared resources used help' }),
+    ).toBeVisible();
     await page.getByTestId('visual-properties').getByText('data_bus').click();
-    await expect(preview).toContainText('Shared_Resources_List => (data_bus)');
+    await openPage(page, 'text');
+    const afterSharedText = await editorText(page);
+    expect(afterSharedText).toContain('Type => Immediate_Ceiling_Resource');
+    expect(afterSharedText).toContain('Shared_Resources_List => (data_bus)');
+    await openPage(page, 'visual');
     await page.click('[data-testid="add-simple-operation-button"]');
     await expect(page.getByTestId('prop-operation-name')).toHaveValue('operation_1');
     await page.getByTestId('prop-operation-execution').fill('2');
@@ -450,7 +633,12 @@ test.describe('MAST-web Eclipse-style workbench', () => {
       .click();
     await expect(page.getByTestId('prop-transaction-name')).toHaveValue('sensor');
     await page.getByTestId('tx-external-period-0').fill('11');
-    await expect(preview).toContainText('Period => 11.00');
+    await openPage(page, 'text');
+    expect(await editorText(page)).toContain('Period => 11.00');
+    await openPage(page, 'visual');
+    await page
+      .locator('[data-testid="visual-node-transaction-sensor"] .visual-node-head')
+      .click();
     await page.getByTestId('tx-external-period-0').fill('10');
     await page.click('[data-testid="add-transaction-button"]');
     await expect(page.getByTestId('visual-node-transaction-transaction_1')).toBeVisible();
@@ -460,10 +648,18 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await page.click('[data-testid="visual-tab-resources"]');
     await page.getByTestId('visual-node-scheduler-sched_cpu_1').click();
     await page.selectOption('[data-testid="prop-scheduler-policy"]', 'edf');
-    await expect(preview).toContainText('Type => EDF,');
-    await expect(preview).toContainText('Type => EDF_Policy');
-    await expect(preview).not.toContainText('The_Priority');
-    await expect(preview).toContainText('Deadline => 10.00');
+    await expect(page.getByTestId('save-visual-button')).toBeEnabled();
+    await expect(page.getByTestId('discard-visual-button')).toBeEnabled();
+    await page.getByTestId('save-visual-button').click();
+    await expect(page.getByTestId('save-visual-button')).toBeDisabled();
+    await expect(page.getByTestId('discard-visual-button')).toBeDisabled();
+    await expect(page.getByTestId('status-save-state')).toContainText('Saved');
+    await openPage(page, 'text');
+    const edfText = await editorText(page);
+    expect(edfText).toContain('Type => EDF,');
+    expect(edfText).toContain('Type => EDF_Policy');
+    expect(edfText).not.toContain('The_Priority');
+    expect(edfText).toContain('Deadline => 10.00');
 
     await openPage(page, 'analysis');
     await runTool(page, 'edf_monoprocessor');
@@ -614,68 +810,248 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     await waitForSeededCases(page);
     await openPage(page, 'visual');
     await page.click('[data-testid="visual-tab-transactions"]');
-    await page.getByTestId('visual-generated-details').locator('summary').click();
-    const preview = page.getByTestId('visual-preview');
+    const readGenerated = async () => {
+      await openPage(page, 'text');
+      const content = await editorText(page);
+      await openPage(page, 'visual');
+      await page.click('[data-testid="visual-tab-transactions"]');
+      await page.getByTestId('tx-activity-sensor-0').click();
+      return content;
+    };
+    const expectGenerated = async (...snippets: string[]) => {
+      const content = await readGenerated();
+      for (const snippet of snippets) expect(content).toContain(snippet);
+    };
 
     // Select the single Activity handler of the sensor transaction.
     await page.getByTestId('tx-activity-sensor-0').click();
+    await expect(
+      page.getByRole('button', { name: 'Handler type help' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Input event help' }),
+    ).toBeVisible();
     const typeSelect = page.getByTestId('tx-handler-type-0');
     await expect(typeSelect).toHaveValue('Activity');
 
     // Multicast (fork): takes the existing output event into its output list.
     await typeSelect.selectOption('Multicast');
     await expect(page.getByTestId('tx-handler-output-list-0-o_sensor')).toBeChecked();
-    await expect(preview).toContainText('Type => Multicast');
-    await expect(preview).toContainText('Output_Events_List => ( o_sensor )');
+    await expectGenerated('Type => Multicast', 'Output_Events_List => ( o_sensor )');
     await expect(page.getByTestId('tx-activity-sensor-0')).toContainText('Multicast');
 
     // Concentrator (merge): prefills the input list from the existing input event.
     await typeSelect.selectOption('Concentrator');
     await expect(page.getByTestId('tx-handler-input-list-0-e_sensor')).toBeChecked();
-    await expect(preview).toContainText('Type => Concentrator');
-    await expect(preview).toContainText('Input_Events_List => ( e_sensor )');
-    await expect(preview).toContainText('Output_Event => o_sensor');
+    await expectGenerated(
+      'Type => Concentrator',
+      'Input_Events_List => ( e_sensor )',
+      'Output_Event => o_sensor',
+    );
 
     // Barrier uses the same input list / output event fields.
     await typeSelect.selectOption('Barrier');
-    await expect(preview).toContainText('Type => Barrier');
+    await expectGenerated('Type => Barrier');
 
     // Delivery_Server and Query_Server expose their policy fields.
     await typeSelect.selectOption('Delivery_Server');
-    await expect(preview).toContainText('Type => Delivery_Server');
+    await expectGenerated('Type => Delivery_Server');
     await page.getByTestId('tx-handler-delivery-policy-0').selectOption('RANDOM');
-    await expect(preview).toContainText('Delivery_Policy => RANDOM');
+    await expectGenerated('Delivery_Policy => RANDOM');
     await expect(page.getByTestId('tx-activity-sensor-0')).toContainText('RANDOM');
 
     await typeSelect.selectOption('Query_Server');
-    await expect(preview).toContainText('Type => Query_Server');
+    await expectGenerated('Type => Query_Server');
     await page.getByTestId('tx-handler-request-policy-0').selectOption('FIFO');
-    await expect(preview).toContainText('Request_Policy => FIFO');
+    await expectGenerated('Request_Policy => FIFO');
     await expect(page.getByTestId('tx-activity-sensor-0')).toContainText('FIFO');
 
     // Rate_Divisor, Delay and Offset expose their timing fields.
     await typeSelect.selectOption('Rate_Divisor');
     await page.getByTestId('tx-handler-rate-factor-0').fill('3');
-    await expect(preview).toContainText('Type => Rate_Divisor');
-    await expect(preview).toContainText('Rate_Factor => 3');
+    await expectGenerated('Type => Rate_Divisor', 'Rate_Factor => 3');
 
     await typeSelect.selectOption('Delay');
     await page.getByTestId('tx-handler-delay-min-0').fill('2');
     await page.getByTestId('tx-handler-delay-max-0').fill('4');
-    await expect(preview).toContainText('Type => Delay');
-    await expect(preview).toContainText('Delay_Min_Interval => 2.00');
-    await expect(preview).toContainText('Delay_Max_Interval => 4.00');
+    await expectGenerated(
+      'Type => Delay',
+      'Delay_Min_Interval => 2.00',
+      'Delay_Max_Interval => 4.00',
+    );
 
     await typeSelect.selectOption('Offset');
     await page.getByTestId('tx-handler-referenced-0').selectOption('e_sensor');
-    await expect(preview).toContainText('Type => Offset');
-    await expect(preview).toContainText('Referenced_Event => e_sensor');
+    await expectGenerated('Type => Offset', 'Referenced_Event => e_sensor');
     await expect(page.getByTestId('tx-activity-sensor-0')).toContainText('Offset');
 
     // Back to a System_Timed_Activity.
     await typeSelect.selectOption('System_Timed_Activity');
-    await expect(preview).toContainText('Type => System_Timed_Activity');
+    await expectGenerated('Type => System_Timed_Activity');
     await expect(page.getByTestId('tx-activity-sensor-0')).toContainText('system timed');
+    expect(errors).toEqual([]);
+  });
+
+  test('right-clicking empty visual canvas offers that page New actions', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openCase(page, 'single_processor_example');
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-resources"]');
+
+    const menu = page.getByTestId('canvas-context-menu');
+    const openEmptyCanvasMenu = async () => {
+      const pane = page.locator('.visual-canvas-pane');
+      const box = await pane.boundingBox();
+      expect(box).toBeTruthy();
+      await page.mouse.click(box!.x + box!.width - 30, box!.y + box!.height - 30, {
+        button: 'right',
+      });
+      await expect(menu).toBeVisible();
+    };
+
+    // Resources: same New actions as the toolbar above the canvas.
+    await openEmptyCanvasMenu();
+    await expect(menu.locator('[role="menuitem"]')).toHaveCount(2);
+    await expect(page.getByTestId('canvas-menu-new-processor')).toContainText(
+      'New Processor',
+    );
+    await expect(page.getByTestId('canvas-menu-new-scheduler')).toContainText(
+      'New Primary Scheduler',
+    );
+    await page.getByTestId('canvas-menu-new-processor').click();
+    await expect(page.getByTestId('visual-node-processor-cpu_2')).toBeVisible();
+
+    const schedulerCount = await page.locator('[data-node-kind="scheduler"]').count();
+    await openEmptyCanvasMenu();
+    await page.getByTestId('canvas-menu-new-scheduler').click();
+    await expect(page.locator('[data-node-kind="scheduler"]')).toHaveCount(
+      schedulerCount + 1,
+    );
+
+    // Servers.
+    await page.click('[data-testid="visual-tab-servers"]');
+    await openEmptyCanvasMenu();
+    await expect(menu.locator('[role="menuitem"]')).toHaveCount(1);
+    await expect(page.getByTestId('canvas-menu-new-server')).toContainText(
+      'New Scheduling Server',
+    );
+    const serverCount = await page.locator('[data-node-kind="server"]').count();
+    await page.getByTestId('canvas-menu-new-server').click();
+    await expect(page.locator('[data-node-kind="server"]')).toHaveCount(
+      serverCount + 1,
+    );
+
+    // Shared: works over the empty-canvas placeholder too.
+    await page.click('[data-testid="visual-tab-shared"]');
+    await openEmptyCanvasMenu();
+    await expect(menu.locator('[role="menuitem"]')).toHaveCount(1);
+    await expect(page.getByTestId('canvas-menu-new-shared')).toContainText(
+      'New Shared Resource',
+    );
+    await page.getByTestId('canvas-menu-new-shared').click();
+    await expect(page.getByTestId('visual-node-shared-data_1')).toBeVisible();
+
+    // Operations: both New operation kinds.
+    await page.click('[data-testid="visual-tab-operations"]');
+    await openEmptyCanvasMenu();
+    await expect(menu.locator('[role="menuitem"]')).toHaveCount(2);
+    await expect(
+      page.getByTestId('canvas-menu-new-simple-operation'),
+    ).toContainText('New Simple Operation');
+    await expect(
+      page.getByTestId('canvas-menu-new-composite-operation'),
+    ).toContainText('New Composite Operation');
+    await page.getByTestId('canvas-menu-new-simple-operation').click();
+    await expect(page.getByTestId('visual-node-operation-operation_1')).toBeVisible();
+    await openEmptyCanvasMenu();
+    await page.getByTestId('canvas-menu-new-composite-operation').click();
+    await expect(page.getByTestId('visual-node-operation-composite_1')).toBeVisible();
+
+    // Transactions.
+    await page.click('[data-testid="visual-tab-transactions"]');
+    await openEmptyCanvasMenu();
+    await expect(menu.locator('[role="menuitem"]')).toHaveCount(1);
+    await expect(page.getByTestId('canvas-menu-new-transaction')).toContainText(
+      'New Transaction',
+    );
+    await page.getByTestId('canvas-menu-new-transaction').click();
+    await expect(
+      page.getByTestId('visual-node-transaction-transaction_1'),
+    ).toBeVisible();
+
+    // Escape closes the menu without changing the model.
+    await openEmptyCanvasMenu();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('multi-output handlers render every output arrow from one handler box', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-transactions"]');
+
+    // Turn the sensor Activity into a Multicast with one existing output.
+    await page.getByTestId('tx-activity-sensor-0').click();
+    await page.getByTestId('tx-handler-type-0').selectOption('Multicast');
+    await expect(
+      page.getByTestId('tx-handler-output-list-0-o_sensor'),
+    ).toBeChecked();
+
+    // Add two more internal events to the transaction, then choose them as
+    // additional outputs of the same handler.
+    await page.getByTestId('tx-handler-open-transaction').click();
+    await expect(page.getByTestId('prop-transaction-name')).toHaveValue('sensor');
+    await page.getByTestId('add-internal-event-button').click();
+    await page.getByTestId('add-internal-event-button').click();
+    await page.getByTestId('tx-activity-sensor-0').click();
+    await page.getByTestId('tx-handler-output-list-0-o_sensor_2').check();
+    await page.getByTestId('tx-handler-output-list-0-o_sensor_3').check();
+
+    await openPage(page, 'text');
+    expect(await editorText(page)).toContain(
+      'Output_Events_List => ( o_sensor, o_sensor_2, o_sensor_3 )',
+    );
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-transactions"]');
+
+    // The handler is drawn once and spans the three stacked output arrows.
+    await expect(page.locator('[data-testid^="tx-activity-sensor-"]')).toHaveCount(1);
+    const handlerBox = await page.getByTestId('tx-activity-sensor-0').boundingBox();
+    expect(handlerBox).toBeTruthy();
+    expect(handlerBox!.height).toBeGreaterThan(140);
+
+    const arrowIds = [
+      'tx-event-sensor-o_sensor',
+      'tx-event-sensor-o_sensor_2',
+      'tx-event-sensor-o_sensor_3',
+    ];
+    const arrowBoxes = [];
+    for (const id of arrowIds) {
+      const arrow = page.getByTestId(id);
+      await expect(arrow).toBeVisible();
+      const box = await arrow.boundingBox();
+      expect(box).toBeTruthy();
+      arrowBoxes.push(box!);
+    }
+    // All output arrows sit at the right edge of the box, stacked vertically.
+    for (const box of arrowBoxes) {
+      expect(box.x).toBeGreaterThan(handlerBox!.x + handlerBox!.width);
+      expect(Math.abs(box.x - arrowBoxes[0].x)).toBeLessThanOrEqual(2);
+    }
+    expect(new Set(arrowBoxes.map((box) => Math.round(box.y))).size).toBe(3);
+
+    // Each extra output arrow is clickable and shows its own event data.
+    await page.getByTestId('tx-event-sensor-o_sensor_3').click();
+    await expect(page.getByTestId('tx-event-data')).toContainText('o_sensor_3');
     expect(errors).toEqual([]);
   });
 
@@ -695,6 +1071,7 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     await expect(menu).toBeVisible();
     await expect(menu).toContainText('Add event handler after');
     await expect(menu).toContainText('Add internal event after');
+    await expect(menu).not.toContainText('Add external event');
     await expect(menu).not.toContainText('before');
     await expect(menu).toContainText('Delete event handler');
     await page.getByTestId('tx-menu-add-handler-after').click();
@@ -704,22 +1081,36 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     // The newly inserted event handler is selected and editable.
     await expect(page.getByTestId('tx-handler-operation-2')).toBeVisible();
 
-    // Right-click an event arrow: add a new event after it, then delete it.
-    await page.getByTestId('tx-event-t_1-e1').click({ button: 'right' });
-    await expect(menu).not.toContainText('before');
-    await expect(menu).toContainText('Add event handler after');
-    await expect(menu).toContainText('Delete external event');
-    await page.getByTestId('tx-menu-add-internal-event-after').click();
-    const eventData = page.getByTestId('tx-event-data');
-    await expect(eventData).toContainText('Internal event');
-    await expect(eventData).toContainText('o_t_1_2');
-    await expect(page.getByTestId('tx-event-t_1-o_t_1_2')).toBeVisible();
-    await page.getByTestId('prop-delete-button').click();
-    await expect(page.getByTestId('tx-event-t_1-o_t_1_2')).toHaveCount(0);
+    // Right-click event arrows: adding another event after an event is not
+    // allowed (it would create a dangling event); only a handler can follow.
+    for (const eventId of ['tx-event-t_1-e1', 'tx-event-t_1-i1']) {
+      await page.getByTestId(eventId).click({ button: 'right' });
+      await expect(menu).not.toContainText('before');
+      await expect(menu).toContainText('Add event handler after');
+      await expect(menu).not.toContainText('Add external event');
+      await expect(menu).not.toContainText('Add internal event');
+      await expect(
+        page.getByTestId('tx-menu-add-external-event-after'),
+      ).toHaveCount(0);
+      await expect(
+        page.getByTestId('tx-menu-add-internal-event-after'),
+      ).toHaveCount(0);
+      await page.keyboard.press('Escape');
+    }
+    // Sidebar for a selected event only offers adding a handler.
+    await page.getByTestId('tx-event-t_1-e1').click();
+    await expect(page.getByTestId('add-handler-button')).toBeVisible();
+    await expect(page.getByTestId('add-external-event-button')).toHaveCount(0);
+    await expect(page.getByTestId('add-internal-event-button')).toHaveCount(0);
+    await expect(page.getByTestId('tx-event-t_1-i1')).toBeVisible();
 
-    // Sidebar Add buttons insert after the selected element.
+    // Sidebar Add buttons mirror the right-click menu for the selected
+    // handler: handler/internal event are allowed, external event is not.
     await page.getByTestId('tx-activity-t_1-1').click();
     await expect(page.getByTestId('tx-handler-operation-1')).toBeVisible();
+    await expect(page.getByTestId('add-handler-button')).toBeVisible();
+    await expect(page.getByTestId('add-internal-event-button')).toBeVisible();
+    await expect(page.getByTestId('add-external-event-button')).toHaveCount(0);
     await page.getByTestId('add-handler-button').click();
     await expect(
       page.locator('[data-testid^="tx-activity-t_1-"]'),
@@ -779,26 +1170,128 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     expect(errors).toEqual([]);
   });
 
-  test('attribution footer is hidden until the engine chip is clicked', async ({
+  test('engine chip opens an info popup; footer is gone; GitHub and two-mode theme', async ({
     page,
   }) => {
     const errors = trackErrors(page);
     await page.goto(APP_URL);
     await waitForSeededCases(page);
     await expect(page.getByTestId('app-footer')).toHaveCount(0);
+    await expect(page.locator('.app-footer')).toHaveCount(0);
     const chip = page.getByTestId('engine-chip');
-    await expect(chip).toHaveAttribute('aria-expanded', 'false');
+    await expect(chip).toHaveAttribute('aria-haspopup', 'dialog');
     await chip.click();
-    await expect(chip).toHaveAttribute('aria-expanded', 'true');
-    const footer = page.getByTestId('app-footer');
-    await expect(footer).toContainText('compiled to WebAssembly');
-    await expect(footer).toContainText('GPL-3.0-or-later');
-    await page.getByTestId('footer-close').click();
-    await expect(page.getByTestId('app-footer')).toHaveCount(0);
-    await chip.click();
-    await expect(page.getByTestId('app-footer')).toBeVisible();
-    await chip.click();
-    await expect(page.getByTestId('app-footer')).toHaveCount(0);
+    const dialog = page.getByTestId('engine-info-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('compiled to WebAssembly');
+    await expect(dialog).toContainText('GPL-3.0-or-later');
+    await expect(dialog).toContainText('github.com/rivasjm/MAST-web');
+    await page.getByTestId('engine-info-close').click();
+    await expect(dialog).toHaveCount(0);
+
+    // GitHub icon link to the repository at the far right.
+    const github = page.getByTestId('github-link');
+    await expect(github).toBeVisible();
+    await expect(github).toHaveAttribute(
+      'href',
+      'https://github.com/rivasjm/MAST-web',
+    );
+    await expect(github).toHaveAttribute('target', '_blank');
+
+    // Default follows the system theme; the toggle only switches Light/Dark.
+    const themeToggle = page.getByTestId('theme-toggle');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(themeToggle).toContainText('Light');
+    await expect(themeToggle).not.toContainText('System');
+    await themeToggle.click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(themeToggle).toContainText('Dark');
+    await themeToggle.click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+
+    // Storage usage in the status bar matches the font and vertical
+    // alignment (text center) of the other footer items.
+    const statusMetrics = await page.evaluate(() => {
+      const ids = [
+        'status-active-case',
+        'status-save-state',
+        'status-problems',
+        'status-storage',
+        'status-log',
+      ];
+      return ids.map((id) => {
+        const el = document.querySelector(
+          `[data-testid="${id}"]`,
+        ) as HTMLElement | null;
+        if (!el) return null;
+        const style = getComputedStyle(el);
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const textRect = range.getBoundingClientRect();
+        const rect = el.getBoundingClientRect();
+        return {
+          id,
+          family: style.fontFamily,
+          size: style.fontSize,
+          lineHeight: style.lineHeight,
+          textCenterY: textRect.top + textRect.height / 2,
+          boxCenterY: rect.top + rect.height / 2,
+        };
+      });
+    });
+    expect(statusMetrics.every(Boolean)).toBe(true);
+    const storageMetrics = statusMetrics.find(
+      (item) => item!.id === 'status-storage',
+    )!;
+    for (const item of statusMetrics) {
+      expect(item!.family).toBe(storageMetrics.family);
+      expect(item!.size).toBe(storageMetrics.size);
+      expect(Math.abs(item!.textCenterY - storageMetrics.textCenterY)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(item!.boxCenterY - storageMetrics.boxCenterY)).toBeLessThanOrEqual(0.5);
+    }
+
+    // Errors/warnings sit immediately next to Log in the footer.
+    const storageBox = await page.getByTestId('status-storage').boundingBox();
+    const logBox = await page.getByTestId('status-log').boundingBox();
+    const problemsBox = await page.getByTestId('status-problems').boundingBox();
+    expect(storageBox && logBox && problemsBox).toBeTruthy();
+    expect(logBox!.x).toBeGreaterThan(storageBox!.x + storageBox!.width);
+    expect(problemsBox!.x).toBeGreaterThan(logBox!.x + logBox!.width);
+    expect(problemsBox!.x - (logBox!.x + logBox!.width)).toBeLessThanOrEqual(14);
+
+    // Log and error/warning counters expand or collapse the bottom panel.
+    const bottomDock = page.locator('.bottom-dock');
+    const statusProblems = page.getByTestId('status-problems');
+    const statusLog = page.getByTestId('status-log');
+    await expect(bottomDock).toHaveClass(/open/);
+    await expect(page.getByTestId('dock-tab-problems')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    // Clicking the already-open Problems tab collapses it.
+    await statusProblems.click();
+    await expect(bottomDock).toHaveClass(/collapsed/);
+    await expect(statusProblems).toHaveAttribute('aria-expanded', 'false');
+    // Clicking Log while collapsed opens it on Log.
+    await statusLog.click();
+    await expect(bottomDock).toHaveClass(/open/);
+    await expect(page.getByTestId('dock-tab-log')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(statusLog).toHaveAttribute('aria-expanded', 'true');
+    // Clicking the already-open Log tab collapses it again.
+    await statusLog.click();
+    await expect(bottomDock).toHaveClass(/collapsed/);
+    // Clicking Problems while Log was active opens/switches to Problems.
+    await statusProblems.click();
+    await expect(bottomDock).toHaveClass(/open/);
+    await expect(page.getByTestId('dock-tab-problems')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await statusProblems.click();
+    await expect(bottomDock).toHaveClass(/collapsed/);
     expect(errors).toEqual([]);
   });
 
@@ -841,6 +1334,11 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     ];
     for (const example of examples) {
       await openCase(page, example);
+      // Built-in examples open directly in their Visual editor.
+      await expect(page.getByTestId('page-tab-visual')).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
       await openPage(page, 'visual');
       await expect(page.getByTestId('text-visual-panel')).toBeVisible();
       await expect(page.getByTestId('text-visual-unsupported')).toHaveCount(0);
@@ -862,9 +1360,11 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
       await expect(
         page.locator('[data-testid="visual-editor"] [data-node-kind="transaction"]').first(),
       ).toBeVisible();
-      await expect(page.getByTestId('visual-generated-details')).toContainText(
-        'Original MAST text',
-      );
+      await expect(page.getByTestId('visual-generated-details')).toHaveCount(0);
+      await openPage(page, 'text');
+      expect((await editorText(page)).length).toBeGreaterThan(20);
+      await expect(page.getByTestId('copy-mast-button')).toBeVisible();
+      await expect(page.getByTestId('download-mast-button')).toBeVisible();
     }
     await expect(page.getByTestId('problem-row').filter({ hasText: 'not found' })).toHaveCount(0);
 
@@ -875,10 +1375,10 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     await page.click('[data-testid="visual-tab-resources"]');
     await page.getByTestId('visual-node-processor-CPU_1').click();
     await page.getByTestId('prop-processor-name').fill('CPU_Main');
-    await expect(page.getByTestId('visual-preview')).toContainText(
-      'Server_Processing_Resource => CPU_Main',
-    );
-    await expect(page.getByTestId('visual-preview')).not.toContainText('CPU_1');
+    await openPage(page, 'text');
+    const renamedText = await editorText(page);
+    expect(renamedText).toContain('Server_Processing_Resource => CPU_Main');
+    expect(renamedText).not.toContain('CPU_1');
     expect(errors).toEqual([]);
   });
 
@@ -933,14 +1433,80 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await openPage(page, 'analysis');
     await ensureConfigVisible(page);
 
+    // Assignment technique combo is always visible (disabled when assignment
+    // is off) and aligned at the same height as the Analysis tool combo.
+    const toolSelect = page.getByTestId('tool-select');
+    const techniqueSelect = page.getByTestId('technique-select');
+    await expect(toolSelect).toBeVisible();
+    await expect(toolSelect.locator('option')).toHaveCount(14);
+    await page.selectOption('[data-testid="tool-select"]', 'offset_based_slanted');
+    await expect(toolSelect).toHaveValue('offset_based_slanted');
+    await page.selectOption('[data-testid="tool-select"]', 'default');
+    await expect(techniqueSelect).toBeVisible();
+    await expect(techniqueSelect).toBeDisabled();
+    const toolBox = await toolSelect.boundingBox();
+    const techniqueBox = await techniqueSelect.boundingBox();
+    expect(toolBox).toBeTruthy();
+    expect(techniqueBox).toBeTruthy();
+    expect(Math.abs(toolBox!.y - techniqueBox!.y)).toBeLessThanOrEqual(2);
+    const checkboxBox = await page.getByTestId('opt-assign').boundingBox();
+    expect(checkboxBox).toBeTruthy();
+    expect(checkboxBox!.y).toBeLessThan(techniqueBox!.y);
+
+    // The assignment help text lives in a hover/focus tooltip next to the checkbox.
+    const assignHelpButton = page.getByTestId('assign-help-button');
+    const assignTooltip = page.getByTestId('assign-help-tooltip');
+    const assignLabelBox = await page
+      .locator('.assign-inline-check')
+      .boundingBox();
+    const helpButtonBox = await assignHelpButton.boundingBox();
+    expect(assignLabelBox).toBeTruthy();
+    expect(helpButtonBox).toBeTruthy();
+    expect(helpButtonBox!.x - (assignLabelBox!.x + assignLabelBox!.width)).toBeLessThanOrEqual(8);
+    await expect(assignHelpButton).toBeVisible();
+    await expect(assignTooltip).not.toBeVisible();
+    await assignHelpButton.hover();
+    await expect(assignTooltip).toBeVisible();
+    await expect(assignTooltip).toContainText(
+      'Let MAST assign priorities or scheduling parameters (-p)',
+    );
+    await expect(assignTooltip).toContainText('assignment technique');
+    expect(helpButtonBox!.width).toBeLessThanOrEqual(14);
+    expect(helpButtonBox!.height).toBeLessThanOrEqual(14);
+
+    // Analysis tool, Slack/Utilization and Ceilings use the same compact help
+    // pattern with practitioner-oriented technical explanations.
+    const analysisHelp = page.getByTestId('analysis-tool-help-button');
+    await analysisHelp.hover();
+    const analysisTooltip = page.getByTestId('analysis-tool-help-tooltip');
+    await expect(analysisTooltip).toBeVisible();
+    await expect(analysisTooltip).toContainText('mast_analysis');
+    await expect(analysisTooltip).toContainText('default');
+
+    const slackHelp = page.getByTestId('slack-help-button');
+    await slackHelp.hover();
+    const slackTooltip = page.getByTestId('slack-help-tooltip');
+    await expect(slackTooltip).toBeVisible();
+    await expect(slackTooltip).toContainText('response time');
+    await expect(slackTooltip).toContainText('utilization');
+
+    const ceilingsHelp = page.getByTestId('ceilings-help-button');
+    await ceilingsHelp.hover();
+    const ceilingsTooltip = page.getByTestId('ceilings-help-tooltip');
+    await expect(ceilingsTooltip).toBeVisible();
+    await expect(ceilingsTooltip).toContainText('priority ceiling');
+    await expect(ceilingsTooltip).toContainText('SRP');
+
     // Tool and assignment technique descriptions share the same hint style.
     await page.check('[data-testid="opt-assign"]');
+    await expect(techniqueSelect).toBeEnabled();
     await expect(page.getByTestId('tool-description')).toHaveClass(/field-hint/);
     await expect(page.getByTestId('technique-description')).toHaveClass(
       /field-hint/,
     );
     await expect(page.locator('.tool-description-box')).toHaveCount(0);
     await page.uncheck('[data-testid="opt-assign"]');
+    await expect(techniqueSelect).toBeDisabled();
     await page.selectOption('[data-testid="tool-select"]', 'default');
 
     // Configuration remains visible after Run analysis and after Validate.
@@ -963,7 +1529,10 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await waitForRunToFinish(page);
     await expect(page.getByTestId('runbar-details')).toBeVisible();
 
-    // Flows & Tasks identifies each card as a transaction and shows the deadline.
+    // Transactions & Tasks identifies each card as a transaction and shows the deadline.
+    await expect(page.getByTestId('result-tab-flows')).toContainText(
+      'Transactions & Tasks',
+    );
     await page.click('[data-testid="result-tab-flows"]');
     const firstFlow = page.getByTestId('flow-card').first();
     await expect(firstFlow).toContainText('Transaction');
@@ -1182,19 +1751,43 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await page.getByTestId('toast-action').click();
     await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES + 1);
 
-    // Filter.
-    await page.getByTestId('explorer-search-input').fill('caseva');
+    // Filter: plain text input with a single clear button shown only when
+    // text has been entered (no leading list icon or native search cancel X).
+    const filterInput = page.getByTestId('explorer-search-input');
+    const filterClear = page.getByTestId('explorer-search-clear');
+    await expect(filterInput).toHaveAttribute('type', 'text');
+    await expect(filterClear).toHaveCount(0);
+    await expect(page.locator('.explorer-search > svg')).toHaveCount(0);
+    const sidebarBox = await page.locator('.cases-sidebar').boundingBox();
+    const inputBox = await filterInput.boundingBox();
+    expect(sidebarBox && inputBox).toBeTruthy();
+    expect(inputBox!.x).toBeLessThanOrEqual(sidebarBox!.x + 1);
+    expect(inputBox!.width).toBeGreaterThanOrEqual(sidebarBox!.width - 2);
+    await filterInput.fill('caseva');
     const filteredCount = await page.getByTestId('case-item').count();
     expect(filteredCount).toBeGreaterThan(0);
     expect(filteredCount).toBeLessThan(SEEDED_CASES + 1);
-    await page.getByTestId('explorer-search-input').fill('does_not_exist');
+    await expect(filterClear).toBeVisible();
+    await expect(page.locator('.explorer-search .explorer-search-clear svg')).toHaveCount(1);
+    await filterClear.click();
+    await expect(filterInput).toHaveValue('');
+    await expect(filterClear).toHaveCount(0);
+    await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES + 1);
+    await filterInput.fill('does_not_exist');
     await expect(page.getByTestId('case-item')).toHaveCount(0);
-    await page.getByTestId('explorer-search-input').fill('');
+    await expect(filterClear).toBeVisible();
+    await filterInput.fill('');
+    await expect(filterClear).toHaveCount(0);
     await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES + 1);
 
     // Preferences dialog sets global defaults for new cases.
     await page.click('[data-testid="preferences-button"]');
     await expect(page.getByTestId('preferences-dialog')).toBeVisible();
+    await expect(page.getByTestId('pref-theme').locator('option')).toHaveCount(2);
+    await expect(page.getByTestId('pref-theme').locator('option')).toHaveText([
+      'Light',
+      'Dark',
+    ]);
     await page.selectOption('[data-testid="pref-theme"]', 'dark');
     await page.selectOption('[data-testid="pref-tool"]', 'holistic');
     await page.click('[data-testid="preferences-save"]');

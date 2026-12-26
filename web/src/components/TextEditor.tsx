@@ -115,6 +115,9 @@ interface TextEditorProps {
   onChange: (value: string) => void;
   onOpenFile?: (file: File) => void;
   onSave?: () => void;
+  onDiscard?: () => void;
+  onCopy?: () => void;
+  onDownload?: () => void;
   saving?: boolean;
   dirty?: boolean;
   disabled?: boolean;
@@ -128,6 +131,9 @@ export function TextEditor({
   onChange,
   onOpenFile,
   onSave,
+  onDiscard,
+  onCopy,
+  onDownload,
   saving = false,
   dirty = false,
   disabled = false,
@@ -255,6 +261,36 @@ export function TextEditor({
     if (file && onOpenFile) onOpenFile(file);
   };
 
+  const toolbarActions =
+    onCopy || onDownload ? (
+      <div className="toolbar-group editor-toolbar-actions">
+        {onCopy && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-small"
+            onClick={onCopy}
+            title="Copy the MAST model text to the clipboard"
+            data-testid="copy-mast-button"
+          >
+            <Icon name="copy" size={14} />
+            Copy MAST
+          </button>
+        )}
+        {onDownload && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-small"
+            onClick={onDownload}
+            title="Download the current MAST model as a .txt file"
+            data-testid="download-mast-button"
+          >
+            <Icon name="download" size={14} />
+            Download .txt
+          </button>
+        )}
+      </div>
+    ) : null;
+
   return (
     <div
       className={`text-editor ${dragging ? 'is-dragging' : ''}`}
@@ -280,15 +316,26 @@ export function TextEditor({
                 {saving ? 'Saving…' : 'Save'}
               </button>
             )}
+            {onDiscard && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                onClick={onDiscard}
+                disabled={saving || !dirty}
+                title="Discard unsaved changes and restore the last saved system"
+                data-testid="discard-text-button"
+              >
+                <Icon name="x" size={14} />
+                Discard unsaved changes
+              </button>
+            )}
             {dirty && (
               <span className="editor-dirty-label" data-testid="text-dirty-label">
-                Unsaved text changes
+                Unsaved changes
               </span>
             )}
           </div>
-          <span className="editor-hint">
-            Drag a .txt here or paste your model · Tab moves focus out of the editor
-          </span>
+          {toolbarActions}
         </div>
       )}
       {readOnly && (
@@ -296,6 +343,7 @@ export function TextEditor({
           <span className="editor-hint">
             Read-only text preview.
           </span>
+          {toolbarActions}
         </div>
       )}
       <div className="editor-shell" data-testid="codemirror-shell">

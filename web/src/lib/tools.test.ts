@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   ASSIGN_TECHNIQUES,
+  TOOLS,
   buildToolOptions,
   formatOptions,
   getTechniqueLabel,
+  getTechniqueInfo,
   optionsFromArgs,
   summarizeRunConfig,
   type RunOptionsState,
@@ -25,6 +27,9 @@ describe('tool catalog and run options', () => {
     expect(getTechniqueLabel('ed')).toBe('Effective Deadline (ED)');
     expect(getTechniqueLabel('monoprocessor')).toBe('Monoprocessor');
     expect(getTechniqueLabel('hospa')).toBe('HOSPA');
+    expect(getTechniqueInfo('hospa').description).toContain(
+      'Heuristic Optimized Scheduling Parameters Assignment',
+    );
     expect(getTechniqueLabel('annealing')).toBe('Simulated annealing');
     expect(ASSIGN_TECHNIQUES.map((item) => item.id)).toEqual([
       'default',
@@ -37,6 +42,25 @@ describe('tool catalog and run options', () => {
       'eqs',
       'eqf',
       'annealing',
+    ]);
+  });
+
+  it('exposes every mast_analysis analysis tool', () => {
+    expect(TOOLS.map((item) => item.id)).toEqual([
+      'default',
+      'classic_rm',
+      'non_preemptive_rm',
+      'edf_monoprocessor',
+      'non_preemptive_regions',
+      'varying_priorities',
+      'edf_within_priorities',
+      'offset_based',
+      'offset_based_slanted',
+      'offset_based_approx_w_pr',
+      'offset_based_approx',
+      'offset_based_brute_force',
+      'holistic',
+      'parse',
     ]);
   });
 
