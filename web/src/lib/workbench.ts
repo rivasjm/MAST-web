@@ -10,7 +10,7 @@ export interface ProblemNavigation {
 export interface ProblemItem {
   id: string;
   severity: 'error' | 'warning' | 'info';
-  source: 'Visual model' | 'Parser' | 'MAST' | 'Storage' | 'Runtime';
+  source: 'Model' | 'Parser' | 'MAST' | 'Storage' | 'Runtime';
   caseId: string | null;
   caseName?: string;
   location?: string;
@@ -25,4 +25,20 @@ export interface LogEntry {
   message: string;
   caseId?: string | null;
   caseName?: string;
+}
+
+export type VisualFocusKind =
+  | 'processor'
+  | 'scheduler'
+  | 'server'
+  | 'shared'
+  | 'operation'
+  | 'transaction'
+  | 'event';
+
+export interface VisualFocusTarget {
+  kind: VisualFocusKind;
+  name: string;
+  /** For event targets: optional transaction name to disambiguate. */
+  transactionName?: string;
 }

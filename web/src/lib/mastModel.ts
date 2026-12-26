@@ -8,7 +8,13 @@
  */
 
 export type SchedulerPolicy = 'fixed_priority' | 'edf';
-export type ServerPolicy = 'fixed_priority' | 'edf' | 'non_preemptible_fp';
+export type ServerPolicy =
+  | 'fixed_priority'
+  | 'edf'
+  | 'non_preemptible_fp'
+  | 'interrupt_fp'
+  | 'polling'
+  | 'sporadic_server';
 export type SharedResourceType =
   | 'Immediate_Ceiling_Resource'
   | 'Priority_Inheritance_Resource'
@@ -23,10 +29,12 @@ export type TimingRequirementType =
 export interface VisualProcessor {
   id: string;
   name: string;
-  type: 'Regular_Processor';
+  type: string;
   speedFactor: string;
   maxInterruptPriority: string;
   minInterruptPriority: string;
+  maxPriority: string;
+  minPriority: string;
   worstIsrSwitch: string;
   avgIsrSwitch: string;
   bestIsrSwitch: string;
@@ -35,7 +43,9 @@ export interface VisualProcessor {
 export interface VisualScheduler {
   id: string;
   name: string;
-  type: 'Primary_Scheduler';
+  type: string;
+  /** True for the implicit scheduler of legacy Fixed_Priority_Processor resources. */
+  implicit?: boolean;
   hostProcessor: string;
   policy: SchedulerPolicy;
   worstContextSwitch: string;
@@ -48,12 +58,23 @@ export interface VisualScheduler {
 export interface VisualServer {
   id: string;
   name: string;
-  type: 'Regular';
+  type: string;
   scheduler: string;
   policy: ServerPolicy;
   priority: string;
   deadline: string;
   preassigned: boolean;
+  pollingPeriod?: string;
+  pollingWorstOverhead?: string;
+  pollingAvgOverhead?: string;
+  pollingBestOverhead?: string;
+  normalPriority?: string;
+  backgroundPriority?: string;
+  initialCapacity?: string;
+  replenishmentPeriod?: string;
+  maxPendingReplenishments?: string;
+  synchronizationType?: string;
+  synchronizationPreassigned?: boolean;
 }
 
 export interface VisualSharedResource {
@@ -65,7 +86,7 @@ export interface VisualSharedResource {
 export interface VisualOperation {
   id: string;
   name: string;
-  type: 'Simple' | 'Composite';
+  type: 'Simple' | 'Composite' | 'Enclosing';
   worstExecution: string;
   avgExecution: string;
   bestExecution: string;
@@ -91,18 +112,54 @@ export interface VisualInternalEvent {
   id: string;
   name: string;
   type: 'Regular';
-  timingType: TimingRequirementType;
+  timingType: TimingRequirementType | '';
   deadline: string;
   referencedEvent: string;
 }
 
+export type VisualEventHandlerType =
+  | 'Activity'
+  | 'System_Timed_Activity'
+  | 'Concentrator'
+  | 'Barrier'
+  | 'Delivery_Server'
+  | 'Query_Server'
+  | 'Multicast'
+  | 'Rate_Divisor'
+  | 'Delay'
+  | 'Offset';
+
+export type DeliveryPolicy = 'SCAN' | 'RANDOM';
+export type RequestPolicy = 'PRIORITY' | 'FIFO' | 'LIFO' | 'SCAN';
+
+export const VISUAL_EVENT_HANDLER_TYPES: VisualEventHandlerType[] = [
+  'Activity',
+  'System_Timed_Activity',
+  'Concentrator',
+  'Barrier',
+  'Delivery_Server',
+  'Query_Server',
+  'Multicast',
+  'Rate_Divisor',
+  'Delay',
+  'Offset',
+];
+
 export interface VisualEventHandler {
   id: string;
-  type: 'Activity';
+  type: VisualEventHandlerType;
   inputEvent: string;
   outputEvent: string;
+  inputEvents: string[];
+  outputEvents: string[];
   operation: string;
   server: string;
+  deliveryPolicy: DeliveryPolicy;
+  requestPolicy: RequestPolicy;
+  rateFactor: string;
+  delayMinInterval: string;
+  delayMaxInterval: string;
+  referencedEvent: string;
 }
 
 export interface VisualTransaction {
@@ -143,7 +200,7 @@ export interface GeneratedModel {
   validation: VisualValidation;
 }
 
-const IDENTIFIER_RE = /^[A-Za-z][A-Za-z0-9_]*$/;
+const IDENTIFIER_RE = /^[A-Za-z][A-Za-z0-9_.]*$/;
 
 let idCounter = 0;
 export function makeId(prefix = 'id'): string {
@@ -165,6 +222,8 @@ export function createVisualProcessor(
     speedFactor: '1.00',
     maxInterruptPriority: '32767',
     minInterruptPriority: '1',
+    maxPriority: '1000',
+    minPriority: '1',
     worstIsrSwitch: '0.00',
     avgIsrSwitch: '0.00',
     bestIsrSwitch: '0.00',
@@ -204,6 +263,15 @@ export function createVisualServer(
     priority: '1',
     deadline: '10.00',
     preassigned: true,
+    pollingPeriod: '10.00',
+    pollingWorstOverhead: '0.00',
+    pollingAvgOverhead: '0.00',
+    pollingBestOverhead: '0.00',
+    normalPriority: '1',
+    backgroundPriority: '1',
+    initialCapacity: '1.00',
+    replenishmentPeriod: '10.00',
+    maxPendingReplenishments: '1',
     ...overrides,
   };
 }
@@ -278,9 +346,48 @@ export function createVisualEventHandler(
     type: 'Activity',
     inputEvent: '',
     outputEvent: '',
+    inputEvents: [],
+    outputEvents: [],
     operation: '',
     server: '',
+    deliveryPolicy: 'SCAN',
+    requestPolicy: 'PRIORITY',
+    rateFactor: '2',
+    delayMinInterval: '0.00',
+    delayMaxInterval: '0.00',
+    referencedEvent: '',
     ...overrides,
+  };
+}
+
+function normalizeEventHandler(raw: Partial<VisualEventHandler>): VisualEventHandler {
+  const type = VISUAL_EVENT_HANDLER_TYPES.includes(
+    raw.type as VisualEventHandlerType,
+  )
+    ? (raw.type as VisualEventHandlerType)
+    : 'Activity';
+  const deliveryPolicy: DeliveryPolicy =
+    raw.deliveryPolicy === 'RANDOM' ? 'RANDOM' : 'SCAN';
+  const requestPolicy: RequestPolicy = ['PRIORITY', 'FIFO', 'LIFO', 'SCAN'].includes(
+    raw.requestPolicy ?? '',
+  )
+    ? (raw.requestPolicy as RequestPolicy)
+    : 'PRIORITY';
+  return {
+    id: raw.id ?? makeId('hdl'),
+    type,
+    inputEvent: raw.inputEvent ?? '',
+    outputEvent: raw.outputEvent ?? '',
+    inputEvents: Array.isArray(raw.inputEvents) ? raw.inputEvents : [],
+    outputEvents: Array.isArray(raw.outputEvents) ? raw.outputEvents : [],
+    operation: raw.operation ?? '',
+    server: raw.server ?? '',
+    deliveryPolicy,
+    requestPolicy,
+    rateFactor: raw.rateFactor ?? '2',
+    delayMinInterval: raw.delayMinInterval ?? '0.00',
+    delayMaxInterval: raw.delayMaxInterval ?? '0.00',
+    referencedEvent: raw.referencedEvent ?? '',
   };
 }
 
@@ -296,6 +403,18 @@ export function createVisualTransaction(
     internalEvents: [],
     handlers: [],
     ...overrides,
+  };
+}
+
+export function createEmptyVisualModel(): VisualModel {
+  return {
+    processors: [],
+    schedulers: [],
+    servers: [],
+    sharedResources: [],
+    operations: [],
+    transactions: [],
+    layout: {},
   };
 }
 
@@ -363,6 +482,8 @@ function parseNumber(value: string): number {
 }
 
 function fmt(value: number): string {
+  if (!Number.isFinite(value)) return '1.000E+100';
+  if (Math.abs(value) >= 1e21) return value.toExponential(3).toUpperCase();
   if (Number.isInteger(value)) return value.toFixed(2);
   return String(Number(value.toFixed(6)));
 }
@@ -418,7 +539,14 @@ export function normalizeVisualModel(input: unknown): VisualModel {
       servers: raw.servers,
       sharedResources: raw.sharedResources,
       operations: raw.operations,
-      transactions: raw.transactions,
+      transactions: raw.transactions.map((transaction) => ({
+        ...transaction,
+        handlers: Array.isArray(transaction.handlers)
+          ? transaction.handlers.map((handler) =>
+              normalizeEventHandler(handler as Partial<VisualEventHandler>),
+            )
+          : [],
+      })),
       layout: raw.layout ?? {},
     };
   }
@@ -500,6 +628,10 @@ function getOperationExecution(
   if (operation.type === 'Simple') {
     return parseNumber(operation.worstExecution);
   }
+  if (operation.type === 'Enclosing') {
+    const worst = parseNumber(operation.worstExecution);
+    if (Number.isFinite(worst) && worst > 0) return worst;
+  }
   let sum = 0;
   for (const member of operation.compositeOperations) {
     const execution = getOperationExecution(model, member, new Set(visited));
@@ -516,6 +648,16 @@ export function getEffectiveExecution(
   return getOperationExecution(model, operationName);
 }
 
+export function handlerHasOperation(handler: VisualEventHandler): boolean {
+  return (
+    handler.type === 'Activity' ||
+    handler.type === 'System_Timed_Activity' ||
+    handler.type === 'Rate_Divisor' ||
+    handler.type === 'Delay' ||
+    handler.type === 'Offset'
+  );
+}
+
 export function computeUtilization(model: VisualModel): number {
   let sum = 0;
   for (const transaction of model.transactions) {
@@ -524,6 +666,7 @@ export function computeUtilization(model: VisualModel): number {
       const period = parseNumber(external.period);
       if (!Number.isFinite(period) || period <= 0) continue;
       for (const handler of transaction.handlers) {
+        if (!handlerHasOperation(handler)) continue;
         if (handler.inputEvent !== external.name) continue;
         const execution = getOperationExecution(model, handler.operation);
         if (Number.isFinite(execution) && execution >= 0) {
@@ -540,6 +683,7 @@ export function computeUtilization(model: VisualModel): number {
 export function findServerDeadline(model: VisualModel, serverName: string): string | undefined {
   for (const transaction of model.transactions) {
     for (const handler of transaction.handlers) {
+      if (!handlerHasOperation(handler)) continue;
       if (handler.server !== serverName) continue;
       const internal = transaction.internalEvents.find(
         (event) => event.name === handler.outputEvent,
@@ -553,7 +697,9 @@ export function findServerDeadline(model: VisualModel, serverName: string): stri
 /** Finds the period/activation interval associated with a server. */
 function findServerPeriod(model: VisualModel, serverName: string): number {
   for (const transaction of model.transactions) {
-    const handler = transaction.handlers.find((item) => item.server === serverName);
+    const handler = transaction.handlers.find(
+      (item) => handlerHasOperation(item) && item.server === serverName,
+    );
     if (!handler) continue;
     const external =
       transaction.externalEvents.find((event) => event.name === handler.inputEvent) ??
@@ -612,7 +758,7 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
     const trimmed = value.trim();
     if (!IDENTIFIER_RE.test(trimmed)) {
       errors.push(
-        `${label}: "${trimmed || '(empty)'}" must start with a letter and contain only letters, digits, or underscores.`,
+        `${label}: "${trimmed || '(empty)'}" must start with a letter and contain only letters, digits, underscores, or dots.`,
       );
     }
   };
@@ -656,17 +802,21 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
   checkUnique(model.operations.map((item) => item.name), 'Operations');
   checkUnique(model.transactions.map((item) => item.name), 'Transactions');
 
-  const processorNames = new Set(model.processors.map((item) => item.name.trim()));
+  const processorNames = new Set(
+    model.processors.map((item) => item.name.trim().toLowerCase()),
+  );
   const schedulerByName = new Map(
-    model.schedulers.map((item) => [item.name.trim(), item]),
+    model.schedulers.map((item) => [item.name.trim().toLowerCase(), item]),
   );
   const sharedNames = new Set(
-    model.sharedResources.map((item) => item.name.trim()),
+    model.sharedResources.map((item) => item.name.trim().toLowerCase()),
   );
   const operationByName = new Map(
-    model.operations.map((item) => [item.name.trim(), item]),
+    model.operations.map((item) => [item.name.trim().toLowerCase(), item]),
   );
-  const serverNames = new Set(model.servers.map((item) => item.name.trim()));
+  const serverNames = new Set(
+    model.servers.map((item) => item.name.trim().toLowerCase()),
+  );
 
   for (const processor of model.processors) {
     checkIdentifier(processor.name, 'Processor');
@@ -701,7 +851,7 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
 
   for (const scheduler of model.schedulers) {
     checkIdentifier(scheduler.name, 'Scheduler');
-    if (!processorNames.has(scheduler.hostProcessor)) {
+    if (!processorNames.has(scheduler.hostProcessor.trim().toLowerCase())) {
       errors.push(
         `Scheduler "${scheduler.name}": host processor "${scheduler.hostProcessor || '(none)'}" does not exist.`,
       );
@@ -756,26 +906,43 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
         }
       }
       for (const resourceName of operation.sharedResources) {
-        if (!sharedNames.has(resourceName)) {
+        if (!sharedNames.has(resourceName.trim().toLowerCase())) {
           errors.push(
             `Operation "${operation.name}": shared resource "${resourceName}" does not exist.`,
           );
         }
       }
     } else {
-      if (operation.compositeOperations.length === 0) {
+      if (operation.type === 'Enclosing') {
+        const worst = parseNumber(operation.worstExecution);
+        if (!Number.isFinite(worst) || worst <= 0) {
+          errors.push(`Operation "${operation.name}": worst execution time must be positive.`);
+        }
+        for (const [label, value] of [
+          ['avg execution time', operation.avgExecution],
+          ['best execution time', operation.bestExecution],
+        ] as const) {
+          if (value.trim() !== '') {
+            const num = parseNumber(value);
+            if (!Number.isFinite(num) || num < 0) {
+              errors.push(`Operation "${operation.name}": ${label} must be >= 0.`);
+            }
+          }
+        }
+      }
+      if (operation.type === 'Composite' && operation.compositeOperations.length === 0) {
         errors.push(
           `Composite operation "${operation.name}": add at least one member operation.`,
         );
       }
       for (const member of operation.compositeOperations) {
-        if (member === operation.name) {
+        if (member.trim().toLowerCase() === operation.name.trim().toLowerCase()) {
           errors.push(
-            `Composite operation "${operation.name}" cannot contain itself.`,
+            `${operation.type} operation "${operation.name}" cannot contain itself.`,
           );
-        } else if (!operationByName.has(member)) {
+        } else if (!operationByName.has(member.trim().toLowerCase())) {
           errors.push(
-            `Composite operation "${operation.name}": member "${member}" does not exist.`,
+            `${operation.type} operation "${operation.name}": member "${member}" does not exist.`,
           );
         }
       }
@@ -785,11 +952,12 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
   // Cycle detection for composite operations.
   const visiting = new Set<string>();
   const visitedOps = new Set<string>();
-  const hasCycle = (name: string): boolean => {
+  const hasCycle = (rawName: string): boolean => {
+    const name = rawName.trim().toLowerCase();
     if (visiting.has(name)) return true;
     if (visitedOps.has(name)) return false;
     const operation = operationByName.get(name);
-    if (!operation || operation.type !== 'Composite') {
+    if (!operation || operation.type === 'Simple') {
       visitedOps.add(name);
       return false;
     }
@@ -802,9 +970,9 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
     return false;
   };
   for (const operation of model.operations) {
-    if (operation.type === 'Composite' && hasCycle(operation.name)) {
+    if (operation.type !== 'Simple' && hasCycle(operation.name)) {
       errors.push(
-        `Composite operation "${operation.name}": composite operations form a cycle.`,
+        `${operation.type} operation "${operation.name}": operations form a cycle.`,
       );
       break;
     }
@@ -812,22 +980,24 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
 
   for (const server of model.servers) {
     checkIdentifier(server.name, 'Scheduling server');
-    const scheduler = schedulerByName.get(server.scheduler);
+    const scheduler = schedulerByName.get(server.scheduler.trim().toLowerCase());
     if (!scheduler) {
       errors.push(
         `Server "${server.name}": scheduler "${server.scheduler || '(none)'}" does not exist.`,
       );
     }
     if (server.policy === 'edf') {
-      const deadline = parseNumber(server.deadline);
-      if (!Number.isFinite(deadline) || deadline <= 0) {
-        errors.push(`Server "${server.name}": deadline must be positive.`);
+      if (server.deadline.trim() !== '') {
+        const deadline = parseNumber(server.deadline);
+        if (!Number.isFinite(deadline) || deadline <= 0) {
+          errors.push(`Server "${server.name}": deadline must be positive.`);
+        }
       }
     } else {
       const priority = parseNumber(server.priority);
       if (!Number.isInteger(priority)) {
         errors.push(`Server "${server.name}": priority must be an integer.`);
-      } else if (scheduler && scheduler.policy === 'fixed_priority') {
+      } else if (scheduler && scheduler.policy === 'fixed_priority' && server.policy !== 'interrupt_fp') {
         const maxP = parseNumber(scheduler.maxPriority);
         const minP = parseNumber(scheduler.minPriority);
         if (
@@ -838,6 +1008,22 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
           errors.push(
             `Server "${server.name}": priority ${priority} is outside the scheduler range ${minP}..${maxP}.`,
           );
+        }
+      }
+      if (server.policy === 'polling') {
+        const pollingPeriod = parseNumber(server.pollingPeriod ?? '');
+        if (!Number.isFinite(pollingPeriod) || pollingPeriod <= 0) {
+          errors.push(`Server "${server.name}": polling period must be positive.`);
+        }
+      }
+      if (server.policy === 'sporadic_server') {
+        const capacity = parseNumber(server.initialCapacity ?? '');
+        const replenishment = parseNumber(server.replenishmentPeriod ?? '');
+        if (!Number.isFinite(capacity) || capacity <= 0) {
+          errors.push(`Server "${server.name}": initial capacity must be positive.`);
+        }
+        if (!Number.isFinite(replenishment) || replenishment <= 0) {
+          errors.push(`Server "${server.name}": replenishment period must be positive.`);
         }
       }
     }
@@ -855,6 +1041,7 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
       errors.push(`Transaction "${transaction.name}": add at least one event handler.`);
     }
     const eventNames: string[] = [];
+    const eventNamesLower = new Set<string>();
     checkUnique(
       transaction.externalEvents.map((event) => event.name),
       `Transaction "${transaction.name}" external events`,
@@ -866,6 +1053,7 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
     for (const event of transaction.externalEvents) {
       checkIdentifier(event.name, `Transaction "${transaction.name}" external event`);
       eventNames.push(event.name.trim());
+      eventNamesLower.add(event.name.trim().toLowerCase());
       if (event.type === 'Periodic') {
         const period = parseNumber(event.period);
         if (!Number.isFinite(period) || period <= 0) {
@@ -914,25 +1102,23 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
     for (const event of transaction.internalEvents) {
       checkIdentifier(event.name, `Transaction "${transaction.name}" internal event`);
       eventNames.push(event.name.trim());
+      eventNamesLower.add(event.name.trim().toLowerCase());
+      if (event.timingType === '') continue;
       const deadline = parseNumber(event.deadline);
       if (!Number.isFinite(deadline) || deadline <= 0) {
         errors.push(`Internal event "${event.name}": deadline must be positive.`);
       }
       if (event.referencedEvent.trim() !== '') {
+        const refLower = event.referencedEvent.trim().toLowerCase();
         const referenced = transaction.externalEvents.find(
-          (item) => item.name === event.referencedEvent,
-        ) ?? transaction.internalEvents.find((item) => item.name === event.referencedEvent);
+          (item) => item.name.trim().toLowerCase() === refLower,
+        ) ?? transaction.internalEvents.find(
+          (item) => item.name.trim().toLowerCase() === refLower,
+        );
         if (!referenced) {
           errors.push(
             `Internal event "${event.name}": referenced event "${event.referencedEvent}" was not found in this transaction.`,
           );
-        } else if (referenced.type === 'Periodic' && Number.isFinite(deadline)) {
-          const period = parseNumber(referenced.period);
-          if (Number.isFinite(period) && deadline > period) {
-            errors.push(
-              `Transaction "${transaction.name}": deadline ${fmt(deadline)} cannot exceed period ${fmt(period)} in this editor.`,
-            );
-          }
         }
       } else if (
         (event.timingType === 'Hard_Global_Deadline' ||
@@ -945,42 +1131,141 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
       }
     }
     checkUnique(eventNames, `Transaction "${transaction.name}" events`);
-    for (const handler of transaction.handlers) {
-      if (!eventNames.includes(handler.inputEvent)) {
-        errors.push(
-          `Transaction "${transaction.name}": handler input event "${handler.inputEvent || '(none)'}" does not exist.`,
-        );
-      }
-      if (!transaction.internalEvents.some((event) => event.name === handler.outputEvent)) {
-        errors.push(
-          `Transaction "${transaction.name}": handler output event "${handler.outputEvent || '(none)'}" must be an internal event.`,
-        );
-      }
-      if (!operationByName.has(handler.operation)) {
-        errors.push(
-          `Transaction "${transaction.name}": handler operation "${handler.operation || '(none)'}" does not exist.`,
-        );
-      }
-      if (!serverNames.has(handler.server)) {
-        errors.push(
-          `Transaction "${transaction.name}": handler server "${handler.server || '(none)'}" does not exist.`,
-        );
-      }
-      // Warn if execution exceeds the deadline of the referenced internal event.
-      const outputEvent = transaction.internalEvents.find(
-        (event) => event.name === handler.outputEvent,
+    const hasEvent = (name: string) =>
+      eventNamesLower.has(name.trim().toLowerCase()) && name.trim() !== '';
+    const hasInternalEvent = (name: string) =>
+      transaction.internalEvents.some(
+        (event) =>
+          name.trim() !== '' &&
+          event.name.trim().toLowerCase() === name.trim().toLowerCase(),
       );
-      const deadline = outputEvent ? parseNumber(outputEvent.deadline) : Number.NaN;
-      const execution = getOperationExecution(model, handler.operation);
-      if (
-        Number.isFinite(deadline) &&
-        deadline > 0 &&
-        Number.isFinite(execution) &&
-        execution > deadline
-      ) {
-        warnings.push(
-          `Transaction "${transaction.name}": execution time C (${fmt(execution)}) exceeds deadline D (${fmt(deadline)}); it is probably not schedulable.`,
+    for (const handler of transaction.handlers) {
+      const type = handler.type || 'Activity';
+      if (type === 'Activity' || type === 'System_Timed_Activity') {
+        if (!hasEvent(handler.inputEvent)) {
+          errors.push(
+            `Transaction "${transaction.name}": ${type} input event "${handler.inputEvent || '(none)'}" does not exist.`,
+          );
+        }
+        if (!hasInternalEvent(handler.outputEvent)) {
+          errors.push(
+            `Transaction "${transaction.name}": ${type} output event "${handler.outputEvent || '(none)'}" must be an internal event.`,
+          );
+        }
+        if (!operationByName.has(handler.operation.trim().toLowerCase())) {
+          errors.push(
+            `Transaction "${transaction.name}": handler operation "${handler.operation || '(none)'}" does not exist.`,
+          );
+        }
+        if (!serverNames.has(handler.server.trim().toLowerCase())) {
+          errors.push(
+            `Transaction "${transaction.name}": handler server "${handler.server || '(none)'}" does not exist.`,
+          );
+        }
+        const outputEvent = transaction.internalEvents.find(
+          (event) =>
+            event.name.trim().toLowerCase() === handler.outputEvent.trim().toLowerCase(),
         );
+        const deadline = outputEvent ? parseNumber(outputEvent.deadline) : Number.NaN;
+        const execution = getOperationExecution(model, handler.operation);
+        if (
+          Number.isFinite(deadline) &&
+          deadline > 0 &&
+          Number.isFinite(execution) &&
+          execution > deadline
+        ) {
+          warnings.push(
+            `Transaction "${transaction.name}": execution time C (${fmt(execution)}) exceeds deadline D (${fmt(deadline)}); it is probably not schedulable.`,
+          );
+        }
+      } else if (type === 'Concentrator' || type === 'Barrier') {
+        if (handler.inputEvents.length === 0) {
+          errors.push(
+            `Transaction "${transaction.name}": ${type} requires at least one input event.`,
+          );
+        }
+        for (const inputName of handler.inputEvents) {
+          if (!hasEvent(inputName)) {
+            errors.push(
+              `Transaction "${transaction.name}": ${type} input event "${inputName || '(none)'}" does not exist.`,
+            );
+          }
+        }
+        if (!hasInternalEvent(handler.outputEvent)) {
+          errors.push(
+            `Transaction "${transaction.name}": ${type} output event "${handler.outputEvent || '(none)'}" must be an internal event.`,
+          );
+        }
+      } else if (
+        type === 'Delivery_Server' ||
+        type === 'Query_Server' ||
+        type === 'Multicast'
+      ) {
+        if (!hasEvent(handler.inputEvent)) {
+          errors.push(
+            `Transaction "${transaction.name}": ${type} input event "${handler.inputEvent || '(none)'}" does not exist.`,
+          );
+        }
+        if (handler.outputEvents.length === 0) {
+          errors.push(
+            `Transaction "${transaction.name}": ${type} requires at least one output event.`,
+          );
+        }
+        for (const outputName of handler.outputEvents) {
+          if (!hasInternalEvent(outputName)) {
+            errors.push(
+              `Transaction "${transaction.name}": ${type} output event "${outputName || '(none)'}" must be an internal event.`,
+            );
+          }
+        }
+      } else if (type === 'Rate_Divisor') {
+        if (!hasEvent(handler.inputEvent)) {
+          errors.push(
+            `Transaction "${transaction.name}": Rate_Divisor input event "${handler.inputEvent || '(none)'}" does not exist.`,
+          );
+        }
+        if (!hasInternalEvent(handler.outputEvent)) {
+          errors.push(
+            `Transaction "${transaction.name}": Rate_Divisor output event "${handler.outputEvent || '(none)'}" must be an internal event.`,
+          );
+        }
+        const factor = parseNumber(handler.rateFactor);
+        if (!Number.isInteger(factor) || factor <= 0) {
+          errors.push(
+            `Transaction "${transaction.name}": Rate_Divisor rate factor must be a positive integer.`,
+          );
+        }
+      } else if (type === 'Delay' || type === 'Offset') {
+        if (!hasEvent(handler.inputEvent)) {
+          errors.push(
+            `Transaction "${transaction.name}": ${type} input event "${handler.inputEvent || '(none)'}" does not exist.`,
+          );
+        }
+        if (!hasInternalEvent(handler.outputEvent)) {
+          errors.push(
+            `Transaction "${transaction.name}": ${type} output event "${handler.outputEvent || '(none)'}" must be an internal event.`,
+          );
+        }
+        const min = handler.delayMinInterval.trim() === '' ? undefined : parseNumber(handler.delayMinInterval);
+        const max = handler.delayMaxInterval.trim() === '' ? undefined : parseNumber(handler.delayMaxInterval);
+        if (min !== undefined && (!Number.isFinite(min) || min < 0)) {
+          errors.push(`Transaction "${transaction.name}": ${type} minimum delay must be >= 0.`);
+        }
+        if (max !== undefined && (!Number.isFinite(max) || max < 0)) {
+          errors.push(`Transaction "${transaction.name}": ${type} maximum delay must be >= 0.`);
+        }
+        if (min !== undefined && max !== undefined && min > max) {
+          errors.push(
+            `Transaction "${transaction.name}": ${type} minimum delay cannot exceed maximum delay.`,
+          );
+        }
+        if (type === 'Offset') {
+          if (!hasEvent(handler.referencedEvent)) {
+            errors.push(
+              `Transaction "${transaction.name}": Offset referenced event "${handler.referencedEvent || '(none)'}" does not exist.`,
+            );
+          }
+        }
       }
     }
   }
@@ -1043,6 +1328,10 @@ function generateExternalEvent(event: VisualExternalEvent): string {
 }
 
 function generateInternalEvent(event: VisualInternalEvent): string {
+  if (event.timingType === '') {
+    return `( Type => Regular,
+  Name => ${event.name.trim()} )`;
+  }
   const lines = [
     '( Type => Regular,',
     `  Name => ${event.name.trim()},`,
@@ -1057,6 +1346,59 @@ function generateInternalEvent(event: VisualInternalEvent): string {
   return lines.join('\n');
 }
 
+function eventListText(names: string[]): string {
+  return `( ${names.map((name) => name.trim()).filter(Boolean).join(', ')} )`;
+}
+
+function generateEventHandler(handler: VisualEventHandler): string {
+  const type = handler.type || 'Activity';
+  const lines = [`( Type => ${type}`];
+  const addField = (field: string, value: string) => {
+    lines[lines.length - 1] += ',';
+    lines.push(`  ${field} => ${value}`);
+  };
+  if (type === 'Activity' || type === 'System_Timed_Activity') {
+    addField('Input_Event', handler.inputEvent);
+    addField('Output_Event', handler.outputEvent);
+    addField('Activity_Operation', handler.operation);
+    addField('Activity_Server', handler.server);
+  } else if (type === 'Concentrator' || type === 'Barrier') {
+    addField('Output_Event', handler.outputEvent);
+    addField('Input_Events_List', eventListText(handler.inputEvents));
+  } else if (
+    type === 'Delivery_Server' ||
+    type === 'Query_Server' ||
+    type === 'Multicast'
+  ) {
+    addField('Input_Event', handler.inputEvent);
+    if (type === 'Delivery_Server' && handler.deliveryPolicy) {
+      addField('Delivery_Policy', handler.deliveryPolicy);
+    }
+    if (type === 'Query_Server' && handler.requestPolicy) {
+      addField('Request_Policy', handler.requestPolicy);
+    }
+    addField('Output_Events_List', eventListText(handler.outputEvents));
+  } else if (type === 'Rate_Divisor') {
+    addField('Input_Event', handler.inputEvent);
+    addField('Output_Event', handler.outputEvent);
+    addField('Rate_Factor', fmtInt(handler.rateFactor, 2));
+  } else if (type === 'Delay' || type === 'Offset') {
+    addField('Input_Event', handler.inputEvent);
+    addField('Output_Event', handler.outputEvent);
+    if (handler.delayMinInterval.trim() !== '') {
+      addField('Delay_Min_Interval', fmtField(handler.delayMinInterval, 0));
+    }
+    if (handler.delayMaxInterval.trim() !== '') {
+      addField('Delay_Max_Interval', fmtField(handler.delayMaxInterval, 0));
+    }
+    if (type === 'Offset' && handler.referencedEvent.trim() !== '') {
+      addField('Referenced_Event', handler.referencedEvent);
+    }
+  }
+  lines[lines.length - 1] += ' )';
+  return lines.join('\n');
+}
+
 export function generateMastModel(
   input: VisualModel,
   modelName: string,
@@ -1064,7 +1406,17 @@ export function generateMastModel(
 ): GeneratedModel {
   const model = normalizeVisualModel(input);
   const validation = validateVisualModel(model);
-  const safeModelName = modelName.trim() || 'visual_model';
+  const isEmpty =
+    model.processors.length === 0 &&
+    model.schedulers.length === 0 &&
+    model.servers.length === 0 &&
+    model.sharedResources.length === 0 &&
+    model.operations.length === 0 &&
+    model.transactions.length === 0;
+  if (isEmpty) {
+    return { text: '', validation };
+  }
+  const safeModelName = modelName.trim() || 'system';
   const blocks: string[] = [];
 
   blocks.push(`-- Model generated by the MAST-web graphical visual editor (GMastEditor-style)
@@ -1073,9 +1425,14 @@ Model (
    Model_Date => ${modelDate});`);
 
   for (const processor of model.processors) {
+    const procType = processor.type || 'Regular_Processor';
+    const fixedLines =
+      procType === 'Fixed_Priority_Processor'
+        ? `\n   Max_Priority           => ${fmtInt(processor.maxPriority, 1000)},\n   Min_Priority           => ${fmtInt(processor.minPriority, 1)},`
+        : '';
     blocks.push(`Processing_Resource (
-   Type                   => Regular_Processor,
-   Name                   => ${processor.name.trim() || 'cpu_1'},
+   Type                   => ${procType},
+   Name                   => ${processor.name.trim() || 'cpu_1'},${fixedLines}
    Max_Interrupt_Priority => ${fmtInt(processor.maxInterruptPriority, 32767)},
    Min_Interrupt_Priority => ${fmtInt(processor.minInterruptPriority, 1)},
    Worst_ISR_Switch       => ${fmtField(processor.worstIsrSwitch, 0)},
@@ -1085,6 +1442,7 @@ Model (
   }
 
   for (const scheduler of model.schedulers) {
+    if (scheduler.implicit) continue;
     if (scheduler.policy === 'edf') {
       blocks.push(`Scheduler (
    Type            => Primary_Scheduler,
@@ -1118,29 +1476,80 @@ Model (
 
   for (const server of model.servers) {
     const name = server.name.trim() || 'server';
+    const lines: string[] = [
+      'Scheduling_Server (',
+      `   Type => ${server.type || 'Regular'},`,
+      `   Name => ${name},`,
+      '   Server_Sched_Parameters =>',
+    ];
+    const policyLines: string[] = [];
     if (server.policy === 'edf') {
-      blocks.push(`Scheduling_Server (
-   Type => Regular,
-   Name => ${name},
-   Server_Sched_Parameters =>
-      ( Type => EDF_Policy,
-        Deadline => ${fmtField(server.deadline, 1)},
-        Preassigned => ${server.preassigned ? 'YES' : 'NO'}),
-   Scheduler => ${server.scheduler});`);
+      policyLines.push('( Type => EDF_Policy');
+      if (server.deadline.trim() !== '') {
+        policyLines[policyLines.length - 1] += ',';
+        policyLines.push(`  Deadline => ${fmtField(server.deadline, 1)}`);
+      }
+      policyLines[policyLines.length - 1] += ',';
+      policyLines.push(`  Preassigned => ${server.preassigned ? 'YES' : 'NO'} )`);
+    } else if (server.policy === 'non_preemptible_fp') {
+      policyLines.push(
+        '( Type => Non_Preemptible_FP_Policy,',
+        `  The_Priority => ${fmtInt(server.priority, 1)},`,
+        `  Preassigned => ${server.preassigned ? 'YES' : 'NO'} )`,
+      );
+    } else if (server.policy === 'interrupt_fp') {
+      policyLines.push(
+        '( Type => Interrupt_FP_Policy,',
+        `  The_Priority => ${fmtInt(server.priority, 1)} )`,
+      );
+    } else if (server.policy === 'polling') {
+      policyLines.push(
+        '( Type => Polling_Policy,',
+        `  The_Priority => ${fmtInt(server.priority, 1)},`,
+        `  Preassigned => ${server.preassigned ? 'YES' : 'NO'},`,
+        `  Polling_Period => ${fmtField(server.pollingPeriod ?? '', 10)},`,
+        `  Polling_Worst_Overhead => ${fmtField(server.pollingWorstOverhead ?? '', 0)},`,
+        `  Polling_Avg_Overhead => ${fmtField(server.pollingAvgOverhead ?? '', 0)},`,
+        `  Polling_Best_Overhead => ${fmtField(server.pollingBestOverhead ?? '', 0)} )`,
+      );
+    } else if (server.policy === 'sporadic_server') {
+      policyLines.push(
+        '( Type => Sporadic_Server_Policy,',
+        `  Normal_Priority => ${fmtInt(server.normalPriority ?? server.priority, 1)},`,
+        `  Preassigned => ${server.preassigned ? 'YES' : 'NO'},`,
+        `  Background_Priority => ${fmtInt(server.backgroundPriority ?? '', 1)},`,
+        `  Initial_Capacity => ${fmtField(server.initialCapacity ?? '', 1)},`,
+        `  Replenishment_Period => ${fmtField(server.replenishmentPeriod ?? '', 10)},`,
+        `  Max_Pending_Replenishments => ${fmtInt(server.maxPendingReplenishments ?? '', 1)} )`,
+      );
     } else {
-      const policyName =
-        server.policy === 'non_preemptible_fp'
-          ? 'Non_Preemptible_FP_Policy'
-          : 'Fixed_Priority_Policy';
-      blocks.push(`Scheduling_Server (
-   Type => Regular,
-   Name => ${name},
-   Server_Sched_Parameters =>
-      ( Type => ${policyName},
-        The_Priority => ${fmtInt(server.priority, 1)},
-        Preassigned => ${server.preassigned ? 'YES' : 'NO'}),
-   Scheduler => ${server.scheduler});`);
+      policyLines.push(
+        '( Type => Fixed_Priority_Policy,',
+        `  The_Priority => ${fmtInt(server.priority, 1)},`,
+        `  Preassigned => ${server.preassigned ? 'YES' : 'NO'} )`,
+      );
     }
+    lines.push(...policyLines.map((line) => `      ${line}`));
+    lines[lines.length - 1] += ',';
+    if (server.synchronizationType === 'SRP_Parameters') {
+      lines.push(
+        '   Synchronization_Parameters =>',
+        '      ( Type => SRP_Parameters,',
+        `        Preassigned => ${server.synchronizationPreassigned === false ? 'NO' : 'YES'} ),`,
+      );
+    }
+    const scheduler = model.schedulers.find(
+      (item) => item.name.toLowerCase() === server.scheduler.trim().toLowerCase(),
+    );
+    if (
+      scheduler?.implicit ||
+      (server.type || 'Regular').toLowerCase() === 'fixed_priority'
+    ) {
+      lines.push(`   Server_Processing_Resource => ${server.scheduler});`);
+    } else {
+      lines.push(`   Scheduler => ${server.scheduler});`);
+    }
+    blocks.push(lines.join('\n'));
   }
 
   for (const operation of model.operations) {
@@ -1172,6 +1581,27 @@ Model (
       }
       lines[lines.length - 1] += ');';
       blocks.push(lines.join('\n'));
+    } else if (operation.type === 'Enclosing') {
+      const lines = [
+        'Operation (',
+        '   Type => Enclosing,',
+        `   Name => ${name},`,
+        `   Worst_Case_Execution_Time => ${fmtField(operation.worstExecution, 1)}`,
+      ];
+      if (operation.avgExecution.trim() !== '') {
+        lines[lines.length - 1] += ',';
+        lines.push(`   Avg_Case_Execution_Time => ${fmtField(operation.avgExecution, 1)}`);
+      }
+      if (operation.bestExecution.trim() !== '') {
+        lines[lines.length - 1] += ',';
+        lines.push(`   Best_Case_Execution_Time => ${fmtField(operation.bestExecution, 0)}`);
+      }
+      if (operation.compositeOperations.length > 0) {
+        lines[lines.length - 1] += ',';
+        lines.push(`   Composite_Operation_List => (${operation.compositeOperations.join(', ')})`);
+      }
+      lines[lines.length - 1] += ');';
+      blocks.push(lines.join('\n'));
     } else {
       blocks.push(`Operation (
    Type => Composite,
@@ -1189,13 +1619,7 @@ Model (
       .map((event) => indentBlock(generateInternalEvent(event), 6))
       .join(',\n');
     const handlers = transaction.handlers
-      .map(
-        (handler) => `( Type => Activity,
-  Input_Event => ${handler.inputEvent},
-  Output_Event => ${handler.outputEvent},
-  Activity_Operation => ${handler.operation},
-  Activity_Server => ${handler.server} )`,
-      )
+      .map((handler) => generateEventHandler(handler))
       .map((text) => indentBlock(text, 6))
       .join(',\n');
     blocks.push(`Transaction (

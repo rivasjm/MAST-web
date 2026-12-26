@@ -14,6 +14,7 @@ export interface CanvasNode {
   width: number;
   height: number;
   accent?: 'blue' | 'violet' | 'green' | 'amber' | 'slate' | 'red';
+  className?: string;
   selected?: boolean;
   selectable?: boolean;
   draggable?: boolean;
@@ -21,6 +22,7 @@ export interface CanvasNode {
   customBody?: ReactNode;
   onSelect?: () => void;
   onOpen?: () => void;
+  onContextMenu?: (x: number, y: number) => void;
 }
 
 export interface CanvasLink {
@@ -87,12 +89,12 @@ export function VisualCanvasBoard({
     event: PointerEvent<HTMLDivElement>,
     node: CanvasNode,
   ) => {
+    const target = event.target as HTMLElement;
+    if (target.closest('button, input, select, textarea, a')) return;
     if (event.button !== 0 || node.draggable === false || !onMoveNode) {
       if (node.selectable !== false) node.onSelect?.();
       return;
     }
-    const target = event.target as HTMLElement;
-    if (target.closest('button, input, select, textarea, a')) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     movedRef.current = false;
@@ -210,6 +212,7 @@ export function VisualCanvasBoard({
           const nodeClass = [
             'visual-node',
             `visual-node-${node.kind}`,
+            node.className ?? '',
             `visual-accent-${node.accent ?? 'blue'}`,
             node.selected ? 'selected' : '',
             isDragging(node.key) ? 'dragging' : '',
@@ -244,7 +247,10 @@ export function VisualCanvasBoard({
               onPointerUp={(event) => handlePointerUp(event, node)}
               onPointerCancel={(event) => handlePointerUp(event, node)}
               onContextMenu={(event) => {
-                if (selectable) {
+                if (node.onContextMenu) {
+                  event.preventDefault();
+                  node.onContextMenu(event.clientX, event.clientY);
+                } else if (selectable) {
                   event.preventDefault();
                   node.onSelect?.();
                 }

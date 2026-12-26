@@ -68,7 +68,7 @@ export function BottomDock({
       : item.severity === problemFilter,
   );
   const activeCaseName = activeCaseId
-    ? cases.find((item) => item.id === activeCaseId)?.name ?? 'case'
+    ? cases.find((item) => item.id === activeCaseId)?.name ?? 'system'
     : null;
   const visibleSnapshots = useMemo(() => {
     const list = showAllHistory || !activeCaseId
@@ -220,7 +220,7 @@ export function BottomDock({
                       <tr>
                         <th>Severity</th>
                         <th>Source</th>
-                        <th>Case</th>
+                        <th>System</th>
                         <th>Location</th>
                         <th>Message</th>
                       </tr>
@@ -284,7 +284,7 @@ export function BottomDock({
                       <tr>
                         <th>Time</th>
                         <th>Type</th>
-                        <th>Case</th>
+                        <th>System</th>
                         <th>Message</th>
                       </tr>
                     </thead>
@@ -328,19 +328,19 @@ export function BottomDock({
                     data-testid="history-show-all"
                   />
                   <span>
-                    Show all cases
+                    Show all systems
                     {activeCaseId && !showAllHistory && activeCaseName
                       ? ` (now: ${activeCaseName})`
                       : ''}
                   </span>
                 </label>
                 <span className="dock-hint">
-                  Snapshots are immutable; open one for details or restore it as a new case.
+                  Snapshots are immutable; open one for details or restore it as a new system.
                 </span>
               </div>
               {visibleSnapshots.length === 0 ? (
                 <div className="dock-empty" data-testid="history-empty">
-                  No snapshots for this case yet. Run an analysis or press Snapshot.
+                  No snapshots for this system yet. Run an analysis or press Snapshot.
                 </div>
               ) : (
                 <div className="dock-scroll">
@@ -348,7 +348,7 @@ export function BottomDock({
                     <thead>
                       <tr>
                         <th>Time</th>
-                        <th>Case</th>
+                        <th>System</th>
                         <th>Reason</th>
                         <th>Tool</th>
                         <th>Status</th>
@@ -545,9 +545,7 @@ export function BottomDock({
               {modalIsModelSnapshot ? (
                 <div className="snapshot-model-view" data-testid="snapshot-model-view">
                   <div className="snapshot-model-meta">
-                    <span className="chip">
-                      {viewSnapshot.systemSource === 'visual' ? 'Visual model' : 'Text model'}
-                    </span>
+                    <span className="chip">MAST model</span>
                     <span className="chip chip-soft">
                       {viewSnapshot.runConfig.tool}
                     </span>

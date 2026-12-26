@@ -12,7 +12,7 @@ async function waitForSeededCases(page: Page): Promise<void> {
   await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES, {
     timeout: 15_000,
   });
-  await expect(page.getByTestId('case-name-input')).toHaveValue(
+  await expect(page.getByTestId('status-active-case')).toContainText(
     'single_processor_example',
   );
 }
@@ -23,7 +23,7 @@ async function openCase(page: Page, name: string): Promise<void> {
   await row.locator('.explorer-row-main').click();
   await expect(row).toHaveClass(/selected/);
   await row.locator('.explorer-row-main').dblclick();
-  await expect(page.getByTestId('case-name-input')).toHaveValue(name);
+  await expect(page.getByTestId('status-active-case')).toContainText(name);
   await expect(row).toHaveClass(/open/);
 }
 
@@ -53,7 +53,7 @@ async function waitForRunToFinish(page: Page): Promise<void> {
       const badge = document.querySelector('[data-testid="result-status-badge"]');
       const text = badge?.textContent?.trim() ?? '';
       const runButton = document.querySelector<HTMLButtonElement>(
-        '[data-testid="toolbar-run"]',
+        '[data-testid="run-button"]',
       );
       return (
         !running &&
@@ -74,6 +74,26 @@ async function runTool(page: Page, tool: string): Promise<void> {
   await expect(page.getByTestId('tool-select')).toHaveValue(tool);
   await page.click('[data-testid="run-button"]');
   await waitForRunToFinish(page);
+}
+
+async function saveSnapshotViaMenu(page: Page): Promise<void> {
+  await page.click('[data-testid="menu-file"]');
+  await page.click('[data-testid="menu-save-snapshot"]');
+}
+
+async function validateViaMenu(page: Page): Promise<void> {
+  await page.click('[data-testid="menu-analysis"]');
+  await page.click('[data-testid="menu-validate"]');
+}
+
+async function runViaMenu(page: Page): Promise<void> {
+  await page.click('[data-testid="menu-analysis"]');
+  await page.click('[data-testid="menu-run"]');
+}
+
+async function stopViaMenu(page: Page): Promise<void> {
+  await page.click('[data-testid="menu-analysis"]');
+  await page.click('[data-testid="menu-stop"]');
 }
 
 function trackErrors(page: Page): string[] {
@@ -105,12 +125,11 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     const casevaRow = caseRow(page, 'caseva_example');
     await casevaRow.locator('.explorer-row-main').click();
     await expect(casevaRow).toHaveClass(/selected/);
-    await expect(page.getByTestId('case-name-input')).toHaveValue(
+    await expect(page.getByTestId('status-active-case')).toContainText(
       'single_processor_example',
     );
     await casevaRow.locator('.explorer-row-main').dblclick();
-    await expect(page.getByTestId('case-name-input')).toHaveValue('caseva_example');
-    await expect(page.getByTestId('case-kind-badge')).toContainText('Text model');
+    await expect(page.getByTestId('status-active-case')).toContainText('caseva_example');
     await expect(page.getByTestId('editor-tab')).toHaveCount(2);
     await expect(page.getByTestId('page-tab-text')).toHaveAttribute(
       'aria-selected',
@@ -175,7 +194,10 @@ test.describe('MAST-web Eclipse-style workbench', () => {
 
     const [caseDownload] = await Promise.all([
       page.waitForEvent('download'),
-      page.click('[data-testid="case-download-button"]'),
+      (async () => {
+        await page.click('[data-testid="menu-file"]');
+        await page.click('[data-testid="menu-download-txt"]');
+      })(),
     ]);
     expect(caseDownload.suggestedFilename()).toBe('caseva_example.txt');
 
@@ -188,7 +210,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await waitForRunToFinish(page);
     await expect(page.getByTestId('result-metric-slack')).toContainText('%');
 
-    await page.click('[data-testid="toolbar-validate"]');
+    await validateViaMenu(page);
     await waitForRunToFinish(page);
     await expect(page.getByTestId('result-status-badge')).toContainText('Valid syntax');
     await page.click('[data-testid="result-mode-visual"]');
@@ -236,10 +258,10 @@ test.describe('MAST-web Eclipse-style workbench', () => {
         mimeType: 'text/plain',
         buffer: Buffer.from('Model ( Model_Name => roto \n', 'utf8'),
       });
-    await expect(page.getByTestId('case-name-input')).toHaveValue('roto');
+    await expect(page.getByTestId('status-active-case')).toContainText('roto');
     await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES + 1);
     await openPage(page, 'text');
-    await page.click('[data-testid="toolbar-validate"]');
+    await validateViaMenu(page);
     await waitForRunToFinish(page);
     await expect(page.getByTestId('result-status-badge')).toContainText('Parse error');
     await expect(page.getByTestId('result-error')).toContainText('Line 1');
@@ -268,28 +290,67 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.getByTestId('flow-card')).toHaveCount(3);
     await expect(page.getByTestId('tasks-flat-table').locator('tbody tr')).toHaveCount(3);
 
-    // Problems filters.
+    // Problems are scoped to the open system: another system's problems are hidden.
+    await openCase(page, 'edf_example');
     await page.click('[data-testid="dock-tab-problems"]');
+    await expect(page.getByTestId('problem-row')).toHaveCount(0);
+    await expect(page.getByTestId('problems-empty')).toBeVisible();
+    // Reopening e1 shows its restriction problem, but not roto's parse error.
+    await openCase(page, 'e1');
+    await page.click('[data-testid="dock-tab-problems"]');
+    await expect(
+      page.getByTestId('problem-row').filter({ hasText: 'Fixed_Priority_Only' }),
+    ).toHaveCount(1);
+    await expect(problemsTable).not.toContainText('roto');
     await page.click('[data-testid="problems-filter-errors"]');
     await expect(page.getByTestId('problem-row').first()).toBeVisible();
     await expect(page.getByTestId('problems-filter-errors')).toHaveClass(/active/);
     expect(errors).toEqual([]);
   });
 
-  test('graphical visual editor, pages, properties, RM/EDF and conversion', async ({
+  test('new system starts empty and visual edits regenerate text automatically', async ({
     page,
   }) => {
     const errors = trackErrors(page);
     await page.goto(APP_URL);
     await waitForSeededCases(page);
 
-    // Create a new visual case from the toolbar; it opens in Visual by default.
-    await page.click('[data-testid="toolbar-new-visual"]');
-    await expect(page.getByTestId('case-name-input')).toHaveValue('visual_model');
-    await expect(page.getByTestId('case-kind-badge')).toContainText('Visual model');
+    await page.click('[data-testid="new-case-button"]');
+    await expect(page.getByTestId('status-active-case')).toContainText('system');
     await expect(page.getByTestId('page-tab-visual')).toHaveAttribute(
       'aria-selected',
       'true',
+    );
+    // Empty system: no prebuilt visual objects and empty text.
+    await expect(
+      page.locator('[data-testid="visual-editor"] [data-node-kind]'),
+    ).toHaveCount(0);
+    await expect(page.getByTestId('add-processor-button')).toBeEnabled();
+    await openPage(page, 'text');
+    await expect(page.locator('.cm-content')).toHaveText('');
+    await expect(page.getByTestId('save-text-button')).toBeDisabled();
+    await expect(page.getByTestId('text-save-error')).toHaveCount(0);
+
+    // Adding something in the visual editor regenerates the text automatically.
+    await openPage(page, 'visual');
+    await page.click('[data-testid="add-processor-button"]');
+    await expect(page.getByTestId('visual-node-processor-cpu_1')).toBeVisible();
+    await openPage(page, 'text');
+    await expect(page.locator('.cm-content')).toContainText('Name => cpu_1');
+    await expect(page.getByTestId('save-text-button')).toBeDisabled();
+    await expect(page.getByTestId('text-dirty-label')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('graphical visual editor, pages, properties, RM/EDF and unified text Save', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openPage(page, 'visual');
+    await expect(page.getByTestId('status-active-case')).toContainText(
+      'single_processor_example',
     );
     await expect(page.getByTestId('visual-node-processor-cpu_1')).toBeVisible();
     await expect(page.getByTestId('visual-node-scheduler-sched_cpu_1')).toBeVisible();
@@ -315,14 +376,20 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     const boxAfter = await processorNode.boundingBox();
     expect(boxAfter!.x).toBeGreaterThan(boxBefore!.x + 15);
     await page.getByTestId('prop-processor-name').fill('1cpu');
-    await expect(page.getByTestId('toolbar-run')).toBeDisabled();
-    await expect(page.getByTestId('dock-tab-problems')).toContainText('1');
+    await page.click('[data-testid="menu-analysis"]');
+    await expect(page.getByTestId('menu-run')).toBeDisabled();
+    await page.keyboard.press('Escape');
     await page.click('[data-testid="dock-tab-problems"]');
     await expect(
-      page.getByTestId('problem-row').filter({ hasText: 'visual_model' }).filter({ hasText: 'Processor' }),
+      page
+        .getByTestId('problem-row')
+        .filter({ hasText: 'single_processor_example' })
+        .filter({ hasText: 'must start with a letter' }),
     ).toHaveCount(1);
     await page.getByTestId('prop-processor-name').fill('cpu_1');
-    await expect(page.getByTestId('toolbar-run')).toBeEnabled();
+    await page.click('[data-testid="menu-analysis"]');
+    await expect(page.getByTestId('menu-run')).toBeEnabled();
+    await page.keyboard.press('Escape');
 
     await page.click('[data-testid="add-processor-button"]');
     await expect(page.getByTestId('visual-node-processor-cpu_2')).toBeVisible();
@@ -337,12 +404,18 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.getByTestId('prop-server-preassigned')).toHaveValue('yes');
     await page.click('[data-testid="dock-tab-problems"]');
     await expect(
-      page.getByTestId('problem-row').filter({ hasText: 'visual_model' }).filter({ hasText: 'All tasks are Fixed' }),
+      page
+        .getByTestId('problem-row')
+        .filter({ hasText: 'single_processor_example' })
+        .filter({ hasText: 'All tasks are Fixed' }),
     ).toHaveCount(1);
     await page.getByTestId('prop-server-preassigned').selectOption('no');
     await expect(preview).toContainText('Preassigned => NO');
     await expect(
-      page.getByTestId('problem-row').filter({ hasText: 'visual_model' }).filter({ hasText: 'All tasks are Fixed' }),
+      page
+        .getByTestId('problem-row')
+        .filter({ hasText: 'single_processor_example' })
+        .filter({ hasText: 'All tasks are Fixed' }),
     ).toHaveCount(0);
     await page.getByTestId('prop-server-priority').fill('9');
     await page.click('[data-testid="rm-priorities-button"]');
@@ -372,7 +445,9 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     // Transactions page and flow inspector.
     await page.click('[data-testid="visual-tab-transactions"]');
     await expect(page.getByTestId('visual-node-transaction-sensor')).toBeVisible();
-    await page.getByTestId('visual-node-transaction-sensor').click();
+    await page
+      .locator('[data-testid="visual-node-transaction-sensor"] .visual-node-head')
+      .click();
     await expect(page.getByTestId('prop-transaction-name')).toHaveValue('sensor');
     await page.getByTestId('tx-external-period-0').fill('11');
     await expect(preview).toContainText('Period => 11.00');
@@ -394,44 +469,669 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await runTool(page, 'edf_monoprocessor');
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
 
-    // Text page is a read-only preview; Convert to text is explicit and one-way.
+    // Text page is editable; visual edits already regenerated its text.
     await openPage(page, 'text');
-    await expect(page.getByTestId('text-preview-notice')).toBeVisible();
-    await expect(page.locator('.cm-content')).toBeVisible();
-    await page.click('[data-testid="convert-to-text-button"]');
-    await expect(page.getByTestId('case-kind-badge')).toContainText('Text model');
-    await expect(page.getByTestId('page-tab-text')).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    await expect(page.getByTestId('text-preview-notice')).toHaveCount(0);
+    const editor = page.locator('.cm-content');
+    await expect(page.getByTestId('save-text-button')).toBeDisabled();
+    await expect(editor).toContainText('Type => EDF');
 
-    // History contains the pre-conversion snapshot.
-    await page.click('[data-testid="dock-tab-history"]');
-    await expect(page.getByTestId('history-snapshot-row').first()).toContainText(
-      'visual_model',
+    // Editing valid text and pressing Save updates the system and the Visual page.
+    const editedText = `Model ( Model_Name => edited );
+Processing_Resource ( Type => Regular_Processor, Name => cpu_text );
+Scheduler ( Type => Primary_Scheduler, Name => sched_text, Host => cpu_text, Policy => ( Type => Fixed_Priority, Max_Priority => 100, Min_Priority => 1 ) );
+Scheduling_Server ( Type => Regular, Name => server_text, Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 5, Preassigned => NO ), Scheduler => sched_text );
+Operation ( Type => Simple, Name => op_text, Worst_Case_Execution_Time => 1.5 );
+Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => Periodic, Name => e_text, Period => 10 ) ), Internal_Events => ( ( Type => Regular, Name => o_text ) ), Event_Handlers => ( ( Type => Activity, Input_Event => e_text, Output_Event => o_text, Activity_Operation => op_text, Activity_Server => server_text ) ) );`;
+    await editor.click();
+    await editor.fill(editedText);
+    await expect(page.getByTestId('text-dirty-label')).toBeVisible();
+    await expect(page.getByTestId('save-text-button')).toBeEnabled();
+    await page.getByTestId('save-text-button').click();
+    await expect(page.getByTestId('save-text-button')).toBeDisabled();
+    await expect(page.getByTestId('text-dirty-label')).toHaveCount(0);
+    await expect(page.getByTestId('status-save-state')).toContainText('Saved');
+    await page.click('[data-testid="dock-tab-log"]');
+    await expect(page.getByTestId('log-table')).toContainText(
+      'Saved changes to "single_processor_example"',
     );
-    await expect(
-      page.getByTestId('history-snapshot-row').filter({ hasText: 'convert' }),
-    ).toHaveCount(1);
-
     await openPage(page, 'visual');
-    await expect(page.getByTestId('visual-unavailable-panel')).toBeVisible();
-    await expect(page.getByTestId('structure-summary')).toContainText('Transactions: 3');
+    await expect(page.getByTestId('visual-node-processor-cpu_text')).toBeVisible();
+    await page.click('[data-testid="visual-tab-servers"]');
+    await expect(page.getByTestId('visual-node-server-server_text')).toBeVisible();
 
-    // Blank text case opens in Text and cannot run while empty.
-    await page.click('[data-testid="toolbar-new-text"]');
-    await expect(page.getByTestId('case-name-input')).toHaveValue('new_model');
-    await expect(page.getByTestId('page-tab-text')).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    await expect(page.getByTestId('text-editor')).toBeVisible();
-    await expect(page.getByTestId('toolbar-run')).toBeDisabled();
+    // Invalid text shows an error in the Text page and Problems, and does not change the system.
+    await openPage(page, 'text');
+    const editorAgain = page.locator('.cm-content');
+    await editorAgain.click();
+    await editorAgain.fill('Model ( Model_Name => broken');
+    await page.getByTestId('save-text-button').click();
+    await expect(page.getByTestId('text-save-error')).toBeVisible();
+    await expect(page.getByTestId('text-save-error')).toContainText('Line 1');
+    await expect(page.getByTestId('text-dirty-label')).toBeVisible();
+    await page.click('[data-testid="dock-tab-problems"]');
+    await expect(
+      page.getByTestId('problem-row').filter({ hasText: 'Parser' }),
+    ).toHaveCount(1);
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-resources"]');
+    await expect(page.getByTestId('visual-node-processor-cpu_text')).toBeVisible();
     expect(errors).toEqual([]);
   });
 
-  test('Cases context menu, rename, duplicate, delete undo, filter and preferences', async ({
+  test('Enclosing operations are rendered as containers with member boxes', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openCase(page, 'caseva_example');
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-operations"]');
+
+    const container = page.getByTestId('visual-node-operation-servo_control');
+    await expect(container).toBeVisible();
+    await expect(container).toContainText('Enclosing operation');
+    await expect(container).toContainText('C=1080.0');
+    await expect(container).toContainText('12 members');
+    await expect(
+      page.getByTestId('op-member-servo_control-read_new_point'),
+    ).toBeVisible();
+    await expect(
+      page.getByTestId('op-member-servo_control-insert_error'),
+    ).toBeVisible();
+    // Contained members are not duplicated as top-level operation boxes.
+    await expect(
+      page.getByTestId('visual-node-operation-read_new_point'),
+    ).toHaveCount(0);
+
+    // Clicking a member selects it in Properties.
+    await page.getByTestId('op-member-servo_control-control_servos').click();
+    await expect(page.getByTestId('prop-operation-name')).toHaveValue(
+      'control_servos',
+    );
+    // Selecting the enclosing container edits the Enclosing operation itself.
+    await container.locator('.visual-node-head').click();
+    await expect(page.getByTestId('prop-operation-name')).toHaveValue(
+      'servo_control',
+    );
+    await expect(page.getByTestId('prop-operation-execution')).toHaveValue(
+      '1080.0',
+    );
+    expect(errors).toEqual([]);
+  });
+
+  test('transaction flow shows one box per activity and clickable event arrows', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openCase(page, 'example_5_3_5_4');
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-transactions"]');
+
+    // t_1 chains two activities: e1 -> i1 @ isr_1 -> i1 -> s1 @ task_1 -> o1
+    await expect(
+      page.locator('[data-testid^="tx-activity-t_1-"]'),
+    ).toHaveCount(2);
+    await expect(page.getByTestId('tx-activity-t_1-0')).toContainText('i1');
+    await expect(page.getByTestId('tx-activity-t_1-0')).toContainText('isr_1');
+    await expect(page.getByTestId('tx-activity-t_1-1')).toContainText('s1');
+    await expect(page.getByTestId('tx-activity-t_1-1')).toContainText('task_1');
+    await expect(page.getByTestId('tx-event-t_1-e1')).toBeVisible();
+    await expect(page.getByTestId('tx-event-t_1-i1')).toBeVisible();
+    await expect(page.getByTestId('tx-event-t_1-o1')).toBeVisible();
+
+    // Event arrows are clickable and open the event data in Properties.
+    await page.getByTestId('tx-event-t_1-e1').click();
+    const eventData = page.getByTestId('tx-event-data');
+    await expect(eventData).toContainText('External event');
+    await expect(eventData).toContainText('Sporadic');
+    await expect(eventData).toContainText('50.000');
+    await expect(eventData).toContainText('0.000');
+    await page.getByTestId('tx-event-t_1-i1').click();
+    await expect(eventData).toContainText('Internal event');
+    await expect(eventData).toContainText('None (optional)');
+    await page.getByTestId('tx-event-t_1-o1').click();
+    await expect(eventData).toContainText('Hard Global Deadline');
+    await expect(eventData).toContainText('5.000');
+    await expect(eventData).toContainText('e1');
+
+    // "Edit in transaction" selects the owning transaction; activity boxes do too.
+    await page.getByTestId('tx-event-open-transaction').click();
+    await expect(page.getByTestId('prop-transaction-name')).toHaveValue('t_1');
+    await page.getByTestId('tx-event-t_1-o1').click();
+    await page.getByTestId('tx-activity-t_1-1').click();
+    await expect(page.getByTestId('tx-handler-operation-1')).toHaveValue('s1');
+    await expect(page.getByTestId('tx-handler-server-1')).toHaveValue('task_1');
+    // Selecting events/activities alone does not convert the text case.
+    expect(errors).toEqual([]);
+  });
+
+  test('all MAST event handler types are editable and serialized', async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-transactions"]');
+    await page.getByTestId('visual-generated-details').locator('summary').click();
+    const preview = page.getByTestId('visual-preview');
+
+    // Select the single Activity handler of the sensor transaction.
+    await page.getByTestId('tx-activity-sensor-0').click();
+    const typeSelect = page.getByTestId('tx-handler-type-0');
+    await expect(typeSelect).toHaveValue('Activity');
+
+    // Multicast (fork): takes the existing output event into its output list.
+    await typeSelect.selectOption('Multicast');
+    await expect(page.getByTestId('tx-handler-output-list-0-o_sensor')).toBeChecked();
+    await expect(preview).toContainText('Type => Multicast');
+    await expect(preview).toContainText('Output_Events_List => ( o_sensor )');
+    await expect(page.getByTestId('tx-activity-sensor-0')).toContainText('Multicast');
+
+    // Concentrator (merge): prefills the input list from the existing input event.
+    await typeSelect.selectOption('Concentrator');
+    await expect(page.getByTestId('tx-handler-input-list-0-e_sensor')).toBeChecked();
+    await expect(preview).toContainText('Type => Concentrator');
+    await expect(preview).toContainText('Input_Events_List => ( e_sensor )');
+    await expect(preview).toContainText('Output_Event => o_sensor');
+
+    // Barrier uses the same input list / output event fields.
+    await typeSelect.selectOption('Barrier');
+    await expect(preview).toContainText('Type => Barrier');
+
+    // Delivery_Server and Query_Server expose their policy fields.
+    await typeSelect.selectOption('Delivery_Server');
+    await expect(preview).toContainText('Type => Delivery_Server');
+    await page.getByTestId('tx-handler-delivery-policy-0').selectOption('RANDOM');
+    await expect(preview).toContainText('Delivery_Policy => RANDOM');
+    await expect(page.getByTestId('tx-activity-sensor-0')).toContainText('RANDOM');
+
+    await typeSelect.selectOption('Query_Server');
+    await expect(preview).toContainText('Type => Query_Server');
+    await page.getByTestId('tx-handler-request-policy-0').selectOption('FIFO');
+    await expect(preview).toContainText('Request_Policy => FIFO');
+    await expect(page.getByTestId('tx-activity-sensor-0')).toContainText('FIFO');
+
+    // Rate_Divisor, Delay and Offset expose their timing fields.
+    await typeSelect.selectOption('Rate_Divisor');
+    await page.getByTestId('tx-handler-rate-factor-0').fill('3');
+    await expect(preview).toContainText('Type => Rate_Divisor');
+    await expect(preview).toContainText('Rate_Factor => 3');
+
+    await typeSelect.selectOption('Delay');
+    await page.getByTestId('tx-handler-delay-min-0').fill('2');
+    await page.getByTestId('tx-handler-delay-max-0').fill('4');
+    await expect(preview).toContainText('Type => Delay');
+    await expect(preview).toContainText('Delay_Min_Interval => 2.00');
+    await expect(preview).toContainText('Delay_Max_Interval => 4.00');
+
+    await typeSelect.selectOption('Offset');
+    await page.getByTestId('tx-handler-referenced-0').selectOption('e_sensor');
+    await expect(preview).toContainText('Type => Offset');
+    await expect(preview).toContainText('Referenced_Event => e_sensor');
+    await expect(page.getByTestId('tx-activity-sensor-0')).toContainText('Offset');
+
+    // Back to a System_Timed_Activity.
+    await typeSelect.selectOption('System_Timed_Activity');
+    await expect(preview).toContainText('Type => System_Timed_Activity');
+    await expect(page.getByTestId('tx-activity-sensor-0')).toContainText('system timed');
+    expect(errors).toEqual([]);
+  });
+
+  test('transaction context menus, insert-after and empty new transactions', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openCase(page, 'example_5_3_5_4');
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-transactions"]');
+
+    // Right-click an event handler: menu only offers adding after and delete.
+    await page.getByTestId('tx-activity-t_1-1').click({ button: 'right' });
+    const menu = page.getByTestId('tx-context-menu');
+    await expect(menu).toBeVisible();
+    await expect(menu).toContainText('Add event handler after');
+    await expect(menu).toContainText('Add internal event after');
+    await expect(menu).not.toContainText('before');
+    await expect(menu).toContainText('Delete event handler');
+    await page.getByTestId('tx-menu-add-handler-after').click();
+    await expect(
+      page.locator('[data-testid^="tx-activity-t_1-"]'),
+    ).toHaveCount(3);
+    // The newly inserted event handler is selected and editable.
+    await expect(page.getByTestId('tx-handler-operation-2')).toBeVisible();
+
+    // Right-click an event arrow: add a new event after it, then delete it.
+    await page.getByTestId('tx-event-t_1-e1').click({ button: 'right' });
+    await expect(menu).not.toContainText('before');
+    await expect(menu).toContainText('Add event handler after');
+    await expect(menu).toContainText('Delete external event');
+    await page.getByTestId('tx-menu-add-internal-event-after').click();
+    const eventData = page.getByTestId('tx-event-data');
+    await expect(eventData).toContainText('Internal event');
+    await expect(eventData).toContainText('o_t_1_2');
+    await expect(page.getByTestId('tx-event-t_1-o_t_1_2')).toBeVisible();
+    await page.getByTestId('prop-delete-button').click();
+    await expect(page.getByTestId('tx-event-t_1-o_t_1_2')).toHaveCount(0);
+
+    // Sidebar Add buttons insert after the selected element.
+    await page.getByTestId('tx-activity-t_1-1').click();
+    await expect(page.getByTestId('tx-handler-operation-1')).toBeVisible();
+    await page.getByTestId('add-handler-button').click();
+    await expect(
+      page.locator('[data-testid^="tx-activity-t_1-"]'),
+    ).toHaveCount(4);
+    // Inserted right after the selected handler, before the following one.
+    await expect(page.getByTestId('tx-handler-operation-2')).toBeVisible();
+    // Delete the selected event handler from its context menu.
+    await page.getByTestId('tx-activity-t_1-1').click({ button: 'right' });
+    await expect(menu).not.toContainText('before');
+    await page.getByTestId('tx-menu-delete').click();
+    await expect(
+      page.locator('[data-testid^="tx-activity-t_1-"]'),
+    ).toHaveCount(3);
+
+    // Right-click a transaction card: add elements / delete transaction.
+    const t1 = page.getByTestId('visual-node-transaction-t_1');
+    await t1.locator('.visual-node-head').click({ button: 'right' });
+    await expect(menu).toContainText('Add external event');
+    await expect(menu).toContainText('Add internal event');
+    await expect(menu).toContainText('Add event handler');
+    await expect(menu).toContainText('Delete transaction');
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+
+    // A new transaction starts empty and is built from the context menu.
+    await openCase(page, 'single_processor_example');
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-transactions"]');
+    await page.click('[data-testid="add-transaction-button"]');
+    const newTx = page.getByTestId('visual-node-transaction-transaction_1');
+    await expect(newTx).toBeVisible();
+    await expect(page.getByTestId('tx-flow-transaction_1')).toContainText(
+      'Empty transaction',
+    );
+    await expect(
+      page.locator('[data-testid^="tx-activity-transaction_1-"]'),
+    ).toHaveCount(0);
+    await expect(
+      page.locator('[data-testid^="tx-event-transaction_1-"]'),
+    ).toHaveCount(0);
+    await newTx.locator('.visual-node-head').click({ button: 'right' });
+    await page.getByTestId('tx-menu-add-external-event').click();
+    await expect(
+      page.getByTestId('tx-event-transaction_1-e_transaction_1'),
+    ).toBeVisible();
+    await expect(page.getByTestId('prop-transaction-name')).toHaveValue(
+      'transaction_1',
+    );
+    await newTx.locator('.visual-node-head').click({ button: 'right' });
+    await page.getByTestId('tx-menu-add-handler').click();
+    await expect(
+      page.locator('[data-testid^="tx-activity-transaction_1-"]'),
+    ).toHaveCount(1);
+    await newTx.locator('.visual-node-head').click({ button: 'right' });
+    await page.getByTestId('tx-menu-delete').click();
+    await expect(newTx).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('attribution footer is hidden until the engine chip is clicked', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await expect(page.getByTestId('app-footer')).toHaveCount(0);
+    const chip = page.getByTestId('engine-chip');
+    await expect(chip).toHaveAttribute('aria-expanded', 'false');
+    await chip.click();
+    await expect(chip).toHaveAttribute('aria-expanded', 'true');
+    const footer = page.getByTestId('app-footer');
+    await expect(footer).toContainText('compiled to WebAssembly');
+    await expect(footer).toContainText('GPL-3.0-or-later');
+    await page.getByTestId('footer-close').click();
+    await expect(page.getByTestId('app-footer')).toHaveCount(0);
+    await chip.click();
+    await expect(page.getByTestId('app-footer')).toBeVisible();
+    await chip.click();
+    await expect(page.getByTestId('app-footer')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('second toolbar is gone and the Systems sidebar arrows collapse/expand it', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await expect(page.locator('.workbench-toolbar')).toHaveCount(0);
+    await expect(page.getByTestId('explorer')).toBeVisible();
+
+    await page.getByTestId('sidebar-collapse-button').click();
+    await expect(page.getByTestId('explorer')).toHaveCount(0);
+    await expect(page.getByTestId('sidebar-expand-button')).toBeVisible();
+    await expect(page.getByTestId('sidebar-mobile-open')).toBeHidden();
+    await page.getByTestId('sidebar-expand-button').click();
+    await expect(page.getByTestId('explorer')).toBeVisible();
+    await expect(page.getByTestId('sidebar-collapse-button')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test('all bundled examples open in the graphical Visual page with every canvas', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    const examples = [
+      'e1',
+      'e2',
+      'caseva_example',
+      'edf_example',
+      'example_5_3_5_4',
+      'example_5_2_4_1',
+      'example_5_3_5_2',
+      'np_example1_mast',
+      'np_table_16',
+      'aperiodic_example',
+    ];
+    for (const example of examples) {
+      await openCase(page, example);
+      await openPage(page, 'visual');
+      await expect(page.getByTestId('text-visual-panel')).toBeVisible();
+      await expect(page.getByTestId('text-visual-unsupported')).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="visual-editor"] [data-node-kind="processor"]').first(),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="visual-editor"] [data-node-kind="scheduler"]').first(),
+      ).toBeVisible();
+      await page.click('[data-testid="visual-tab-servers"]');
+      await expect(
+        page.locator('[data-testid="visual-editor"] [data-node-kind="server"]').first(),
+      ).toBeVisible();
+      await page.click('[data-testid="visual-tab-operations"]');
+      await expect(
+        page.locator('[data-testid="visual-editor"] [data-node-kind="operation"]').first(),
+      ).toBeVisible();
+      await page.click('[data-testid="visual-tab-transactions"]');
+      await expect(
+        page.locator('[data-testid="visual-editor"] [data-node-kind="transaction"]').first(),
+      ).toBeVisible();
+      await expect(page.getByTestId('visual-generated-details')).toContainText(
+        'Original MAST text',
+      );
+    }
+    await expect(page.getByTestId('problem-row').filter({ hasText: 'not found' })).toHaveCount(0);
+
+    // Renaming a legacy Fixed_Priority_Processor also updates its implicit
+    // scheduler and Server_Processing_Resource references.
+    await openCase(page, 'example_5_3_5_2');
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-resources"]');
+    await page.getByTestId('visual-node-processor-CPU_1').click();
+    await page.getByTestId('prop-processor-name').fill('CPU_Main');
+    await expect(page.getByTestId('visual-preview')).toContainText(
+      'Server_Processing_Resource => CPU_Main',
+    );
+    await expect(page.getByTestId('visual-preview')).not.toContainText('CPU_1');
+    expect(errors).toEqual([]);
+  });
+
+  test('unsupported constructs stay read-only and invalid text Save shows an error', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await page.click('[data-testid="new-case-button"]');
+    await expect(page.getByTestId('status-active-case')).toContainText('system');
+    await openPage(page, 'text');
+    const editor = page.locator('.cm-content');
+    await editor.click();
+    await editor.fill(`Model ( Model_Name => mixed );
+Processing_Resource ( Type => Regular_Processor, Name => cpu );
+Scheduler ( Type => Primary_Scheduler, Name => cpu, Host => cpu, Policy => ( Type => Fixed_Priority ) );
+Scheduling_Server ( Type => Regular, Name => EDF_Scheduler, Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 2, Preassigned => NO ), Scheduler => cpu );
+Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Scheduler, Policy => ( Type => EDF ) );`);
+    await expect(page.getByTestId('save-text-button')).toBeEnabled();
+    await page.getByTestId('save-text-button').click();
+    await expect(page.getByTestId('text-dirty-label')).toHaveCount(0);
+    await openPage(page, 'visual');
+    await expect(page.getByTestId('text-visual-panel')).toBeVisible();
+    await expect(page.getByTestId('text-visual-unsupported')).toContainText(
+      'unsupported type "Secondary_Scheduler"',
+    );
+    await expect(page.locator('.visual-readonly-banner')).toBeVisible();
+    await expect(page.getByTestId('add-processor-button')).toBeDisabled();
+    await expect(page.getByTestId('visual-node-processor-cpu')).toBeVisible();
+    await page.getByTestId('visual-node-processor-cpu').click();
+    await expect(page.getByTestId('prop-processor-name')).toBeDisabled();
+    await expect(page.getByTestId('prop-delete-button')).toBeDisabled();
+
+    // Invalid syntax shows an error and leaves the saved system unchanged.
+    await openPage(page, 'text');
+    await editor.click();
+    await editor.fill('Model ( Model_Name => broken');
+    await page.getByTestId('save-text-button').click();
+    await expect(page.getByTestId('text-save-error')).toBeVisible();
+    await expect(page.getByTestId('text-save-error')).toContainText('Line 1');
+    await expect(page.getByTestId('text-dirty-label')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test('analysis config stays open, flow cards show transaction/deadline and results link to Visual', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openPage(page, 'analysis');
+    await ensureConfigVisible(page);
+
+    // Tool and assignment technique descriptions share the same hint style.
+    await page.check('[data-testid="opt-assign"]');
+    await expect(page.getByTestId('tool-description')).toHaveClass(/field-hint/);
+    await expect(page.getByTestId('technique-description')).toHaveClass(
+      /field-hint/,
+    );
+    await expect(page.locator('.tool-description-box')).toHaveCount(0);
+    await page.uncheck('[data-testid="opt-assign"]');
+    await page.selectOption('[data-testid="tool-select"]', 'default');
+
+    // Configuration remains visible after Run analysis and after Validate.
+    await page.click('[data-testid="run-button"]');
+    await waitForRunToFinish(page);
+    await expect(page.getByTestId('runbar-details')).toBeVisible();
+    const tabsOverflow = await page.locator('.result-view-tabs').evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      overflowY: getComputedStyle(el).overflowY,
+    }));
+    expect(tabsOverflow.scrollHeight).toBeLessThanOrEqual(
+      tabsOverflow.clientHeight + 1,
+    );
+    expect(tabsOverflow.overflowY).toBe('hidden');
+    await page.click('[data-testid="validate-button"]');
+    await waitForRunToFinish(page);
+    await expect(page.getByTestId('runbar-details')).toBeVisible();
+    await page.click('[data-testid="run-button"]');
+    await waitForRunToFinish(page);
+    await expect(page.getByTestId('runbar-details')).toBeVisible();
+
+    // Flows & Tasks identifies each card as a transaction and shows the deadline.
+    await page.click('[data-testid="result-tab-flows"]');
+    const firstFlow = page.getByTestId('flow-card').first();
+    await expect(firstFlow).toContainText('Transaction');
+    await expect(firstFlow.getByTestId('flow-timing-table')).toContainText(
+      'Deadline',
+    );
+    await expect(firstFlow.getByTestId('flow-timing-table')).toContainText('10');
+
+    // Clicking a result element opens the Visual editor on its notebook page
+    // and selects the matching object.
+    const flatTasks = page.getByTestId('tasks-flat-table');
+    await flatTasks.getByTestId('entity-link-operation-sensor_op').click();
+    await expect(page.getByTestId('page-tab-visual')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.getByTestId('visual-tab-operations')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.getByTestId('prop-operation-name')).toHaveValue(
+      'sensor_op',
+    );
+
+    // The Visual editor remembers the selected notebook page across page switches.
+    await openPage(page, 'analysis');
+    await openPage(page, 'visual');
+    await expect(page.getByTestId('visual-tab-operations')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+
+    // Processor link from Overview -> Resources.
+    await openPage(page, 'analysis');
+    await page.click('[data-testid="result-tab-overview"]');
+    await page.getByTestId('entity-link-processor-cpu_1').click();
+    await expect(page.getByTestId('visual-tab-resources')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.getByTestId('prop-processor-name')).toHaveValue('cpu_1');
+
+    // Transaction link from Flows & Tasks -> Transactions.
+    await openPage(page, 'analysis');
+    await page.click('[data-testid="result-tab-flows"]');
+    await page
+      .getByTestId('flow-card')
+      .first()
+      .getByTestId('entity-link-transaction-sensor')
+      .click();
+    await expect(page.getByTestId('visual-tab-transactions')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.getByTestId('prop-transaction-name')).toHaveValue(
+      'sensor',
+    );
+
+    // Server link from the flat tasks table -> Servers.
+    await openPage(page, 'analysis');
+    await page.click('[data-testid="result-tab-flows"]');
+    await page
+      .getByTestId('tasks-flat-table')
+      .getByTestId('entity-link-server-sensor_server')
+      .click();
+    await expect(page.getByTestId('visual-tab-servers')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.getByTestId('prop-server-name')).toHaveValue(
+      'sensor_server',
+    );
+    expect(errors).toEqual([]);
+  });
+
+  test('Reset restores initial built-in systems and clears history', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await expect(page.locator('.explorer-title')).toContainText('Systems');
+
+    // Create an extra system and a snapshot, then reset everything.
+    await page.click('[data-testid="new-case-button"]');
+    await expect(page.getByTestId('status-active-case')).toContainText('system');
+    await saveSnapshotViaMenu(page);
+    await page.click('[data-testid="dock-tab-history"]');
+    await expect(page.getByTestId('history-snapshot-row')).toHaveCount(1);
+    await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES + 1);
+
+    await page.click('[data-testid="menu-file"]');
+    await page.getByTestId('menu-reset-systems').click();
+    await expect(page.getByTestId('reset-systems-dialog')).toBeVisible();
+    await page.getByTestId('reset-systems-confirm').click();
+    await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES);
+    await expect(caseRow(page, 'system')).toHaveCount(0);
+    await expect(page.getByTestId('status-active-case')).toContainText(
+      'No system open',
+    );
+    await expect(page.getByTestId('editor-empty')).toBeVisible();
+    await expect(page.getByTestId('editor-tab')).toHaveCount(0);
+    await page.click('[data-testid="dock-tab-history"]');
+    await expect(page.getByTestId('history-empty')).toBeVisible();
+    await page.click('[data-testid="dock-tab-log"]');
+    await expect(page.getByTestId('log-table')).toContainText(
+      'Reset to 11 initial systems',
+    );
+    expect(errors).toEqual([]);
+  });
+
+  test('Restore built-in examples resets built-ins without touching user systems', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+
+    // Snapshot the built-in that will be modified.
+    await saveSnapshotViaMenu(page);
+    await page.click('[data-testid="dock-tab-history"]');
+    await expect(page.getByTestId('history-snapshot-row')).toHaveCount(1);
+
+    // Rename the built-in and delete another built-in.
+    const builtinRow = caseRow(page, 'single_processor_example');
+    const builtinId = await builtinRow.getAttribute('data-case-id');
+    await page.getByTestId(`case-menu-button-${builtinId}`).click();
+    await page.getByRole('menuitem', { name: 'Rename' }).click();
+    const renameInput = page.getByTestId('rename-case-input');
+    await renameInput.fill('renamed_builtin');
+    await renameInput.press('Enter');
+    await expect(caseRow(page, 'renamed_builtin')).toBeVisible();
+    const e1Row = caseRow(page, 'e1');
+    const e1Id = await e1Row.getAttribute('data-case-id');
+    await page.getByTestId(`case-menu-button-${e1Id}`).click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await expect(caseRow(page, 'e1')).toHaveCount(0);
+
+    // Create a user system and snapshot it.
+    await page.click('[data-testid="new-case-button"]');
+    await expect(page.getByTestId('status-active-case')).toContainText('system');
+    await saveSnapshotViaMenu(page);
+    await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES);
+    await page.click('[data-testid="dock-tab-history"]');
+    await expect(page.getByTestId('history-snapshot-row')).toHaveCount(1);
+
+    // File → Restore built-in examples resets/restores built-ins only.
+    await page.click('[data-testid="menu-file"]');
+    await page.getByTestId('menu-restore-builtins').click();
+    await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES + 1);
+    await expect(caseRow(page, 'single_processor_example')).toBeVisible();
+    await expect(caseRow(page, 'renamed_builtin')).toHaveCount(0);
+    await expect(caseRow(page, 'e1')).toBeVisible();
+    await expect(caseRow(page, 'system')).toBeVisible();
+    // Active user system and its snapshot are untouched; built-in snapshots are cleared.
+    await expect(page.getByTestId('status-active-case')).toContainText('system');
+    await page.click('[data-testid="dock-tab-history"]');
+    await expect(page.getByTestId('history-snapshot-row')).toHaveCount(1);
+    await page.getByTestId('history-show-all').check();
+    await expect(page.getByTestId('history-snapshot-row')).toHaveCount(1);
+    await page.click('[data-testid="dock-tab-log"]');
+    await expect(page.getByTestId('log-table')).toContainText(
+      'Restored 11 built-in systems to their initial state',
+    );
+    expect(errors).toEqual([]);
+  });
+
+  test('Systems context menu, rename, duplicate, delete undo, filter and preferences', async ({
     page,
   }) => {
     const errors = trackErrors(page);
@@ -454,7 +1154,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await renameInput.fill('renamed_case');
     await renameInput.press('Enter');
     await expect(caseRow(page, 'renamed_case')).toBeVisible();
-    await expect(page.getByTestId('case-name-input')).toHaveValue('renamed_case');
+    await expect(page.getByTestId('status-active-case')).toContainText('renamed_case');
 
     // Duplicate.
     await page.getByTestId(`case-menu-button-${id}`).click();
@@ -499,8 +1199,8 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await page.selectOption('[data-testid="pref-tool"]', 'holistic');
     await page.click('[data-testid="preferences-save"]');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await page.click('[data-testid="toolbar-new-text"]');
-    await expect(page.getByTestId('case-name-input')).toHaveValue('new_model');
+    await page.click('[data-testid="new-case-button"]');
+    await expect(page.getByTestId('status-active-case')).toContainText('system');
     await openPage(page, 'analysis');
     await ensureConfigVisible(page);
     await expect(page.getByTestId('tool-select')).toHaveValue('holistic');
@@ -554,7 +1254,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.getByTestId('assigned-model-output')).toContainText('Fixed_Priority_Policy');
 
     await page.click('[data-testid="save-assigned-system-button"]');
-    await expect(page.getByTestId('case-name-input')).toHaveValue(
+    await expect(page.getByTestId('status-active-case')).toContainText(
       'caseva_example (assigned)',
     );
     await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES + 1);
@@ -566,7 +1266,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     // Assignment on the all-fixed visual starter: no parameters changed.
     const starterRow = caseRow(page, 'single_processor_example');
     await starterRow.locator('.explorer-row-main').dblclick();
-    await expect(page.getByTestId('case-name-input')).toHaveValue(
+    await expect(page.getByTestId('status-active-case')).toContainText(
       'single_processor_example',
     );
     await openPage(page, 'analysis');
@@ -600,7 +1300,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
 
     // Validation does not create a snapshot.
-    await page.click('[data-testid="toolbar-validate"]');
+    await validateViaMenu(page);
     await waitForRunToFinish(page);
     await expect(page.getByTestId('result-status-badge')).toContainText('Valid syntax');
 
@@ -617,7 +1317,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
 
     const prefsBefore = await page.evaluate(() => localStorage.getItem('mast-web.prefs'));
     await page.click('[data-testid="snapshot-restore-button"]');
-    await expect(page.getByTestId('case-name-input')).toHaveValue('e1 (copy)');
+    await expect(page.getByTestId('status-active-case')).toContainText('e1 (copy)');
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
     await expect(caseRow(page, 'e1 (copy)')).toBeVisible();
     const prefsAfter = await page.evaluate(() => localStorage.getItem('mast-web.prefs'));
@@ -641,7 +1341,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.getByTestId('history-runs-list')).toContainText('Pinned');
 
     // Manual model snapshot.
-    await page.click('[data-testid="toolbar-snapshot"]');
+    await saveSnapshotViaMenu(page);
     await expect(page.getByTestId('history-snapshot-row')).toHaveCount(3);
     const manualRow = page
       .getByTestId('history-snapshot-row')
@@ -700,7 +1400,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await page.getByTestId('snapshot-rerun-button').first().click();
     await waitForRunToFinish(page);
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
-    await expect(page.getByTestId('case-name-input')).toHaveValue(/copy/);
+    await expect(page.getByTestId('status-active-case')).toContainText(/copy/);
     expect(errors).toEqual([]);
   });
 
@@ -720,7 +1420,9 @@ test.describe('MAST-web Eclipse-style workbench', () => {
 
     await openPage(page, 'visual');
     await page.click('[data-testid="visual-tab-transactions"]');
-    await page.getByTestId('visual-node-transaction-sensor').click();
+    await page
+      .locator('[data-testid="visual-node-transaction-sensor"] .visual-node-head')
+      .click();
     await page.getByTestId('tx-external-period-0').fill('11');
     await openPage(page, 'analysis');
     await expect(page.getByTestId('results-stale-banner')).toContainText(
@@ -907,11 +1609,11 @@ test.describe('Cancellation and PWA', () => {
     });
     await page.goto(APP_URL);
     await waitForSeededCases(page);
-    await page.click('[data-testid="toolbar-validate"]');
+    await validateViaMenu(page);
     await expect(page.getByTestId('result-status-badge')).toContainText('Running');
-    await expect(page.getByTestId('toolbar-stop')).toBeEnabled();
+    await expect(page.getByTestId('cancel-button')).toBeEnabled();
     await expect(page.locator('.running-card')).toContainText('Elapsed time');
-    await page.click('[data-testid="toolbar-stop"]');
+    await stopViaMenu(page);
     await waitForRunToFinish(page);
     await expect(page.getByTestId('result-status-badge')).toContainText('Cancelled');
     await expect(page.getByTestId('result-error')).toContainText('Run cancelled');
@@ -927,9 +1629,9 @@ test.describe('Cancellation and PWA', () => {
     });
     await page2.goto(APP_URL);
     await waitForSeededCases(page2);
-    await page2.click('[data-testid="toolbar-run"]');
+    await runViaMenu(page2);
     await expect(page2.getByTestId('result-status-badge')).toContainText('Running');
-    await page2.click('[data-testid="toolbar-stop"]');
+    await stopViaMenu(page2);
     await waitForRunToFinish(page2);
     await expect(page2.getByTestId('result-status-badge')).toContainText('Cancelled');
     await page2.click('[data-testid="dock-tab-history"]');
@@ -958,7 +1660,7 @@ test.describe('Cancellation and PWA', () => {
     const row = caseRow(page, 'caseva_example');
     await expect(row).toBeVisible();
     await row.locator('.explorer-row-main').dblclick();
-    await expect(page.getByTestId('case-name-input')).toHaveValue('caseva_example');
+    await expect(page.getByTestId('status-active-case')).toContainText('caseva_example');
     await runTool(page, 'classic_rm');
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
     await expect(page.getByTestId('result-metric-utilization')).toContainText('51.84%');
@@ -968,12 +1670,12 @@ test.describe('Cancellation and PWA', () => {
 test.describe('Responsive design', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test('mobile workbench: drawer Cases view, editor pages, analysis and no overflow', async ({
+  test('mobile workbench: drawer Systems view, editor pages, analysis and no overflow', async ({
     page,
   }) => {
     const errors = trackErrors(page);
     await page.goto(APP_URL);
-    await expect(page.getByTestId('case-name-input')).toHaveValue(
+    await expect(page.getByTestId('status-active-case')).toContainText(
       'single_processor_example',
       { timeout: 15_000 },
     );
@@ -982,11 +1684,11 @@ test.describe('Responsive design', () => {
     );
     expect(overflow).toBeLessThanOrEqual(1);
 
-    await page.getByTestId('toolbar-cases-toggle').click();
+    await page.getByTestId('sidebar-mobile-open').click();
     await expect(page.getByTestId('explorer')).toBeVisible();
     const row = caseRow(page, 'caseva_example');
     await row.locator('.explorer-row-main').dblclick();
-    await expect(page.getByTestId('case-name-input')).toHaveValue('caseva_example');
+    await expect(page.getByTestId('status-active-case')).toContainText('caseva_example');
     await expect(page.getByTestId('explorer')).not.toBeVisible();
 
     await page.click('[data-testid="page-tab-analysis"]');

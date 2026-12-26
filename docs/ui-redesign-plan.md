@@ -61,10 +61,14 @@ Non-negotiable constraints:
 - Visual system: Visual tab is the editable form; Text tab is a read-only
   preview with an explicit **Convert to text** action. Keep the last visual
   state so the conversion can be reverted until the user accepts it.
-- Text system: Text tab is editable; Visual tab explains that visual editing is
-  not available and offers a small read-only structure summary if available.
-- No automatic reverse parsing from arbitrary MAST text to the visual form in
-  this iteration.
+- Text system: Text tab is editable; Visual tab parses the text into a
+  graphical diagram (see `mastToVisual.ts`). The first visual edit or drag
+  converts the case to visual-owned after saving the original text as a
+  pre-conversion snapshot; models with unsupported constructs show the parsed
+  diagram read-only with a notice, and unparseable text falls back to the
+  structure summary.
+- Reverse parsing was added in the follow-up reverse-parsed visual view
+  iteration; this plan originally deferred it.
 - Keep visual form validation inline and show parse errors with line/column
   and jump-to-line where practical.
 
@@ -314,6 +318,6 @@ Do these before or as phase 0:
 - Exposing `-a` assignment parameter files (can add a small HOSPA/annealing
   form later); other unexposed MAST CLI tools/options.
 - XML input conversion; MAST-2 conversion; Ada result parser.
-- Full arbitrary text → visual reverse parsing.
+- ~~Full arbitrary text → visual reverse parsing.~~ Implemented for the object model used by the 10 bundled examples; unsupported constructs are shown read-only with a notice.
 - Multi-user/cloud sync; backend.
 - Charts/curves beyond simple response/deadline bars (optional).

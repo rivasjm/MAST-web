@@ -2,15 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Header } from './components/Header';
 import { Footer } from './components/Footer';
 import { TextEditor } from './components/TextEditor';
-import { VisualEditor } from './components/VisualEditor';
+import { VisualEditor, type VisualPage } from './components/VisualEditor';
 import { AnalysisPage } from './components/AnalysisPage';
 import { BottomDock } from './components/BottomDock';
 import { Explorer } from './components/Explorer';
-import { WorkbenchToolbar } from './components/WorkbenchToolbar';
 import { Tabs } from './components/Tabs';
 import { Icon } from './components/Icon';
 import {
   createDefaultVisualModel,
+  createEmptyVisualModel,
   generateMastModel,
   normalizeVisualModel,
   slugifyModelName,
@@ -19,6 +19,7 @@ import {
 } from './lib/mastModel';
 import { parseMastOutput, type ParsedRun, type RawRunResult } from './lib/mastOutput';
 import { normalisePolicy, parseModelStructure, summarizeModelStructure } from './lib/modelStructure';
+import { parseMastToVisual } from './lib/mastToVisual';
 import { MastRunner } from './lib/mastRunner';
 import { buildToolOptions, TIMEOUT_OPTIONS, TOOLS, type RunOptionsState } from './lib/tools';
 import type { ExampleMeta } from './lib/examples';
@@ -26,9 +27,14 @@ import {
   APP_VERSION,
   DEFAULT_OPTIONS,
   buildHistoryExport,
+  clearDraft,
+  clearSnapshots,
+  clearSystems,
+  clearValidationStatuses,
   computeResultsHash,
   deleteSnapshot,
   deleteSystem,
+  deleteValidationStatus,
   getStorageEstimate,
   importHistoryPayload,
   listSnapshots,
@@ -61,7 +67,7 @@ import {
 } from './lib/storage';
 import { snapshotToRunView, type RunView } from './lib/run';
 import { copyToClipboard, downloadTextFile, readFileAsText } from './lib/download';
-import type { BottomTab, EditorPage, LogEntry, ProblemItem } from './lib/workbench';
+import type { BottomTab, EditorPage, LogEntry, ProblemItem, VisualFocusTarget } from './lib/workbench';
 import type { MenuDef } from './components/MenuBar';
 
 type SaveState = 'saved' | 'saving' | 'dirty' | 'conflict';
@@ -117,7 +123,7 @@ function defaultConfigFromPreferences(prefs: Preferences): RunConfig {
 }
 
 function uniqueLabel(base: string, existingNames: Iterable<string>): string {
-  const clean = base.trim() || 'case';
+  const clean = base.trim() || 'system';
   const names = new Set(Array.from(existingNames, (name) => name.toLowerCase()));
   if (!names.has(clean.toLowerCase())) return clean;
   let index = 2;
@@ -143,6 +149,9 @@ export default function App() {
   const [theme, setTheme] = useState(preferences.theme);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [attributionOpen, setAttributionOpen] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
+  const resettingRef = useRef(false);
   const [prefsDraft, setPrefsDraft] = useState<Preferences>(preferences);
 
   /* ------------------------------- draft init ----------------------------- */
@@ -155,6 +164,14 @@ export default function App() {
   const [systemName, setSystemName] = useState(initialEntry?.name ?? '');
   const [source, setSource] = useState<'visual' | 'text'>(initialEntry?.source ?? 'visual');
   const [textContent, setTextContent] = useState(initialEntry?.textContent ?? '');
+  const [textDraft, setTextDraft] = useState(initialEntry?.textContent ?? '');
+  const [textDirty, setTextDirty] = useState(false);
+  const [textSaving, setTextSaving] = useState(false);
+  const [textSaveError, setTextSaveError] = useState<{
+    message: string;
+    line?: number;
+    col?: number;
+  } | null>(null);
   const [visualModel, setVisualModel] = useState<VisualModel>(initialVisual);
   const [baseRevision, setBaseRevision] = useState<number | undefined>(
     initialEntry?.baseRevision,
@@ -167,7 +184,7 @@ export default function App() {
   /* ------------------------------ workbench ------------------------------- */
   const [cases, setCases] = useState<SavedSystemRecord[]>([]);
   const [snapshots, setSnapshots] = useState<RunSnapshotRecord[]>([]);
-  const [validationStatuses, setValidationStatuses] = useState<
+  const [, setValidationStatuses] = useState<
     Record<string, ValidationStatusRecord>
   >({});
   const [openCaseIds, setOpenCaseIds] = useState<string[]>(
@@ -183,6 +200,12 @@ export default function App() {
   const [casePages, setCasePages] = useState<Record<string, EditorPage>>(
     initialDraft?.casePages ?? {},
   );
+  const [visualPages, setVisualPages] = useState<Record<string, VisualPage>>({});
+  const [visualFocus, setVisualFocus] = useState<{
+    caseId: string;
+    token: number;
+    target: VisualFocusTarget;
+  } | null>(null);
   const [bottomPanelOpen, setBottomPanelOpen] = useState(
     initialDraft?.bottomPanelOpen ?? true,
   );
@@ -228,6 +251,8 @@ export default function App() {
   const activeCaseIdRef = useRef<string | null>(initialCaseId(initialDraft));
   const systemsRef = useRef<SavedSystemRecord[]>([]);
   const runningRef = useRef(false);
+  const convertingRef = useRef(false);
+  const textDirtyRef = useRef(false);
   const initializedRef = useRef(false);
   const globalImportInputRef = useRef<HTMLInputElement | null>(null);
   const workspaceImportInputRef = useRef<HTMLInputElement | null>(null);
@@ -251,7 +276,7 @@ export default function App() {
     () =>
       generateMastModel(
         visualModel,
-        systemName.trim() || 'visual_model',
+        systemName.trim() || 'system',
         today(),
       ),
     [visualModel, systemName],
@@ -319,6 +344,29 @@ export default function App() {
     () => summarizeModelStructure(textContent),
     [textContent],
   );
+  const textVisualResult = useMemo(
+    () =>
+      source === 'text' && activePage === 'visual'
+        ? parseMastToVisual(textContent)
+        : null,
+    [source, activePage, textContent],
+  );
+  const textVisualValidation = useMemo(
+    () =>
+      textVisualResult?.parsed
+        ? validateVisualModel(textVisualResult.model)
+        : null,
+    [textVisualResult],
+  );
+  const parsedTextViewable =
+    textVisualResult?.parsed === true &&
+    (textVisualResult.model.processors.length > 0 ||
+      textVisualResult.model.schedulers.length > 0 ||
+      textVisualResult.model.servers.length > 0 ||
+      textVisualResult.model.sharedResources.length > 0 ||
+      textVisualResult.model.operations.length > 0 ||
+      textVisualResult.model.transactions.length > 0);
+  const showVisualEditor = source === 'visual' || parsedTextViewable;
 
   const canRun = activeCaseId
     ? source === 'visual'
@@ -326,9 +374,9 @@ export default function App() {
       : Boolean(textContent.trim())
     : false;
   const disabledReason = !activeCaseId
-    ? 'Open a case from the Cases view first.'
+    ? 'Open a system from the Systems view first.'
     : source === 'visual' && !validation.valid
-      ? 'Fix the visual model problems before running.'
+      ? 'Fix the model problems before running.'
       : source === 'text' && !textContent.trim()
         ? 'The model is empty. Write a MAST model or import a .txt file.'
         : undefined;
@@ -415,7 +463,7 @@ export default function App() {
       systemsRef.current = list;
       setCases(list);
     } catch (error) {
-      handleStorageError(error, 'Could not read cases');
+      handleStorageError(error, 'Could not read systems');
     }
   }, [handleStorageError]);
 
@@ -557,12 +605,24 @@ export default function App() {
       setSystemName(useDraft ? draft.name : caseRecord.name);
       setSource(nextSource);
       setVisualModel(nextVisual);
-      setTextContent(
+      const hasVisualObjects =
+        nextVisual.processors.length > 0 ||
+        nextVisual.schedulers.length > 0 ||
+        nextVisual.servers.length > 0 ||
+        nextVisual.sharedResources.length > 0 ||
+        nextVisual.operations.length > 0 ||
+        nextVisual.transactions.length > 0;
+      const resolvedText =
         nextText ||
-          (nextSource === 'visual'
-            ? generateMastModel(nextVisual, caseRecord.name || 'visual_model', today()).text
-            : ''),
-      );
+        (nextSource === 'visual' && hasVisualObjects
+          ? generateMastModel(nextVisual, caseRecord.name || 'system', today()).text
+          : '');
+      setTextContent(resolvedText);
+      setTextDraft(resolvedText);
+      setTextDirty(false);
+      textDirtyRef.current = false;
+      setTextSaving(false);
+      setTextSaveError(null);
       setBaseRevision(caseRecord.revision);
       setRunConfig(
         useDraft && draft.runConfig
@@ -670,7 +730,7 @@ export default function App() {
     const now = Date.now();
     const record: SavedSystemRecord = {
       id: makeUuid(),
-      name: options.name.trim() || 'case',
+      name: options.name.trim() || 'system',
       source: options.source,
       textContent: options.textContent,
       visualModel: options.source === 'visual' ? options.visualModel : undefined,
@@ -694,30 +754,21 @@ export default function App() {
       }
       return record;
     } catch (error) {
-      handleStorageError(error, 'Could not create the case');
+      handleStorageError(error, 'Could not create the system');
       return null;
     }
   };
 
-  const handleNewVisualCase = async () => {
-    const model = createDefaultVisualModel();
-    const name = uniqueLabel('visual_model', caseNames());
+  const handleNewSystem = async () => {
+    const model = createEmptyVisualModel();
+    const name = uniqueLabel('system', caseNames());
     await createCaseRecord({
       name,
       source: 'visual',
       visualModel: model,
-      textContent: generateMastModel(model, name, today()).text,
-      logMessage: `Created visual case "${name}".`,
-    });
-  };
-
-  const handleNewBlankTextCase = async () => {
-    const name = uniqueLabel('new_model', caseNames());
-    await createCaseRecord({
-      name,
-      source: 'text',
       textContent: '',
-      logMessage: `Created blank text case "${name}".`,
+      page: 'visual',
+      logMessage: `Created system "${name}".`,
     });
   };
 
@@ -753,7 +804,7 @@ export default function App() {
       addLog(
         created.length === 1
           ? `Imported "${created[0].name}" from .txt.`
-          : `Imported ${created.length} cases from .txt files.`,
+          : `Imported ${created.length} systems from .txt files.`,
         'info',
         created[0].id,
         created[0].name,
@@ -774,7 +825,7 @@ export default function App() {
         ? { name: caseRecordName(activeCaseRecord), content: currentText }
         : null;
     if (!target) return;
-    const filename = `${slugifyModelName(target.name || 'case')}.txt`;
+    const filename = `${slugifyModelName(target.name || 'system')}.txt`;
     downloadTextFile(filename, target.content);
     addLog(`Downloaded ${filename}.`, 'info', activeCaseId, target.name);
   };
@@ -784,11 +835,11 @@ export default function App() {
   }
 
   const handleRenameCase = async (id: string, name: string) => {
-    const clean = name.trim() || 'case';
+    const clean = name.trim() || 'system';
     if (activeCaseIdRef.current === id) {
       setSystemName(clean);
       setSaveState('dirty');
-      addLog(`Renamed active case to "${clean}".`, 'info', id, clean);
+      addLog(`Renamed active system to "${clean}".`, 'info', id, clean);
       return;
     }
     const target = systemsRef.current.find((item) => item.id === id);
@@ -799,13 +850,13 @@ export default function App() {
         setCases((previous) =>
           previous.map((item) => (item.id === id ? result.record : item)),
         );
-        addLog(`Renamed case to "${clean}".`, 'info', id, clean);
+        addLog(`Renamed system to "${clean}".`, 'info', id, clean);
       } else if (result.status === 'conflict') {
         addLog(`Could not rename "${target.name}": it changed in another tab.`, 'error', id, target.name);
         await refreshSystems();
       }
     } catch (error) {
-      handleStorageError(error, 'Could not rename the case');
+      handleStorageError(error, 'Could not rename the system');
     }
   };
 
@@ -827,7 +878,7 @@ export default function App() {
       setCases((previous) => [...previous, copy]);
       addLog(`Duplicated "${caseRecord.name}" as "${name}".`, 'info', copy.id, copy.name);
     } catch (error) {
-      handleStorageError(error, 'Could not duplicate the case');
+      handleStorageError(error, 'Could not duplicate the system');
     }
   };
 
@@ -853,7 +904,7 @@ export default function App() {
       if (activeCaseIdRef.current === caseRecord.id) {
         closeCaseTab(caseRecord.id);
       }
-      addLog(`Deleted case "${caseRecord.name}".`, 'info');
+      addLog(`Deleted system "${caseRecord.name}".`, 'info');
       showUndoToast(`Deleted "${caseRecord.name}".`, 'Undo', () => {
         void (async () => {
           try {
@@ -869,26 +920,26 @@ export default function App() {
                 return b.createdAt - a.createdAt;
               }),
             );
-            addLog(`Restored case "${caseRecord.name}".`, 'info', caseRecord.id, caseRecord.name);
+            addLog(`Restored system "${caseRecord.name}".`, 'info', caseRecord.id, caseRecord.name);
           } catch (error) {
-            handleStorageError(error, 'Could not restore the case');
+            handleStorageError(error, 'Could not restore the system');
           }
         })();
       });
     } catch (error) {
-      handleStorageError(error, 'Could not delete the case');
+      handleStorageError(error, 'Could not delete the system');
     }
   };
 
   const handleSaveConflictAsCopy = async () => {
     if (!conflict) return;
-    const name = uniqueLabel(systemName || 'case', caseNames());
+    const name = uniqueLabel(systemName || 'system', caseNames());
     const record = await createCaseRecord({
       name,
       source,
       textContent: source === 'visual' ? previewText : textContent,
       visualModel: source === 'visual' ? visualModel : undefined,
-      logMessage: `Saved current edits as new case "${name}".`,
+      logMessage: `Saved current edits as new system "${name}".`,
     });
     if (record) {
       setConflict(null);
@@ -902,7 +953,7 @@ export default function App() {
       name,
       source: 'text',
       textContent: content,
-      logMessage: `Created case "${name}" from the assigned model.`,
+      logMessage: `Created system "${name}" from the assigned model.`,
       page: 'text',
     });
     return record;
@@ -912,7 +963,7 @@ export default function App() {
   const ensureBuiltInCases = useCallback(
     async (
       existingSystems: SavedSystemRecord[],
-      mode: 'initial' | 'restore',
+      mode: 'initial' | 'restore' | 'reset',
     ): Promise<SavedSystemRecord[]> => {
       let systems = [...existingSystems];
       try {
@@ -932,79 +983,192 @@ export default function App() {
             };
           }),
         );
-        const added: SavedSystemRecord[] = [];
-        const existingOrigins = new Set(
-          systems.map((item) => item.origin).filter(Boolean),
-        );
-        const names = systems.map((item) => item.name);
-        const addRecord = async (record: SavedSystemRecord) => {
+        const visualOrigin = 'builtin:visual_template';
+        const definitions: Array<{
+          origin: string;
+          baseName: string;
+          build: (
+            name: string,
+            id: string,
+            revision: number,
+            createdAt: number,
+            updatedAt: number,
+          ) => SavedSystemRecord;
+        }> = [
+          {
+            origin: visualOrigin,
+            baseName: 'single_processor_example',
+            build: (name, id, revision, createdAt, updatedAt) => {
+              const model = createDefaultVisualModel();
+              return {
+                id,
+                name,
+                source: 'visual',
+                textContent: generateMastModel(model, name, today()).text,
+                visualModel: model,
+                convertedFromVisual: false,
+                analysisConfig: defaultConfigFromPreferences(preferences),
+                origin: visualOrigin,
+                revision,
+                createdAt,
+                updatedAt,
+              };
+            },
+          },
+          ...contents.map(({ example, text }) => ({
+            origin: `builtin:${example.id}`,
+            baseName: example.id,
+            build: (
+              name: string,
+              id: string,
+              revision: number,
+              createdAt: number,
+              updatedAt: number,
+            ): SavedSystemRecord => ({
+              id,
+              name,
+              source: 'text' as const,
+              textContent: text,
+              convertedFromVisual: false,
+              analysisConfig: defaultConfigFromPreferences(preferences),
+              origin: `builtin:${example.id}`,
+              revision,
+              createdAt,
+              updatedAt,
+            }),
+          })),
+        ];
+
+        let addedCount = 0;
+        let resetCount = 0;
+        const resetIds = new Set<string>();
+        for (const definition of definitions) {
+          const existingIndex = systems.findIndex(
+            (item) => item.origin === definition.origin,
+          );
+          if (existingIndex >= 0) {
+            if (mode !== 'restore') continue;
+            const existing = systems[existingIndex];
+            const otherNames = systems
+              .filter((_, itemIndex) => itemIndex !== existingIndex)
+              .map((item) => item.name);
+            const name = uniqueLabel(definition.baseName, otherNames);
+            const now = Date.now();
+            const fresh = definition.build(
+              name,
+              existing.id,
+              existing.revision + 1,
+              existing.createdAt,
+              now,
+            );
+            try {
+              await saveSystem(fresh);
+              systems = systems.map((item, itemIndex) =>
+                itemIndex === existingIndex ? fresh : item,
+              );
+              resetIds.add(existing.id);
+              resetCount += 1;
+            } catch (error) {
+              handleStorageError(error, 'Could not reset built-in system');
+            }
+            continue;
+          }
+          const name = uniqueLabel(
+            definition.baseName,
+            systems.map((item) => item.name),
+          );
+          const now = Date.now();
+          const record = definition.build(name, makeUuid(), 1, now, now);
           try {
             await saveSystem(record);
             systems = [...systems, record];
-            names.push(record.name);
-            added.push(record);
+            addedCount += 1;
           } catch (error) {
-            handleStorageError(error, 'Could not save built-in case');
+            handleStorageError(error, 'Could not save built-in system');
           }
-        };
+        }
 
-        const visualOrigin = 'builtin:visual_template';
-        if (!existingOrigins.has(visualOrigin)) {
-          const name = uniqueLabel('single_processor_example', names);
-          const model = createDefaultVisualModel();
-          const now = Date.now();
-          await addRecord({
-            id: makeUuid(),
-            name,
-            source: 'visual',
-            textContent: generateMastModel(model, name, today()).text,
-            visualModel: model,
-            convertedFromVisual: false,
-            analysisConfig: defaultConfigFromPreferences(preferences),
-            origin: visualOrigin,
-            revision: 1,
-            createdAt: now,
-            updatedAt: now,
+        if (mode === 'restore' && resetIds.size > 0) {
+          try {
+            const allSnapshots = await listSnapshots();
+            for (const snapshot of allSnapshots) {
+              if (snapshot.systemId && resetIds.has(snapshot.systemId)) {
+                await deleteSnapshot(snapshot.id);
+              }
+            }
+            setSnapshots(await listSnapshots());
+          } catch (error) {
+            handleStorageError(error, 'Could not clear built-in snapshots');
+          }
+          for (const id of resetIds) {
+            try {
+              await deleteValidationStatus(id);
+            } catch (error) {
+              handleStorageError(error, 'Could not clear built-in validation');
+            }
+            delete draftsRef.current[id];
+          }
+          setValidationStatuses((previous) => {
+            const next = { ...previous };
+            for (const id of resetIds) delete next[id];
+            return next;
           });
-        }
-        for (const { example, text } of contents) {
-          const origin = `builtin:${example.id}`;
-          if (existingOrigins.has(origin)) continue;
-          const name = uniqueLabel(example.id, names);
-          const now = Date.now();
-          await addRecord({
-            id: makeUuid(),
-            name,
-            source: 'text',
-            textContent: text,
-            convertedFromVisual: false,
-            analysisConfig: defaultConfigFromPreferences(preferences),
-            origin,
-            revision: 1,
-            createdAt: now,
-            updatedAt: now,
+          setResultsByCase((previous) => {
+            const next = { ...previous };
+            for (const id of resetIds) delete next[id];
+            return next;
           });
+          const storedDraft = loadDraft();
+          if (storedDraft) {
+            let draftChanged = false;
+            for (const id of resetIds) {
+              if (storedDraft.drafts[id]) {
+                delete storedDraft.drafts[id];
+                draftChanged = true;
+              }
+            }
+            if (draftChanged) saveDraft(storedDraft);
+          }
+          const activeId = activeCaseIdRef.current;
+          if (activeId && resetIds.has(activeId)) {
+            const freshActive = systems.find((item) => item.id === activeId);
+            if (freshActive) {
+              loadCaseState(freshActive);
+              setCasePages((previous) => ({
+                ...previous,
+                [activeId]: defaultPageForSource(freshActive.source),
+              }));
+            }
+          }
         }
-        if (added.length > 0) {
+
+        const changedCount = addedCount + resetCount;
+        if (changedCount > 0) {
           systemsRef.current = systems;
           setCases(systems);
           if (mode === 'restore') {
-            addLog(`Restored ${added.length} built-in case${added.length === 1 ? '' : 's'}.`);
+            addLog(
+              `Restored ${changedCount} built-in system${changedCount === 1 ? '' : 's'} to their initial state.`,
+            );
+          } else if (mode === 'reset') {
+            addLog(
+              `Reset to ${addedCount} initial system${addedCount === 1 ? '' : 's'}.`,
+            );
           } else {
-            addLog(`Loaded ${added.length} built-in case${added.length === 1 ? '' : 's'}.`);
+            addLog(`Loaded ${addedCount} built-in system${addedCount === 1 ? '' : 's'}.`);
           }
         }
         saveSeedVersion('1');
         return systems;
       } catch (error) {
         addLog(
-          `Could not load built-in examples: ${errorMessage(error)}. Use File → Restore built-in examples when online.`,
+          `Could not load built-in systems: ${errorMessage(error)}. Use File → Restore built-in examples or File → Reset when online.`,
           'warning',
         );
         return systems;
       }
     },
-    [addLog, handleStorageError, preferences],
+    [addLog, handleStorageError, loadCaseState, preferences],
   );
 
   /* --------------------------- initial data loading ----------------------- */
@@ -1035,7 +1199,7 @@ export default function App() {
         )
       ) {
         const name = uniqueLabel(
-          initialEntry.name || 'recovered_case',
+          initialEntry.name || 'recovered_system',
           systems.map((item) => item.name),
         );
         const now = Date.now();
@@ -1057,7 +1221,7 @@ export default function App() {
           systemsRef.current = systems;
           setCases(systems);
           recoveredCaseId = recovered.id;
-          addLog(`Recovered unsaved draft as case "${name}".`, 'info', recovered.id, name);
+          addLog(`Recovered unsaved draft as system "${name}".`, 'info', recovered.id, name);
         } catch (error) {
           handleStorageError(error, 'Could not recover the previous draft');
         }
@@ -1117,7 +1281,7 @@ export default function App() {
     if (conflict && conflict.caseId === activeCaseId) return;
     const current = cases.find((item) => item.id === activeCaseId);
     if (!current) return;
-    const trimmedName = systemName.trim() || current.name || 'case';
+    const trimmedName = systemName.trim() || current.name || 'system';
     const savedContent = source === 'visual' ? generated.text : textContent;
     const nextVisual = source === 'visual' ? visualModel : undefined;
     const nextConfig = normalizeRunConfig(runConfig);
@@ -1133,7 +1297,9 @@ export default function App() {
       return;
     }
     setSaveState('saving');
+    if (textDirtyRef.current) return;
     const timer = setTimeout(async () => {
+      if (resettingRef.current || textDirtyRef.current) return;
       try {
         const result = await updateSystemWithRevision(
           activeCaseId,
@@ -1156,7 +1322,7 @@ export default function App() {
           setConflict({ caseId: activeCaseId, current: result.current });
           setSaveState('conflict');
           addLog(
-            `Case "${trimmedName}" changed in another tab. Save as copy to keep your edits.`,
+            `System "${trimmedName}" changed in another tab. Save as copy to keep your edits.`,
             'warning',
             activeCaseId,
             trimmedName,
@@ -1165,7 +1331,7 @@ export default function App() {
           setSaveState('dirty');
         }
       } catch (error) {
-        handleStorageError(error, 'Could not save the case');
+        handleStorageError(error, 'Could not save the system');
         setSaveState('dirty');
       }
     }, 500);
@@ -1186,24 +1352,37 @@ export default function App() {
   ]);
 
   /* ------------------------------ editing actions ------------------------- */
-  const handleNameChange = (value: string) => {
-    setSystemName(value);
-    setSaveState('dirty');
-  };
-
   const handleTextChange = (value: string) => {
-    setTextContent(value);
-    setSaveState('dirty');
-  };
-
-  const handleVisualChange = (model: VisualModel) => {
-    setVisualModel(model);
+    setTextDraft(value);
+    setTextDirty(true);
+    textDirtyRef.current = true;
+    setTextSaveError(null);
     setSaveState('dirty');
   };
 
   const handleRunConfigChange = (next: RunConfig) => {
     setRunConfig(normalizeRunConfig(next));
     setSaveState('dirty');
+  };
+
+  const handleOpenVisualTarget = (target: VisualFocusTarget) => {
+    if (!activeCaseId) return;
+    const pageByKind: Record<VisualFocusTarget['kind'], VisualPage> = {
+      processor: 'resources',
+      scheduler: 'resources',
+      server: 'servers',
+      shared: 'shared',
+      operation: 'operations',
+      transaction: 'transactions',
+      event: 'transactions',
+    };
+    setVisualPages((previous) => ({
+      ...previous,
+      [activeCaseId]: pageByKind[target.kind],
+    }));
+    setVisualFocus({ caseId: activeCaseId, token: Date.now(), target });
+    setCasePages((previous) => ({ ...previous, [activeCaseId]: 'visual' }));
+    setSidebarOpen(false);
   };
 
   const saveModelSnapshot = async (
@@ -1234,7 +1413,7 @@ export default function App() {
       await refreshSnapshots();
       addLog(
         reason === 'convert'
-          ? `Saved pre-conversion visual snapshot for "${snapshot.systemName}".`
+          ? `Saved pre-conversion snapshot for "${snapshot.systemName}".`
           : `Saved snapshot for "${snapshot.systemName}".`,
         'info',
         target.id,
@@ -1252,22 +1431,179 @@ export default function App() {
     void saveModelSnapshot('manual');
   };
 
-  const handleConvertToText = async () => {
-    if (source !== 'visual' || !activeCaseRecord) return;
-    await saveModelSnapshot('convert');
-    setTextContent(previewText);
-    setSource('text');
-    setVisualModel(createDefaultVisualModel());
-    setSaveState('dirty');
-    if (activeCaseId) {
-      setCasePages((previous) => ({ ...previous, [activeCaseId]: 'text' }));
+  const persistSavedText = async (
+    nextSource: 'visual' | 'text',
+    nextVisual: VisualModel,
+    nextText: string,
+    caseName: string,
+  ): Promise<boolean> => {
+    if (!activeCaseId || !activeCaseRecord) return false;
+    setSaveState('saving');
+    try {
+      const result = await updateSystemWithRevision(
+        activeCaseId,
+        {
+          source: nextSource,
+          textContent: nextText,
+          visualModel: nextSource === 'visual' ? nextVisual : undefined,
+        },
+        baseRevision ?? activeCaseRecord.revision,
+      );
+      if (result.status === 'saved') {
+        setCases((previous) =>
+          previous.map((item) =>
+            item.id === result.record.id ? result.record : item,
+          ),
+        );
+        setBaseRevision(result.record.revision);
+        setSaveState('saved');
+        setTextDirty(false);
+        textDirtyRef.current = false;
+        setTextSaveError(null);
+        addLog(`Saved changes to "${caseName}".`, 'info', activeCaseId, caseName);
+        return true;
+      }
+      if (result.status === 'conflict') {
+        setConflict({ caseId: activeCaseId, current: result.current });
+        setSaveState('conflict');
+        addLog(
+          `System "${caseName}" changed in another tab. Save as copy to keep your edits.`,
+          'warning',
+          activeCaseId,
+          caseName,
+        );
+        return false;
+      }
+      setSaveState('dirty');
+      return false;
+    } catch (error) {
+      handleStorageError(error, 'Could not save the system');
+      setSaveState('dirty');
+      return false;
     }
+  };
+
+  const handleSaveText = async () => {
+    if (!activeCaseId || !activeCaseRecord || textSaving) return;
+    if (runningRef.current) return;
+    const draft = textDraft;
+    const caseName = systemName.trim() || activeCaseRecord.name || 'system';
+    setTextSaveError(null);
+    if (!draft.trim()) {
+      const emptyModel = createEmptyVisualModel();
+      setVisualModel(emptyModel);
+      setSource('visual');
+      setTextContent('');
+      setTextDraft('');
+      const saved = await persistSavedText('visual', emptyModel, '', caseName);
+      if (saved) {
+        addLog(`Saved "${caseName}" as an empty system.`, 'info', activeCaseId, caseName);
+      }
+      return;
+    }
+    setTextSaving(true);
+    runningRef.current = true;
+    let outcome: RawRunResult;
+    try {
+      outcome = await runner.run({
+        model: draft,
+        tool: 'parse',
+        options: [],
+        timeoutMs: buildValidateConfig(runConfig.timeoutMs).timeoutMs,
+      });
+    } catch (error) {
+      runningRef.current = false;
+      setTextSaving(false);
+      const message = errorMessage(error);
+      setTextSaveError({ message });
+      addLog(`Could not save "${caseName}": ${message}`, 'error', activeCaseId, caseName);
+      return;
+    }
+    runningRef.current = false;
+    const parsedRun = parseMastOutput(outcome, 'parse');
+    if (parsedRun.parseError || parsedRun.status !== 'DONE') {
+      setTextSaving(false);
+      const line = parsedRun.parseError?.line;
+      const col = parsedRun.parseError?.col;
+      const message =
+        parsedRun.errorMessage ??
+        parsedRun.parseError?.message ??
+        'MAST could not parse the text model.';
+      setTextSaveError({ message, line, col });
+      addLog(`Could not save "${caseName}": ${message}`, 'error', activeCaseId, caseName);
+      if (line !== undefined) setJumpToLine({ line, token: Date.now() });
+      return;
+    }
+    const parsedVisual = parseMastToVisual(draft);
+    const nextSource: 'visual' | 'text' =
+      parsedVisual.parsed && parsedVisual.unsupported.length === 0
+        ? 'visual'
+        : 'text';
+    const nextVisual =
+      nextSource === 'visual' ? parsedVisual.model : createEmptyVisualModel();
+    setVisualModel(nextVisual);
+    setSource(nextSource);
+    setTextContent(draft);
+    setTextDraft(draft);
+    const saved = await persistSavedText(nextSource, nextVisual, draft, caseName);
+    if (!saved) {
+      setTextDirty(true);
+      textDirtyRef.current = true;
+    }
+    setTextSaving(false);
+  };
+
+  const convertTextCaseToVisual = (nextModel: VisualModel) => {
+    const currentParsed = parseMastToVisual(textContent);
+    if (!currentParsed.parsed || currentParsed.unsupported.length > 0) return;
+    if (convertingRef.current || !activeCaseRecord) return;
+    convertingRef.current = true;
+    // Capture the snapshot synchronously from the pre-edit text; the save
+    // itself completes asynchronously while the editor switches ownership
+    // immediately so fast typing is not lost.
+    const snapshotCase = activeCaseRecord;
+    const originalText = textContent;
+    void saveModelSnapshot('convert', snapshotCase, originalText).finally(() => {
+      convertingRef.current = false;
+    });
+    const nextText = generateMastModel(
+      nextModel,
+      systemName.trim() || snapshotCase.name || 'system',
+      today(),
+    ).text;
+    setVisualModel(nextModel);
+    setSource('visual');
+    setTextContent(nextText);
+    setTextDraft(nextText);
+    setTextDirty(false);
+    textDirtyRef.current = false;
+    setTextSaveError(null);
+    setSaveState('dirty');
     addLog(
-      'Converted case to text. The previous visual model was saved in History; there is no automatic reverse conversion.',
-      'warning',
+      'Updated the system from the visual editor; text regenerated automatically and the original text was saved as a snapshot in History.',
+      'info',
       activeCaseId,
-      systemName,
+      systemName || snapshotCase.name,
     );
+  };
+
+  const handleVisualChange = (model: VisualModel) => {
+    if (source === 'visual') {
+      const nextText = generateMastModel(
+        model,
+        systemName.trim() || activeCaseRecord?.name || 'system',
+        today(),
+      ).text;
+      setVisualModel(model);
+      setTextContent(nextText);
+      setTextDraft(nextText);
+      setTextDirty(false);
+      textDirtyRef.current = false;
+      setTextSaveError(null);
+      setSaveState('dirty');
+      return;
+    }
+    convertTextCaseToVisual(model);
   };
 
   /* ---------------------------- results / problems ------------------------ */
@@ -1290,11 +1626,12 @@ export default function App() {
     const list: ProblemItem[] = [];
     const nameById = new Map<string, string>();
     for (const item of cases) nameById.set(item.id, item.name);
-    if (activeCaseId) nameById.set(activeCaseId, systemName.trim() || nameById.get(activeCaseId) || 'case');
+    if (activeCaseId) nameById.set(activeCaseId, systemName.trim() || nameById.get(activeCaseId) || 'system');
 
     for (const item of cases) {
+      if (item.id !== activeCaseId) continue;
       const model =
-        item.id === activeCaseId && source === 'visual'
+        source === 'visual'
           ? visualModel
           : item.source === 'visual'
             ? item.visualModel
@@ -1307,7 +1644,7 @@ export default function App() {
         list.push({
           id: `visual:${item.id}:error:${index}:${message}`,
           severity: 'error',
-          source: 'Visual model',
+          source: 'Model',
           caseId: item.id,
           caseName,
           message,
@@ -1318,7 +1655,7 @@ export default function App() {
         list.push({
           id: `visual:${item.id}:warning:${index}:${message}`,
           severity: 'warning',
-          source: 'Visual model',
+          source: 'Model',
           caseId: item.id,
           caseName,
           message,
@@ -1328,6 +1665,7 @@ export default function App() {
     }
 
     for (const [caseId, run, parsedRun] of parsedResultsByCase) {
+      if (caseId !== activeCaseId) continue;
       const caseName = nameById.get(caseId) ?? run.modelName;
       if (parsedRun.parseError) {
         const line = parsedRun.parseError.line;
@@ -1392,6 +1730,29 @@ export default function App() {
       }
     }
 
+    if (activeCaseId && textSaveError) {
+      const caseName = systemName.trim() || nameById.get(activeCaseId) || 'system';
+      list.push({
+        id: `text-save:${activeCaseId}:${textSaveError.message}`,
+        severity: 'error',
+        source: 'Parser',
+        caseId: activeCaseId,
+        caseName,
+        location:
+          textSaveError.line !== undefined
+            ? `line ${textSaveError.line}${
+                textSaveError.col !== undefined ? `, col ${textSaveError.col}` : ''
+              }`
+            : undefined,
+        message: textSaveError.message,
+        navigation: {
+          caseId: activeCaseId,
+          page: 'text',
+          line: textSaveError.line,
+        },
+      });
+    }
+
     if (storageIssue) {
       list.push({
         id: `storage:${storageIssue.kind}:${storageIssue.message}`,
@@ -1410,6 +1771,7 @@ export default function App() {
     systemName,
     parsedResultsByCase,
     storageIssue,
+    textSaveError,
   ]);
 
   const problemCounts = useMemo(() => {
@@ -1447,7 +1809,7 @@ export default function App() {
       if (!activeCaseId || !activeCaseRecord) return;
       target = {
         caseId: activeCaseId,
-        caseName: systemName.trim() || activeCaseRecord.name || 'case',
+        caseName: systemName.trim() || activeCaseRecord.name || 'system',
         modelContent: source === 'visual' ? previewText : textContent,
         source,
         visualModel: source === 'visual' ? visualModel : undefined,
@@ -1464,7 +1826,7 @@ export default function App() {
           ? validation
           : validateVisualModel(normalizeVisualModel(target.visualModel ?? visualModel));
       if (!targetValidation.valid) {
-        addLog('Fix the visual model problems before running.', 'error', target.caseId, target.caseName);
+        addLog('Fix the model problems before running.', 'error', target.caseId, target.caseName);
         return;
       }
     }
@@ -1686,7 +2048,7 @@ export default function App() {
         normalizeRunConfig(savedCopy.analysisConfig ?? snapshot.runConfig),
       );
       if (snapshot.reason === 'manual' || snapshot.reason === 'convert') {
-        addLog(`Restored snapshot as new case "${savedCopy.name}".`, 'info', savedCopy.id, savedCopy.name);
+        addLog(`Restored snapshot as new system "${savedCopy.name}".`, 'info', savedCopy.id, savedCopy.name);
       } else {
         const restoredView: RunView = {
           ...snapshotToRunView(snapshot),
@@ -1703,7 +2065,7 @@ export default function App() {
         }));
       }
     } else if (snapshot.reason === 'manual' || snapshot.reason === 'convert') {
-      addLog(`Restored snapshot as new case "${savedCopy.name}".`, 'info', savedCopy.id, savedCopy.name);
+      addLog(`Restored snapshot as new system "${savedCopy.name}".`, 'info', savedCopy.id, savedCopy.name);
     } else {
       const restoredConfig = withComputedArgs(
         normalizeRunConfig(savedCopy.analysisConfig ?? snapshot.runConfig),
@@ -1795,7 +2157,7 @@ export default function App() {
       'application/json;charset=utf-8',
     );
     addLog(
-      `Exported workspace backup (${cases.length} cases, ${snapshots.length} snapshots).`,
+      `Exported workspace backup (${cases.length} systems, ${snapshots.length} snapshots).`,
     );
   };
 
@@ -1806,7 +2168,7 @@ export default function App() {
       const result = await importHistoryPayload(payload);
       await refreshHistory();
       addLog(
-        `Imported workspace: ${result.systems} cases and ${result.snapshots} snapshots.`,
+        `Imported workspace: ${result.systems} systems and ${result.snapshots} snapshots.`,
       );
     } catch (error) {
       addLog(`Could not import workspace: ${errorMessage(error)}`, 'error');
@@ -1814,7 +2176,59 @@ export default function App() {
   };
 
   const handleRestoreBuiltIns = async () => {
-    await ensureBuiltInCases(systemsRef.current, 'restore');
+    if (resettingRef.current || runningRef.current) return;
+    resettingRef.current = true;
+    try {
+      await ensureBuiltInCases(systemsRef.current, 'restore');
+    } finally {
+      resettingRef.current = false;
+    }
+  };
+
+  const handleResetSystems = async () => {
+    if (resettingRef.current || runningRef.current) return;
+    resettingRef.current = true;
+    setResetOpen(false);
+    systemsRef.current = [];
+    draftsRef.current = {};
+    setCases([]);
+    setSnapshots([]);
+    setValidationStatuses({});
+    setResultsByCase({});
+    setConflict(null);
+    setOpenCaseIds([]);
+    setCasePages({});
+    setVisualPages({});
+    setVisualFocus(null);
+    activeCaseIdRef.current = null;
+    setActiveCaseId(null);
+    setSelectedCaseId(null);
+    setSystemName('');
+    setTextContent('');
+    setTextDraft('');
+    setTextDirty(false);
+    textDirtyRef.current = false;
+    setTextSaving(false);
+    setTextSaveError(null);
+    setVisualModel(createEmptyVisualModel());
+    setSource('visual');
+    setBaseRevision(undefined);
+    setSaveState('saved');
+    setLogEntries([]);
+    try {
+      await clearSystems();
+      await clearSnapshots();
+      await clearValidationStatuses();
+      clearDraft();
+      await ensureBuiltInCases([], 'reset');
+      // After a full reset, start with the initial systems listed but none
+      // open; the user picks a system explicitly.
+      await refreshStorageEstimate();
+    } catch (error) {
+      handleStorageError(error, 'Could not reset');
+    } finally {
+      resettingRef.current = false;
+    }
   };
 
   /* ------------------------------ preferences ----------------------------- */
@@ -1844,6 +2258,7 @@ export default function App() {
   const closeOverlay = () => {
     if (preferencesOpen) setPreferencesOpen(false);
     if (aboutOpen) setAboutOpen(false);
+    if (resetOpen) setResetOpen(false);
   };
 
   const toggleCasesView = () => {
@@ -1864,14 +2279,14 @@ export default function App() {
       label: 'File',
       testId: 'menu-file',
       items: [
-        { label: 'New visual case', action: () => void handleNewVisualCase(), testId: 'menu-new-visual' },
-        { label: 'New blank text case', action: () => void handleNewBlankTextCase(), testId: 'menu-new-text' },
+        { label: 'New system', action: () => void handleNewSystem(), testId: 'menu-new-system' },
         { label: 'Import .txt…', action: () => globalImportInputRef.current?.click(), testId: 'menu-import-txt' },
         { label: 'Save snapshot', action: handleSaveSnapshot, disabled: !hasActive, separatorBefore: true, testId: 'menu-save-snapshot' },
-        { label: 'Download active case (.txt)', action: () => handleDownloadCase(), disabled: !hasActive, testId: 'menu-download-txt' },
+        { label: 'Download active system (.txt)', action: () => handleDownloadCase(), disabled: !hasActive, testId: 'menu-download-txt' },
         { label: 'Export workspace JSON…', action: handleExportWorkspace, separatorBefore: true, testId: 'menu-export-workspace' },
         { label: 'Import workspace JSON…', action: () => workspaceImportInputRef.current?.click(), testId: 'menu-import-workspace' },
-        { label: 'Restore built-in examples', action: () => void handleRestoreBuiltIns(), testId: 'menu-restore-builtins' },
+        { label: 'Restore built-in examples', action: () => void handleRestoreBuiltIns(), disabled: running, testId: 'menu-restore-builtins' },
+        { label: 'Reset', action: () => setResetOpen(true), disabled: running, testId: 'menu-reset-systems' },
         { label: 'Preferences…', action: openPreferences, separatorBefore: true, testId: 'menu-preferences' },
       ],
     },
@@ -1879,7 +2294,7 @@ export default function App() {
       label: 'Analysis',
       testId: 'menu-analysis',
       items: [
-        { label: 'Validate active case', action: handleValidate, disabled: !hasActive || running || !canRun, testId: 'menu-validate' },
+        { label: 'Validate active system', action: handleValidate, disabled: !hasActive || running || !canRun, testId: 'menu-validate' },
         { label: 'Run analysis', action: handleRun, disabled: !hasActive || running || !canRun, testId: 'menu-run' },
         { label: 'Stop', action: handleCancel, disabled: !running, testId: 'menu-stop' },
       ],
@@ -1888,7 +2303,7 @@ export default function App() {
       label: 'View',
       testId: 'menu-view',
       items: [
-        { label: casesVisible ? 'Hide Cases view' : 'Show Cases view', action: toggleCasesView, testId: 'menu-toggle-cases' },
+        { label: casesVisible ? 'Hide Systems view' : 'Show Systems view', action: toggleCasesView, testId: 'menu-toggle-cases' },
         { label: bottomPanelOpen ? 'Collapse bottom panel' : 'Expand bottom panel', action: () => setBottomPanelOpen((value) => !value), testId: 'menu-toggle-dock' },
         { label: 'Problems', action: () => { setBottomPanelTab('problems'); setBottomPanelOpen(true); }, separatorBefore: true, testId: 'menu-problems' },
         { label: 'Log', action: () => { setBottomPanelTab('log'); setBottomPanelOpen(true); }, testId: 'menu-log' },
@@ -1913,9 +2328,8 @@ export default function App() {
         : saveState === 'conflict'
           ? 'Save conflict'
           : 'Saved';
-  const activeValidation = activeCaseId ? validationStatuses[activeCaseId] : undefined;
   const runningCaseName = runningCaseId
-    ? cases.find((item) => item.id === runningCaseId)?.name ?? 'case'
+    ? cases.find((item) => item.id === runningCaseId)?.name ?? 'system'
     : '';
   const editorTabs = openCaseIds
     .map((id) => cases.find((item) => item.id === id))
@@ -1934,22 +2348,8 @@ export default function App() {
         onCycleTheme={handleCycleTheme}
         online={online}
         onOpenPreferences={openPreferences}
-        onToggleCases={toggleCasesView}
-        casesVisible={casesVisible}
-      />
-      <WorkbenchToolbar
-        running={running}
-        canRun={canRun}
-        hasActiveCase={hasActive}
-        onNewVisual={() => void handleNewVisualCase()}
-        onNewBlankText={() => void handleNewBlankTextCase()}
-        onImportClick={() => globalImportInputRef.current?.click()}
-        onSaveSnapshot={handleSaveSnapshot}
-        onValidate={handleValidate}
-        onRun={handleRun}
-        onCancel={handleCancel}
-        onToggleCases={toggleCasesView}
-        casesVisible={casesVisible}
+        attributionOpen={attributionOpen}
+        onToggleAttribution={() => setAttributionOpen((open) => !open)}
       />
       <input
         ref={globalImportInputRef}
@@ -2001,9 +2401,9 @@ export default function App() {
         <div className="global-banner banner-danger" role="alert" data-testid="save-conflict-banner">
           <Icon name="alertTriangle" size={18} />
           <div>
-            <strong>This case changed in another tab</strong>
+            <strong>This system changed in another tab</strong>
             <span>
-              Your edits were kept in this tab but the saved copy is newer. Save your edits as a new case.
+              Your edits were kept in this tab but the saved copy is newer. Save your edits as a new system.
             </span>
           </div>
           <button
@@ -2012,16 +2412,16 @@ export default function App() {
             onClick={() => void handleSaveConflictAsCopy()}
             data-testid="save-as-copy-button"
           >
-            Save as new case
+            Save as new system
           </button>
         </div>
       )}
 
       <div className={`workbench-body ${casesVisible ? '' : 'cases-hidden'}`}>
-        {casesVisible && (
+        {casesVisible ? (
           <aside
             className={`cases-sidebar ${sidebarOpen ? 'open' : ''}`}
-            aria-label="Cases view"
+            aria-label="Systems view"
           >
             <Explorer
               cases={sortedCases}
@@ -2031,29 +2431,56 @@ export default function App() {
               onSelectCase={setSelectedCaseId}
               onOpenCase={(caseRecord) => openCaseRecord(caseRecord)}
               onAnalyzeCase={(caseRecord) => openCaseRecord(caseRecord, 'analysis')}
-              onNewVisual={() => void handleNewVisualCase()}
-              onNewBlankText={() => void handleNewBlankTextCase()}
+              onNewSystem={() => void handleNewSystem()}
               onImportFile={(file) => void handleImportFiles([file])}
               onRenameCase={(id, name) => void handleRenameCase(id, name)}
               onDuplicateCase={(caseRecord) => void handleDuplicateCase(caseRecord)}
               onDeleteCase={(caseRecord) => void handleDeleteCase(caseRecord)}
               onDownloadCase={(caseRecord) => handleDownloadCase(caseRecord)}
-              onClose={() => setSidebarOpen(false)}
+              onCollapse={toggleCasesView}
             />
           </aside>
+        ) : (
+          <aside
+            className="cases-sidebar collapsed"
+            aria-label="Systems view (collapsed)"
+          >
+            <button
+              type="button"
+              className="sidebar-expand-button"
+              onClick={toggleCasesView}
+              title="Show Systems view"
+              aria-label="Show Systems view"
+              data-testid="sidebar-expand-button"
+            >
+              <Icon name="chevronRight" size={15} />
+            </button>
+          </aside>
+        )}
+        {!sidebarOpen && (
+          <button
+            type="button"
+            className="sidebar-mobile-open"
+            onClick={toggleCasesView}
+            title="Show Systems view"
+            aria-label="Show Systems view"
+            data-testid="sidebar-mobile-open"
+          >
+            <Icon name="chevronRight" size={15} />
+          </button>
         )}
         {sidebarOpen && casesVisible && (
           <button
             type="button"
             className="explorer-backdrop"
-            aria-label="Close Cases view"
+            aria-label="Close Systems view"
             onClick={() => setSidebarOpen(false)}
           />
         )}
 
         <main className="workbench-main">
           <div className="editor-area">
-            <div className="editor-tab-strip" role="tablist" aria-label="Open cases">
+            <div className="editor-tab-strip" role="tablist" aria-label="Open systems">
               {editorTabs.length === 0 && (
                 <span className="editor-tab-empty">No open editors</span>
               )}
@@ -2105,27 +2532,19 @@ export default function App() {
             {!activeCaseRecord ? (
               <div className="editor-empty" data-testid="editor-empty">
                 <Icon name="folderOpen" size={34} />
-                <h2>No case open</h2>
+                <h2>No system open</h2>
                 <p>
-                  Double-click a case in the <strong>Cases</strong> view to open it, or create a
-                  new visual/text case or import a <code>.txt</code> model.
+                  Double-click a system in the <strong>Systems</strong> view to open it, or create
+                  a new system or import a <code>.txt</code> model.
                 </p>
                 <div className="empty-actions">
                   <button
                     type="button"
                     className="btn btn-primary btn-small"
-                    onClick={() => void handleNewVisualCase()}
+                    onClick={() => void handleNewSystem()}
                   >
-                    <Icon name="sliders" size={14} />
-                    New visual case
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-small"
-                    onClick={() => void handleNewBlankTextCase()}
-                  >
-                    <Icon name="fileText" size={14} />
-                    New text case
+                    <Icon name="plus" size={14} />
+                    New system
                   </button>
                   <button
                     type="button"
@@ -2137,50 +2556,13 @@ export default function App() {
                   </button>
                 </div>
                 <p className="editor-empty-hint">
-                  The Cases view on the left contains pre-existing examples and your cases. All
-                  cases can be edited, renamed, duplicated, deleted, and exported the same way.
+                  The Systems view on the left contains pre-existing examples and your systems. All
+                  systems can be edited, renamed, duplicated, deleted, and exported the same way.
                 </p>
               </div>
             ) : (
               <>
                 <div className="case-header-bar">
-                  <label className="case-name-field">
-                    <span className="visually-hidden">Case name</span>
-                    <input
-                      type="text"
-                      value={systemName}
-                      onChange={(event) => handleNameChange(event.target.value)}
-                      placeholder="case_name"
-                      spellCheck={false}
-                      autoCapitalize="off"
-                      data-testid="case-name-input"
-                    />
-                  </label>
-                  <span className="badge tone-neutral" data-testid="case-kind-badge">
-                    {source === 'visual' ? 'Visual model' : 'Text model'}
-                  </span>
-                  {activeValidation && (
-                    <span
-                      className={`badge tone-${activeValidation.ok ? 'success' : 'danger'}`}
-                      data-testid="validation-status-badge"
-                      title={activeValidation.message}
-                    >
-                      {activeValidation.ok ? 'Last parse OK' : 'Last parse error'}
-                    </span>
-                  )}
-                  <span className="case-save-state" data-testid="save-state">
-                    {saveLabel}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-small case-download-button"
-                    onClick={() => handleDownloadCase()}
-                    title="Download active case as MAST .txt"
-                    data-testid="case-download-button"
-                  >
-                    <Icon name="download" size={13} />
-                    .txt
-                  </button>
                   <div className="case-page-tabs">
                     <Tabs
                       tabs={pageTabs}
@@ -2192,7 +2574,7 @@ export default function App() {
                           [activeCaseId]: next,
                         }));
                       }}
-                      ariaLabel="Case editor pages"
+                      ariaLabel="System editor pages"
                       idPrefix="case-page"
                       className="case-pages-tabs"
                       tabClassName="case-page-tab"
@@ -2208,35 +2590,124 @@ export default function App() {
                       aria-labelledby="case-page-tab-visual"
                       className="case-page-panel"
                     >
-                      {source === 'visual' ? (
-                        <VisualEditor
-                          model={visualModel}
-                          onChange={handleVisualChange}
-                          previewText={previewText}
-                          validation={validation}
-                          onConvertToText={() => void handleConvertToText()}
-                          onDownload={() => handleDownloadCase()}
-                          onCopy={async () => {
-                            const ok = await copyToClipboard(previewText);
-                            addLog(
-                              ok ? 'Copied generated MAST model to clipboard.' : 'Could not copy to clipboard.',
-                              ok ? 'info' : 'error',
-                              activeCaseId,
-                              systemName,
-                            );
-                          }}
-                        />
+                      {showVisualEditor ? (
+                        <div
+                          className="text-visual-panel"
+                          data-testid={
+                            source === 'text' ? 'text-visual-panel' : 'visual-panel'
+                          }
+                        >
+                          {source === 'text' &&
+                          textVisualResult &&
+                          textVisualResult.unsupported.length > 0 ? (
+                            <div
+                              key="parse-notice"
+                              className="visual-parse-notice visual-parse-warning"
+                              data-testid="text-visual-unsupported"
+                            >
+                              <Icon name="alertTriangle" size={14} />
+                              <span>
+                                The text contains constructs not supported by the graphical
+                                editor:{' '}
+                                {textVisualResult.unsupported.slice(0, 6).join('; ')}
+                                {textVisualResult.unsupported.length > 6
+                                  ? `; and ${textVisualResult.unsupported.length - 6} more`
+                                  : ''}
+                                . The graphical view below is read-only; edit the Text page.
+                              </span>
+                            </div>
+                          ) : null}
+                          <div key="editor-host" className="visual-editor-host">
+                            <VisualEditor
+                              model={
+                                source === 'visual'
+                                  ? visualModel
+                                  : textVisualResult?.model ?? createDefaultVisualModel()
+                              }
+                              page={
+                                activeCaseId
+                                  ? visualPages[activeCaseId] ?? 'resources'
+                                  : 'resources'
+                              }
+                              onPageChange={(nextPage) => {
+                                if (!activeCaseId) return;
+                                setVisualPages((previous) => ({
+                                  ...previous,
+                                  [activeCaseId]: nextPage,
+                                }));
+                              }}
+                              focusSelection={
+                                visualFocus && visualFocus.caseId === activeCaseId
+                                  ? {
+                                      token: visualFocus.token,
+                                      ...visualFocus.target,
+                                    }
+                                  : null
+                              }
+                              onChange={handleVisualChange}
+                              previewText={
+                                source === 'visual' ? previewText : textContent
+                              }
+                              previewTitle={
+                                source === 'visual'
+                                  ? 'Generated MAST model'
+                                  : 'Original MAST text'
+                              }
+                              validation={
+                                source === 'visual'
+                                  ? validation
+                                  : textVisualValidation ?? {
+                                      valid: true,
+                                      errors: [],
+                                      warnings: [],
+                                      utilization: 0,
+                                    }
+                              }
+                              onDownload={() => handleDownloadCase()}
+                              onCopy={async () => {
+                                if (source === 'visual') {
+                                  const ok = await copyToClipboard(previewText);
+                                  addLog(
+                                    ok
+                                      ? 'Copied generated MAST model to clipboard.'
+                                      : 'Could not copy to clipboard.',
+                                    ok ? 'info' : 'error',
+                                    activeCaseId,
+                                    systemName,
+                                  );
+                                } else {
+                                  const ok = await copyToClipboard(textContent);
+                                  addLog(
+                                    ok
+                                      ? 'Copied model text to clipboard.'
+                                      : 'Could not copy to clipboard.',
+                                    ok ? 'info' : 'error',
+                                    activeCaseId,
+                                    systemName,
+                                  );
+                                }
+                              }}
+                              readOnly={
+                                source === 'text' &&
+                                (textVisualResult?.unsupported.length ?? 0) > 0
+                              }
+                            />
+                          </div>
+                        </div>
                       ) : (
-                        <div className="visual-unavailable" data-testid="visual-unavailable-panel">
+                        <div
+                          className="visual-unavailable"
+                          data-testid="visual-unavailable-panel"
+                        >
                           <div className="alert alert-info" role="status">
                             <Icon name="info" size={18} />
                             <div>
                               <p className="alert-title">
-                                Visual editing is not available for this text model
+                                Could not build a graphical view of this system
                               </p>
                               <p className="alert-text">
-                                This case is owned by the Text editor. MAST text is not
-                                automatically reverse-parsed into the graphical model.
+                                {textVisualResult?.error ??
+                                  'The model could not be parsed as MAST text.'}
                               </p>
                             </div>
                           </div>
@@ -2264,42 +2735,28 @@ export default function App() {
                       aria-labelledby="case-page-tab-text"
                       className="case-page-panel"
                     >
-                      {source === 'visual' ? (
-                        <div className="text-preview-panel">
-                          <div className="preview-notice" data-testid="text-preview-notice">
-                            <span>
-                              Read-only preview generated from the visual model. Convert to text
-                              to edit it as text (one-way; a snapshot is saved first).
-                            </span>
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-small"
-                              onClick={() => void handleConvertToText()}
-                              data-testid="convert-to-text-button"
-                            >
-                              <Icon name="arrowRight" size={14} />
-                              Convert to text
-                            </button>
+                      <div className="text-editor-panel">
+                        {textSaveError && (
+                          <div
+                            className="text-save-error"
+                            role="alert"
+                            data-testid="text-save-error"
+                          >
+                            <Icon name="alertTriangle" size={15} />
+                            <span>{textSaveError.message}</span>
                           </div>
-                          <TextEditor
-                            key={`preview-${activeCaseId}`}
-                            value={currentText}
-                            onChange={() => undefined}
-                            readOnly
-                          />
-                        </div>
-                      ) : (
-                        <div className="text-editor-panel">
-                          <TextEditor
-                            key={`editor-${activeCaseId}`}
-                            value={textContent}
-                            onChange={handleTextChange}
-                            onOpenFile={(file) => void handleImportFiles([file])}
-                            onDownload={() => handleDownloadCase()}
-                            jumpToLine={jumpToLine}
-                          />
-                        </div>
-                      )}
+                        )}
+                        <TextEditor
+                          key={`editor-${activeCaseId}`}
+                          value={textDraft}
+                          onChange={handleTextChange}
+                          onOpenFile={(file) => void handleImportFiles([file])}
+                          jumpToLine={jumpToLine}
+                          onSave={() => void handleSaveText()}
+                          saving={textSaving}
+                          dirty={textDirty}
+                        />
+                      </div>
                     </div>
                   )}
 
@@ -2332,6 +2789,7 @@ export default function App() {
                         onSaveAssigned={(content, name) => {
                           void handleSaveAssignedModel(content, name);
                         }}
+                        onOpenVisual={handleOpenVisualTarget}
                         onNotify={(message, tone) => {
                           addLog(message, tone === 'error' ? 'error' : 'info', activeCaseId, systemName);
                         }}
@@ -2385,8 +2843,8 @@ export default function App() {
           <span className="status-item" data-testid="status-active-case">
             <Icon name="fileText" size={12} />
             {activeCaseRecord
-              ? `${systemName.trim() || activeCaseRecord.name} (${source === 'visual' ? 'Visual' : 'Text'})`
-              : 'No case open'}
+              ? systemName.trim() || activeCaseRecord.name
+              : 'No system open'}
           </span>
           <span className="status-item" data-testid="status-save-state">
             {saveLabel}
@@ -2430,7 +2888,9 @@ export default function App() {
         </div>
       </div>
 
-      <Footer />
+      {attributionOpen && (
+        <Footer onClose={() => setAttributionOpen(false)} />
+      )}
 
       {toast && (
         <div
@@ -2460,6 +2920,63 @@ export default function App() {
         </div>
       )}
 
+      {resetOpen && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setResetOpen(false);
+          }}
+        >
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Reset"
+            data-testid="reset-systems-dialog"
+          >
+            <div className="modal-head">
+              <div>
+                <p className="eyebrow">File</p>
+                <h2>Reset</h2>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon btn-small"
+                onClick={() => setResetOpen(false)}
+                aria-label="Close reset"
+              >
+                <Icon name="x" size={15} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <p>
+                This replaces all systems, snapshots, and validation statuses
+                with the initial built-in systems. Preferences are kept.
+              </p>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                onClick={() => setResetOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-small"
+                onClick={() => void handleResetSystems()}
+                data-testid="reset-systems-confirm"
+              >
+                <Icon name="trash" size={13} />
+                Reset
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {preferencesOpen && (
         <div
           className="modal-backdrop"
@@ -2486,7 +3003,7 @@ export default function App() {
             </div>
             <div className="modal-body preferences-body">
               <p className="field-hint">
-                Global defaults are used for newly created cases. Each case stores its own
+                Global defaults are used for newly created systems. Each system stores its own
                 analysis configuration.
               </p>
               <label className="field">
@@ -2504,7 +3021,7 @@ export default function App() {
                 </select>
               </label>
               <label className="field">
-                <span>Default analysis tool for new cases</span>
+                <span>Default analysis tool for new systems</span>
                 <select
                   value={prefsDraft.tool}
                   onChange={(event) =>
@@ -2520,7 +3037,7 @@ export default function App() {
                 </select>
               </label>
               <label className="field">
-                <span>Default maximum time for new cases</span>
+                <span>Default maximum time for new systems</span>
                 <select
                   value={prefsDraft.timeoutMs}
                   onChange={(event) =>
@@ -2548,7 +3065,7 @@ export default function App() {
                 />
                 <span>
                   <strong>Enable Slack and utilization by default</strong>
-                  <small>Used for new cases (-s)</small>
+                  <small>Used for new systems (-s)</small>
                 </span>
               </label>
               <label className="option-row">
@@ -2564,7 +3081,7 @@ export default function App() {
                 />
                 <span>
                   <strong>Enable Ceilings by default</strong>
-                  <small>Used for new cases (-c)</small>
+                  <small>Used for new systems (-c)</small>
                 </span>
               </label>
             </div>

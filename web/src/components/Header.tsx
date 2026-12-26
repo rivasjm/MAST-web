@@ -7,8 +7,8 @@ interface HeaderProps {
   onCycleTheme: () => void;
   online: boolean;
   onOpenPreferences: () => void;
-  onToggleCases?: () => void;
-  casesVisible?: boolean;
+  attributionOpen: boolean;
+  onToggleAttribution: () => void;
 }
 
 const THEME_LABEL: Record<HeaderProps['theme'], string> = {
@@ -23,8 +23,8 @@ export function Header({
   onCycleTheme,
   online,
   onOpenPreferences,
-  onToggleCases,
-  casesVisible = true,
+  attributionOpen,
+  onToggleAttribution,
 }: HeaderProps) {
   const themeIcon = theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'monitor';
   return (
@@ -65,28 +65,26 @@ export function Header({
           </div>
         </div>
 
-        {onToggleCases && (
-          <button
-            type="button"
-            className="header-icon-btn cases-toggle"
-            onClick={onToggleCases}
-            aria-pressed={casesVisible}
-            title={casesVisible ? 'Hide Cases view' : 'Show Cases view'}
-            aria-label={casesVisible ? 'Hide Cases view' : 'Show Cases view'}
-            data-testid="cases-toggle"
-          >
-            <Icon name="list" size={15} />
-          </button>
-        )}
-
         <MenuBar menus={menus} />
 
         <div className="header-status">
-          <span className="header-chip" title="The MAST engine runs in your browser with WebAssembly">
+          <button
+            type="button"
+            className={`header-chip header-chip-button ${attributionOpen ? 'is-open' : ''}`}
+            onClick={onToggleAttribution}
+            aria-expanded={attributionOpen}
+            aria-controls="app-attribution"
+            title={
+              attributionOpen
+                ? 'Hide attribution and license'
+                : 'Show attribution and license for the MAST WebAssembly engine'
+            }
+            data-testid="engine-chip"
+          >
             <Icon name="cpu" size={13} />
             <span className="chip-long">MAST 1.7.0.1 · WebAssembly</span>
             <span className="chip-short">WASM</span>
-          </span>
+          </button>
           <span
             className={`header-chip ${online ? '' : 'chip-offline'}`}
             title={

@@ -10,26 +10,33 @@ interface ExplorerProps {
   onSelectCase: (id: string) => void;
   onOpenCase: (caseRecord: SavedSystemRecord) => void;
   onAnalyzeCase: (caseRecord: SavedSystemRecord) => void;
-  onNewVisual: () => void;
-  onNewBlankText: () => void;
+  onNewSystem: () => void;
   onImportFile: (file: File) => void;
   onRenameCase: (id: string, name: string) => void;
   onDuplicateCase: (caseRecord: SavedSystemRecord) => void;
   onDeleteCase: (caseRecord: SavedSystemRecord) => void;
   onDownloadCase: (caseRecord: SavedSystemRecord) => void;
-  onClose?: () => void;
+  onCollapse?: () => void;
 }
 
 function modelKind(caseRecord: SavedSystemRecord): string {
-  if (caseRecord.source === 'visual') return 'Visual model';
   const content = caseRecord.textContent || '';
-  const transactions = (content.match(/\bTransaction\s*\(/gi) ?? []).length;
-  const processors = (content.match(/\bProcessing_Resource\s*\(/gi) ?? []).length;
-  const parts = ['Text model'];
+  const model = caseRecord.visualModel;
+  const transactions = model
+    ? model.transactions.length
+    : (content.match(/\bTransaction\s*\(/gi) ?? []).length;
+  const processors = model
+    ? model.processors.length
+    : (content.match(/\bProcessing_Resource\s*\(/gi) ?? []).length;
+  const parts: string[] = [];
   if (processors > 0) parts.push(`${processors} proc.`);
   if (transactions > 0) parts.push(`${transactions} flows`);
-  if (parts.length === 1) {
-    parts.push(`${content.split('\n').length} lines`);
+  if (parts.length === 0) {
+    if (content.trim()) {
+      parts.push(`${content.split('\n').length} lines`);
+    } else {
+      parts.push('Empty system');
+    }
   }
   return parts.join(' · ');
 }
@@ -42,39 +49,30 @@ export function Explorer({
   onSelectCase,
   onOpenCase,
   onAnalyzeCase,
-  onNewVisual,
-  onNewBlankText,
+  onNewSystem,
   onImportFile,
   onRenameCase,
   onDuplicateCase,
   onDeleteCase,
   onDownloadCase,
-  onClose,
+  onCollapse,
 }: ExplorerProps) {
   const [search, setSearch] = useState('');
-  const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const importInputRef = useRef<HTMLInputElement | null>(null);
-  const newMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!newMenuOpen && !menuFor) return;
+    if (!menuFor) return;
     const onDocClick = (event: MouseEvent) => {
       const target = event.target as Node | null;
-      if (newMenuOpen && newMenuRef.current && target && !newMenuRef.current.contains(target)) {
-        setNewMenuOpen(false);
-      }
       if (menuFor && target instanceof Element && !target.closest('.explorer-row-menu-wrap')) {
         setMenuFor(null);
       }
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setMenuFor(null);
-        setNewMenuOpen(false);
-      }
+      if (event.key === 'Escape') setMenuFor(null);
     };
     document.addEventListener('mousedown', onDocClick);
     document.addEventListener('keydown', onKey);
@@ -82,7 +80,7 @@ export function Explorer({
       document.removeEventListener('mousedown', onDocClick);
       document.removeEventListener('keydown', onKey);
     };
-  }, [newMenuOpen, menuFor]);
+  }, [menuFor]);
 
   const query = search.trim().toLowerCase();
   const filteredCases = useMemo(() => {
@@ -110,88 +108,37 @@ export function Explorer({
     <div className="explorer cases-view" id="cases-view" data-testid="explorer">
       <div className="explorer-head">
         <span className="explorer-title">
-          Cases <span className="count-pill">{cases.length}</span>
+          Systems <span className="count-pill">{cases.length}</span>
         </span>
-        {onClose && (
+        {onCollapse && (
           <button
             type="button"
-            className="btn btn-ghost btn-icon btn-small explorer-close"
-            onClick={onClose}
-            aria-label="Close cases view"
+            className="btn btn-ghost btn-icon btn-small explorer-collapse"
+            onClick={onCollapse}
+            title="Hide Systems view"
+            aria-label="Hide Systems view"
+            data-testid="sidebar-collapse-button"
           >
-            <Icon name="x" size={15} />
+            <Icon name="chevronLeft" size={15} />
           </button>
         )}
       </div>
 
       <div className="explorer-actions">
-        <div className="explorer-new-wrap" ref={newMenuRef}>
-          <button
-            type="button"
-            className="btn btn-primary btn-small explorer-new-button"
-            onClick={() => setNewMenuOpen((open) => !open)}
-            aria-expanded={newMenuOpen}
-            aria-haspopup="menu"
-            data-testid="new-case-button"
-          >
-            <Icon name="plus" size={14} />
-            New case
-          </button>
-          {newMenuOpen && (
-            <div className="explorer-new-menu" role="menu" data-testid="new-case-menu">
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setNewMenuOpen(false);
-                  onNewVisual();
-                }}
-                data-testid="new-visual-button"
-              >
-                <Icon name="sliders" size={14} />
-                <span>
-                  <strong>Visual template</strong>
-                  <small>New case with the graphical editor</small>
-                </span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setNewMenuOpen(false);
-                  onNewBlankText();
-                }}
-                data-testid="new-blank-button"
-              >
-                <Icon name="fileText" size={14} />
-                <span>
-                  <strong>Blank text model</strong>
-                  <small>New empty MAST .txt case</small>
-                </span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setNewMenuOpen(false);
-                  importInputRef.current?.click();
-                }}
-                data-testid="new-import-button"
-              >
-                <Icon name="upload" size={14} />
-                <span>
-                  <strong>Import .txt…</strong>
-                  <small>Add an existing MAST text model as a case</small>
-                </span>
-              </button>
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          className="btn btn-primary btn-small explorer-new-button"
+          onClick={onNewSystem}
+          data-testid="new-case-button"
+        >
+          <Icon name="plus" size={14} />
+          New system
+        </button>
         <button
           type="button"
           className="btn btn-secondary btn-small"
           onClick={() => importInputRef.current?.click()}
-          title="Import a MAST .txt model as a new case"
+          title="Import a MAST .txt model as a new system"
           data-testid="import-txt-button"
         >
           <Icon name="upload" size={14} />
@@ -213,13 +160,13 @@ export function Explorer({
       </div>
 
       <label className="explorer-search">
-        <span className="visually-hidden">Filter cases</span>
+        <span className="visually-hidden">Filter systems</span>
         <Icon name="list" size={14} />
         <input
           type="search"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          placeholder="Filter cases…"
+          placeholder="Filter systems…"
           data-testid="explorer-search-input"
         />
         {search && (
@@ -242,8 +189,8 @@ export function Explorer({
         {filteredCases.length === 0 ? (
           <div className="explorer-empty" data-testid="cases-empty">
             {cases.length === 0
-              ? 'No cases yet. Create a visual case or import a .txt model.'
-              : 'No cases match the filter.'}
+              ? 'No systems yet. Create a system or import a .txt model.'
+              : 'No systems match the filter.'}
           </div>
         ) : (
           <ul className="explorer-list" data-testid="cases-list">
@@ -275,7 +222,7 @@ export function Explorer({
                         onKeyDown={(event) => {
                           if (event.key === 'Escape') setRenamingId(null);
                         }}
-                        aria-label="Case name"
+                        aria-label="System name"
                         autoFocus
                         data-testid="rename-case-input"
                       />
@@ -306,12 +253,9 @@ export function Explorer({
                     >
                       <span className="explorer-row-name">
                         <span className="case-kind-icon" aria-hidden="true">
-                          <Icon
-                            name={caseRecord.source === 'visual' ? 'sliders' : 'fileText'}
-                            size={13}
-                          />
+                          <Icon name="sliders" size={13} />
                         </span>
-                        <span className="case-name-text">{caseRecord.name || 'case'}</span>
+                        <span className="case-name-text">{caseRecord.name || 'system'}</span>
                         {open && <span className="explorer-row-open-tag">open</span>}
                       </span>
                       <span className="explorer-row-meta">

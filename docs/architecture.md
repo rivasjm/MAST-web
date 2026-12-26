@@ -9,9 +9,9 @@ MAST-web is a **static single-page application** designed for GitHub Pages. Ther
 │ Browser                                                              │
 │                                                                      │
 │  React + TypeScript (main thread)                                    │
-│  ├─ Eclipse-style workbench: menu bar, toolbar, status bar           │
-│  ├─ Cases view (unified list, context menu, double-click open)       │
-│  ├─ Editor tabs per case with flat pages Visual | Text | Analysis    │
+│  ├─ Eclipse-style workbench: menu bar, sidebar, status bar           │
+│  ├─ Systems view (unified list, context menu, double-click open)     │
+│  ├─ Editor tabs per system with flat pages Visual | Text | Analysis  │
 │  ├─ Visual editor (GMastEditor-style notebook + canvas + Properties) │
 │  ├─ Analysis page: config on top, results (Visual | Text) below      │
 │  ├─ Bottom dock: Problems / Log / History snapshots                  │
@@ -90,22 +90,33 @@ The parser:
 
 Raw output (`stdout`, `stderr`, and files such as `mast_parser.lis`) is always preserved in the snapshot/run view and can be copied or downloaded.
 
+## Visual model and reverse parsing (`mastModel.ts`, `mastToVisual.ts`)
+
+Visual-owned cases store a `VisualModel` object graph (processors, schedulers, servers, shared resources, operations, transactions, layout). `mastModel.ts` validates references/identifiers/ranges/cycles, computes utilization and warnings, and generates MAST `.txt` accepted by the real WASM parser. It covers `Regular_Processor` and legacy `Fixed_Priority_Processor` resources (implicit scheduler, no emitted `Scheduler` block), Fixed/EDF schedulers, Fixed Priority / Non-preemptible FP / EDF / Interrupt FP / Polling / Sporadic Server policies with optional SRP synchronization parameters, Simple/Composite/Enclosing operations, and Regular transactions with Periodic/Sporadic/Unbounded/Bursty external events, optional internal-event timing requirements, and all MAST event handler types (Activity, System_Timed_Activity, Concentrator, Barrier, Delivery_Server, Query_Server, Multicast, Rate_Divisor, Delay, Offset).
+
+On the Transactions canvas, `VisualEditor.tsx` reconstructs activity chains from `Event_Handlers` (following each handler's `Input_Event` → `Output_Event` from external events), renders one box per handler/activity, and draws events as boxless clickable arrows; clicking an arrow selects the event and shows its data in the Properties inspector, while clicking an activity box selects that handler and the card selects the transaction. Right-click context menus on transaction cards, handler boxes, and event arrows offer delete and add-after actions; `insertTransactionElement` / `deleteTransactionTarget` in `VisualEditor.tsx` update event and handler arrays while preserving chain links (rewiring the next handler when an activity is inserted). New transactions are created empty, and Properties Add buttons insert after the selected element. `mastToVisual.ts` performs the reverse direction: a tolerant tokenizer/recursive parser reads MAST text (`--` comments, dotted identifiers, scientific numbers such as `1.000E+100`, case-insensitive field names) and builds a `VisualModel` plus an `unsupported` list, covering all 10 MAST event handler types. Servers referencing a legacy `Fixed_Priority_Processor` directly receive a synthesized implicit scheduler. There is no separate visual/text system kind in the UI: **New system** creates an empty system (`createEmptyVisualModel` + empty text), Visual edits regenerate `textContent` immediately and autosave, and Text edits stay as an unsaved draft until **Save**. On Save, `App.tsx` runs the real WASM `parse` tool on the draft; syntax errors are shown inline and in Problems, while valid text is stored and parsed with `parseMastToVisual` so supported models become immediately visible/editable in the Visual page. For systems whose saved model is still text-only, `App.tsx` memoizes `parseMastToVisual(textContent)` on the Visual page and renders the result through `VisualEditor`:
+
+- with no unsupported constructs, the diagram is editable; the first edit or drag synchronously switches the case to visual-owned and generates new model text, while a pre-conversion snapshot of the original text is saved in History (`reason: 'convert'`);
+- with unsupported constructs, `VisualEditor` runs in read-only mode (disabled properties/toolbar/dragging) and shows a notice listing the unsupported constructs; the Text page remains the editing surface;
+- if parsing fails, the Visual page shows the error and the read-only structure summary.
+
 ## Web modules
 
 | File | Responsibility |
 | --- | --- |
-| `web/src/App.tsx` | Workbench state: cases, open editor tabs, case pages, autosave/conflicts, menu/toolbar actions, seeding built-in cases, runs tied to case IDs, results/problems/log, snapshots, preferences |
-| `web/src/components/Header.tsx`, `MenuBar.tsx`, `WorkbenchToolbar.tsx` | Title/menu bar (File, Analysis, View, Help), toolbar actions, status chips, theme/preferences |
-| `web/src/components/Explorer.tsx` | Cases view: unified list, filter, New case/Import `.txt`, context menu, inline rename, double-click/Enter open |
-| `web/src/components/VisualEditor.tsx` | GMastEditor-style visual notebook (Resources, Servers, Shared, Operations, Transactions canvases), draggable nodes, toolbar creation, Properties inspector, generated model preview, explicit Convert to text |
+| `web/src/App.tsx` | Workbench state: systems, open editor tabs, system pages, unified Visual/Text editing and Text Save validation, autosave/conflicts, menu actions, collapsible sidebar, seeding built-in systems, Reset, runs tied to system IDs, results/problems/log, snapshots, preferences |
+| `web/src/components/Header.tsx`, `MenuBar.tsx` | Title/menu bar (File, Analysis, View, Help), status chips, theme/preferences |
+| `web/src/components/Explorer.tsx` | Systems view: unified list, filter, New system/Import `.txt`, collapse arrow, context menu, inline rename, double-click/Enter open |
+| `web/src/components/VisualEditor.tsx` | GMastEditor-style visual notebook (Resources, Servers, Shared, Operations, Transactions canvases), draggable nodes, toolbar creation, Properties inspector, generated model preview, read-only mode for models with unsupported constructs |
 | `web/src/components/VisualCanvasBoard.tsx` | Interactive diagram canvas: draggable object nodes, SVG connectors/arrows, keyboard/right-click selection |
 | `web/src/components/AnalysisPage.tsx` | Case Analysis page: collapsible configuration top + ResultsPanel below |
 | `web/src/components/RunBar.tsx` | Analysis configuration: tool, assignment/technique, Slack/Ceilings, Advanced timeout/verbose/CLI preview, Validate/Run/Stop |
 | `web/src/components/ResultsPanel.tsx` | Verdict-first Overview, Flows & Tasks, Assignment, Visual/Text switch, raw/diagnostics text view, downloads, compact stale marker |
 | `web/src/components/BottomDock.tsx` | Problems/Log/History tabs, snapshot detail modal, history actions |
 | `web/src/components/Tabs.tsx` | Accessible tab list/panel with arrow/Home/End navigation and linked ARIA panels |
-| `web/src/components/TextEditor.tsx` | CodeMirror 6, MAST highlighting, read-only preview mode, jump-to-line, drag & drop |
-| `web/src/lib/mastModel.ts` | GMastEditor-style visual object model, validation/reference checks, MAST `.txt` generator, legacy task-model migration, RM priorities |
+| `web/src/components/TextEditor.tsx` | CodeMirror 6, MAST highlighting, Save button with unsaved indicator, jump-to-line, drag & drop |
+| `web/src/lib/mastModel.ts` | GMastEditor-style visual object model, validation/reference checks, MAST `.txt` generator (all supported policies/operations/handlers, legacy implicit schedulers), legacy task-model migration, RM priorities |
+| `web/src/lib/mastToVisual.ts` | Tolerant reverse parser from MAST `.txt` to `VisualModel`, with unsupported-construct reporting for read-only visual inspection |
 | `web/src/lib/modelStructure.ts` | Tolerant parser/join for model flows/tasks/operations/servers and structure summary |
 | `web/src/lib/mastOutput.ts` | MAST output parser, assigned-model server parser, parameter diff/no-change detection, formatting |
 | `web/src/lib/run.ts` | Ephemeral run view and snapshot → run view conversion |
@@ -119,16 +130,16 @@ Raw output (`stdout`, `stderr`, and files such as `mast_parser.lis`) is always p
 ## Persistence
 
 - **IndexedDB `mast-web` (version 2)**:
-  - `systems` (key `id`, UUID): a case record with `name` (arbitrary label), `source` (`visual`/`text`), `textContent`, optional `visualModel`, `analysisConfig` (per-case run configuration), optional `origin` (informational only, e.g. `builtin:<id>` for seeded examples), optional legacy `convertedFromVisual`, `revision`, `createdAt`, `updatedAt`. Updates use `updateSystemWithRevision` (atomic revision check; conflicts show a banner with **Save as new case**). Limit: 100 cases, pruning oldest updated. Built-in examples are seeded once as normal cases using the `mast-web.seed.v1` localStorage marker; `File → Restore built-in examples` adds missing ones without overwriting or changing permissions.
-  - `snapshots` (key `id`, UUID): `schemaVersion: 2`, `createdAt`, `systemId` (nullable for legacy/unanchored data), `systemName`, exact `systemContent`, `systemSource`, optional `visualModel`, structured `runConfig` (`tool`, `options`, `timeoutMs`, `args`), `engineVersion`, `appVersion`, raw `outcome` (`exitCode`, `stdout`, `stderr`, `durationMs`, `error`, `failure`, `files`), `pinned`, and optional `reason` (`analysis` default, `manual`, or `convert`). Parsed results are **not** stored; they are re-parsed from raw output when a snapshot is opened. Limit: 100 snapshots, pruning oldest unpinned first. Deleting a case cascades to its snapshots (Undo restores both).
+  - `systems` (key `id`, UUID): a system record with `name` (arbitrary label), `source` (`visual`/`text`), `textContent`, optional `visualModel`, `analysisConfig` (per-system run configuration), optional `origin` (informational only, e.g. `builtin:<id>` for seeded examples), optional legacy `convertedFromVisual`, `revision`, `createdAt`, `updatedAt`. Updates use `updateSystemWithRevision` (atomic revision check; conflicts show a banner with **Save as new system**). Limit: 100 systems, pruning oldest updated. Built-in examples are seeded once as normal systems using the `mast-web.seed.v1` localStorage marker; `File → Restore built-in examples` resets all built-in systems to fresh initial copies (preserving their IDs, clearing their snapshots/validations/drafts and re-adding missing built-ins) without touching user-created systems. `File → Reset` clears systems, snapshots, validation statuses, and the workbench draft, then re-seeds the initial built-in systems via `ensureBuiltInCases([], 'reset')` while keeping global preferences.
+  - `snapshots` (key `id`, UUID): `schemaVersion: 2`, `createdAt`, `systemId` (nullable for legacy/unanchored data), `systemName`, exact `systemContent`, `systemSource`, optional `visualModel`, structured `runConfig` (`tool`, `options`, `timeoutMs`, `args`), `engineVersion`, `appVersion`, raw `outcome` (`exitCode`, `stdout`, `stderr`, `durationMs`, `error`, `failure`, `files`), `pinned`, and optional `reason` (`analysis` default, `manual`, or `convert` for the first visual edit of a text-only saved model). Parsed results are **not** stored; they are re-parsed from raw output when a snapshot is opened. Limit: 100 snapshots, pruning oldest unpinned first. Deleting a case cascades to its snapshots (Undo restores both).
   - `validations` (key `systemId`): latest validation status only.
   - **Migration v1 → v2** runs in `onupgradeneeded`: legacy `runs`/`models` become snapshots/cases with new UUIDs (runs linked by model name when possible), legacy Spanish values (`texto`, `ejemplo`, `historial`) are mapped, and old stores are removed. Legacy v1 history exports are accepted by import and migrated the same way; an unsaved legacy draft is recovered as a normal case on first load.
 - **Upgrade/error handling**: `onblocked` rejects and reports a visible "Close other MAST-web tabs and reload" banner; `onversionchange` closes the connection and reports a reload banner; quota errors (`QuotaExceededError`/code 22) are reported in visible banners and the Problems/Log views. IndexedDB operations never silently fall back to localStorage.
 - **localStorage**:
   - `mast-web.prefs`: global preferences/defaults (`tool`, `options`, `timeoutMs`, `theme`) edited in Preferences and used for newly created cases; changing a case's analysis configuration or restoring a snapshot never overwrites them.
-  - `mast-web.draft`: v2 workbench draft with `activeSystemId`, `openCaseIds`, `casePages`, `bottomPanelTab`, `bottomPanelOpen`, and a per-case `drafts` map (`name`, `source`, `textContent`, `visualModel`, `baseRevision`, `runConfig`). Legacy drafts (including `historial`/`texto`) are migrated on load.
-  - `mast-web.seed.v1`: marker that built-in examples have been seeded once; deleting a built-in case does not cause it to reappear automatically.
-- Workspace export produces `{app:"MAST-web", version:2, exportedAt, systems, snapshots}`; import validates entries, enforces limits, and upserts by ID. Restoring a snapshot creates a new UUID case copy (with a unique `(copy)` label), loads the snapshot config and (for analysis snapshots) results without overwriting the original case or preferences.
+  - `mast-web.draft`: v2 workbench draft with `activeSystemId`, `openCaseIds`, `casePages`, `bottomPanelTab`, `bottomPanelOpen`, and a per-system `drafts` map (`name`, `source`, `textContent`, `visualModel`, `baseRevision`, `runConfig`). Legacy drafts (including `historial`/`texto`) are migrated on load.
+  - `mast-web.seed.v1`: marker that built-in examples have been seeded once; deleting a built-in system does not cause it to reappear automatically.
+- Workspace export produces `{app:"MAST-web", version:2, exportedAt, systems, snapshots}`; import validates entries, enforces limits, and upserts by ID. Restoring a snapshot creates a new UUID system copy (with a unique `(copy)` label), loads the snapshot config and (for analysis snapshots) results without overwriting the original case or preferences.
 
 ## PWA and offline operation
 

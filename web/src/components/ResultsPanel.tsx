@@ -18,6 +18,7 @@ import {
 } from '../lib/mastOutput';
 import {
   buildTaskRows,
+  parseModelStructure,
   type TaskRow,
 } from '../lib/modelStructure';
 import { formatOptions, getTechniqueLabel, getToolInfo } from '../lib/tools';
@@ -26,6 +27,7 @@ import { copyToClipboard, downloadTextFile } from '../lib/download';
 import type { RunView } from '../lib/run';
 import { Icon, type IconName } from './Icon';
 import { TabPanel, Tabs } from './Tabs';
+import type { VisualFocusTarget, VisualFocusKind } from '../lib/workbench';
 
 type NotifyTone = 'info' | 'error';
 type ResultTab = 'overview' | 'flows' | 'assignment';
@@ -312,16 +314,51 @@ function sortValue(row: TaskRow, key: SortKey): string | number {
   }
 }
 
+function EntityLink({
+  name,
+  kind,
+  onOpenVisual,
+  transactionName,
+  className,
+}: {
+  name?: string;
+  kind: VisualFocusKind;
+  onOpenVisual?: (target: VisualFocusTarget) => void;
+  transactionName?: string;
+  className?: string;
+}) {
+  if (!name || name === '—') return <span className="muted">—</span>;
+  if (!onOpenVisual) {
+    return <span className={className}>{name}</span>;
+  }
+  return (
+    <button
+      type="button"
+      className={`entity-link ${className ?? ''}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpenVisual({ kind, name, transactionName });
+      }}
+      title={`Open ${kind} "${name}" in the Visual editor`}
+      data-testid={`entity-link-${kind}-${name}`}
+    >
+      {name}
+    </button>
+  );
+}
+
 function TaskTable({
   rows,
   showFlow,
   testId,
   sortable = false,
+  onOpenVisual,
 }: {
   rows: TaskRow[];
   showFlow: boolean;
   testId?: string;
   sortable?: boolean;
+  onOpenVisual?: (target: VisualFocusTarget) => void;
 }) {
   const [sortKey, setSortKey] = useState<SortKey>('flow');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
@@ -414,11 +451,20 @@ function TaskTable({
               >
                 {showFlow && (
                   <td data-label="Flow" className="mono">
-                    {row.flow}
+                    <EntityLink
+                      name={row.flow}
+                      kind="transaction"
+                      onOpenVisual={onOpenVisual}
+                    />
                   </td>
                 )}
                 <td data-label="Event" className="mono">
-                  {row.event}
+                  <EntityLink
+                    name={row.event}
+                    kind="event"
+                    onOpenVisual={onOpenVisual}
+                    transactionName={row.flow}
+                  />
                 </td>
                 <td data-label="Task">
                   {row.resolved ? (
@@ -430,10 +476,18 @@ function TaskTable({
                   )}
                 </td>
                 <td data-label="Operation" className="mono">
-                  {row.operation ?? <span className="muted">—</span>}
+                  <EntityLink
+                    name={row.operation}
+                    kind="operation"
+                    onOpenVisual={onOpenVisual}
+                  />
                 </td>
                 <td data-label="Server" className="mono">
-                  {row.server ?? <span className="muted">—</span>}
+                  <EntityLink
+                    name={row.server}
+                    kind="server"
+                    onOpenVisual={onOpenVisual}
+                  />
                 </td>
                 <td data-label="Policy" className="small">
                   {row.policy ?? <span className="muted">—</span>}
@@ -494,6 +548,7 @@ interface ResultsTabsProps {
   onNotify: (message: string, tone?: NotifyTone) => void;
   onSaveAssigned?: (content: string, name: string) => void;
   onJumpToLine?: (line: number) => void;
+  onOpenVisual?: (target: VisualFocusTarget) => void;
 }
 
 export function ResultsTabs({
@@ -502,6 +557,7 @@ export function ResultsTabs({
   onNotify,
   onSaveAssigned,
   onJumpToLine,
+  onOpenVisual,
 }: ResultsTabsProps) {
   const [tab, setTab] = useState<ResultTab>('overview');
   const [mode, setMode] = useState<ResultMode>('visual');
@@ -528,6 +584,10 @@ export function ResultsTabs({
   const taskRows = useMemo(
     () => buildTaskRows(parsed, run.modelContent, assignedModel),
     [parsed, run.modelContent, assignedModel],
+  );
+  const modelStructure = useMemo(
+    () => parseModelStructure(run.modelContent),
+    [run.modelContent],
   );
   const verdict = resultVerdict(run, parsed);
   const toolInfo = getToolInfo(run.tool);
@@ -994,7 +1054,11 @@ export function ResultsTabs({
                         return (
                           <tr key={resource.name}>
                             <td data-label="Resource" className="mono">
-                              {resource.name}
+                              <EntityLink
+                                name={resource.name}
+                                kind="processor"
+                                onOpenVisual={onOpenVisual}
+                              />
                             </td>
                             <td data-label="Utilization">
                               <div className="util-cell">
@@ -1060,13 +1124,36 @@ export function ResultsTabs({
               {parsed.transactions.map((tx) => {
                 const txRows = taskRows.filter((row) => row.flow === tx.name);
                 const rows = tx.timingResults.length > 0 ? tx.timingResults : [null];
+                const structureTx = modelStructure.transactions.find(
+                  (item) => item.name.toLowerCase() === tx.name.toLowerCase(),
+                );
+                const deadlineForEvent = (eventName: string | undefined) => {
+                  if (!eventName || eventName === '—') return undefined;
+                  const row = txRows.find((item) => item.event === eventName);
+                  if (row?.deadline) return row.deadline;
+                  const deadlines = structureTx?.deadlines ?? [];
+                  return (
+                    deadlines.find(
+                      (item) =>
+                        item.referencedEvent === eventName ||
+                        item.internalEventName === eventName,
+                    ) ?? deadlines[0]
+                  )?.deadline;
+                };
                 return (
                   <article className="flow-card" key={tx.name} data-testid="flow-card">
                     <div className="flow-card-head">
-                      <h3 className="flow-title">
-                        <Icon name="cpu" size={16} />
-                        {tx.name}
-                      </h3>
+                      <div className="flow-card-heading">
+                        <h3 className="flow-title">
+                          <Icon name="cpu" size={16} />
+                          <EntityLink
+                            name={tx.name}
+                            kind="transaction"
+                            onOpenVisual={onOpenVisual}
+                          />
+                        </h3>
+                        <span className="flow-kind-label">Transaction</span>
+                      </div>
                       <div className="tx-badges">
                         {tx.slack !== undefined && (
                           <span
@@ -1091,6 +1178,7 @@ export function ResultsTabs({
                         <thead>
                           <tr>
                             <th>Event</th>
+                            <th>Deadline</th>
                             <th>Worst response</th>
                             <th>Best response</th>
                             <th>Jitter</th>
@@ -1102,7 +1190,15 @@ export function ResultsTabs({
                           {rows.map((timing, index) => (
                             <tr key={`${tx.name}-${timing?.eventName ?? 'none'}-${index}`}>
                               <td data-label="Event" className="mono">
-                                {timing?.eventName ?? '—'}
+                                <EntityLink
+                                  name={timing?.eventName}
+                                  kind="event"
+                                  onOpenVisual={onOpenVisual}
+                                  transactionName={tx.name}
+                                />
+                              </td>
+                              <td data-label="Deadline" className="num">
+                                {displayValue(deadlineForEvent(timing?.eventName))}
                               </td>
                               <td data-label="Worst response" className="num">
                                 <ValueList values={timing?.worstResponseTimes ?? []} />
@@ -1137,6 +1233,7 @@ export function ResultsTabs({
                           rows={txRows}
                           showFlow={false}
                           testId={`flow-tasks-table-${tx.name}`}
+                          onOpenVisual={onOpenVisual}
                         />
                       </details>
                     )}
@@ -1150,7 +1247,13 @@ export function ResultsTabs({
                 All tasks (flat sortable view)
                 <span className="count-pill">{taskRows.length}</span>
               </h3>
-              <TaskTable rows={taskRows} showFlow testId="tasks-flat-table" sortable />
+              <TaskTable
+                rows={taskRows}
+                showFlow
+                testId="tasks-flat-table"
+                sortable
+                onOpenVisual={onOpenVisual}
+              />
             </div>
           </>
         )}
@@ -1237,7 +1340,7 @@ export function ResultsTabs({
                     data-testid="save-assigned-system-button"
                   >
                     <Icon name="save" size={15} />
-                    Create case from assigned model
+                    Create system from assigned model
                   </button>
                 )}
               </div>
@@ -1262,7 +1365,11 @@ export function ResultsTabs({
                       {assignedParams.map((item, index) => (
                         <tr key={`${item.name}-${index}`}>
                           <td data-label="Server" className="mono">
-                            {item.name}
+                            <EntityLink
+                              name={item.name}
+                              kind="server"
+                              onOpenVisual={onOpenVisual}
+                            />
                           </td>
                           <td data-label="Policy">{item.policy}</td>
                           <td data-label="Priority" className="num">
@@ -1305,7 +1412,11 @@ export function ResultsTabs({
                           className={row.changed ? 'diff-changed-row' : undefined}
                         >
                           <td data-label="Server" className="mono">
-                            {row.server}
+                            <EntityLink
+                              name={row.server}
+                              kind="server"
+                              onOpenVisual={onOpenVisual}
+                            />
                           </td>
                           <td data-label="Before" className="small">
                             <ParameterCell param={row.before} changes={row.changes} />
@@ -1443,6 +1554,7 @@ interface ResultsPanelProps {
   onRunAgain?: () => void;
   onSaveAssigned?: (content: string, name: string) => void;
   onJumpToLine?: (line: number) => void;
+  onOpenVisual?: (target: VisualFocusTarget) => void;
 }
 
 export function ResultsPanel({
@@ -1458,6 +1570,7 @@ export function ResultsPanel({
   onRunAgain,
   onSaveAssigned,
   onJumpToLine,
+  onOpenVisual,
 }: ResultsPanelProps) {
   const toolInfo = getToolInfo(running ? runningTool : run?.tool ?? runningTool);
   const verdict = run && parsed ? resultVerdict(run, parsed) : null;
@@ -1499,7 +1612,7 @@ export function ResultsPanel({
                 className="badge tone-warning results-stale-badge"
                 role="status"
                 data-testid="results-stale-banner"
-                title="The case content or analysis configuration changed after this run"
+                title="The system content or analysis configuration changed after this run"
               >
                 <Icon name="clock" size={12} />
                 Results from an earlier version
@@ -1561,7 +1674,7 @@ export function ResultsPanel({
             </p>
             <ul className="empty-hints">
               <li>The engine is MAST's real Ada code compiled to WebAssembly.</li>
-              <li>Results stay attached to this case and are saved as a snapshot in History.</li>
+              <li>Results stay attached to this system and are saved as a snapshot in History.</li>
               <li>Warnings and errors appear together in the Problems view below.</li>
             </ul>
           </div>
@@ -1576,6 +1689,7 @@ export function ResultsPanel({
             onNotify={onNotify}
             onSaveAssigned={onSaveAssigned}
             onJumpToLine={onJumpToLine}
+            onOpenVisual={onOpenVisual}
           />
         </>
       )}

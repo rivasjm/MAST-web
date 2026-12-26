@@ -482,6 +482,15 @@ export function saveSeedVersion(version: string): void {
   }
 }
 
+export function clearDraft(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // Draft cleanup is best-effort.
+  }
+}
+
 export function saveDraft(draft: DraftState): void {
   if (typeof localStorage === 'undefined') return;
   try {
@@ -845,6 +854,10 @@ export async function deleteSystem(id: string): Promise<void> {
   await idbDelete(SYSTEMS_STORE, id);
 }
 
+export async function clearSystems(): Promise<void> {
+  await idbClear(SYSTEMS_STORE);
+}
+
 export type UpdateSystemResult =
   | { status: 'saved'; record: SavedSystemRecord }
   | { status: 'conflict'; current: SavedSystemRecord }
@@ -970,6 +983,10 @@ export async function clearSnapshots(): Promise<void> {
   await idbClear(SNAPSHOTS_STORE);
 }
 
+export async function clearValidationStatuses(): Promise<void> {
+  await idbClear(VALIDATIONS_STORE);
+}
+
 export async function getValidationStatus(
   systemId: string,
 ): Promise<ValidationStatusRecord | null> {
@@ -989,6 +1006,10 @@ export async function saveValidationStatus(
 
 export async function listValidationStatuses(): Promise<ValidationStatusRecord[]> {
   return idbGetAll<ValidationStatusRecord>(VALIDATIONS_STORE);
+}
+
+export async function deleteValidationStatus(systemId: string): Promise<void> {
+  await idbDelete(VALIDATIONS_STORE, systemId);
 }
 
 export async function getStorageEstimate(): Promise<{

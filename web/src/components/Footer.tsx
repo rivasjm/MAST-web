@@ -1,6 +1,6 @@
-export function Footer() {
+export function Footer({ onClose }: { onClose?: () => void }) {
   return (
-    <footer className="app-footer">
+    <footer id="app-attribution" className="app-footer" data-testid="app-footer">
       <div className="footer-inner">
         <p>
           <strong>MAST-web</strong> · MAST engine 1.7.0.1 (Universidad de Cantabria)
@@ -33,6 +33,17 @@ export function Footer() {
           </a>
           . No backend or telemetry: models and results stay in your browser.
         </p>
+        {onClose && (
+          <button
+            type="button"
+            className="footer-close"
+            onClick={onClose}
+            aria-label="Hide attribution and license"
+            data-testid="footer-close"
+          >
+            Hide
+          </button>
+        )}
       </div>
     </footer>
   );

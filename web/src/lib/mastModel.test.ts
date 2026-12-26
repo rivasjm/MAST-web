@@ -189,20 +189,14 @@ describe('graphical visual editor: MAST model generation', () => {
     expect(joined).toMatch(/period must be a positive number/);
     expect(joined).toMatch(/deadline must be positive/);
     expect(joined).toMatch(/referenced event "missing_evt" was not found/);
-    expect(joined).toMatch(/handler input event/);
-    expect(joined).toMatch(/handler output event/);
+    expect(joined).toMatch(/Activity input event/);
+    expect(joined).toMatch(/Activity output event/);
     expect(joined).toMatch(/handler operation/);
     expect(joined).toMatch(/handler server/);
   });
 
-  it('detects deadline > period, composite cycles, C > D warnings and utilization > 100%', () => {
+  it('detects composite cycles, C > D warnings and utilization > 100%', () => {
     const model = createDefaultVisualModel();
-    model.transactions[0] = {
-      ...model.transactions[0],
-      internalEvents: [
-        { ...model.transactions[0].internalEvents[0], deadline: '20', referencedEvent: 'e_sensor' },
-      ],
-    };
     model.operations.push(
       createVisualOperation({
         name: 'cycle_a',
@@ -217,7 +211,6 @@ describe('graphical visual editor: MAST model generation', () => {
     );
     const validation = validateVisualModel(model);
     expect(validation.valid).toBe(false);
-    expect(validation.errors.join('\n')).toMatch(/cannot exceed period/);
     expect(validation.errors.join('\n')).toMatch(/form a cycle/);
 
     const overloaded = createDefaultVisualModel();

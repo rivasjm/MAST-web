@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ParsedRun } from '../lib/mastOutput';
 import type { RunView } from '../lib/run';
 import type { RunConfig, SavedSystemRecord } from '../lib/storage';
+import type { VisualFocusTarget } from '../lib/workbench';
 import { normalizeRunConfig } from '../lib/storage';
 import { RunBar } from './RunBar';
 import { ResultsPanel } from './ResultsPanel';
@@ -28,6 +29,7 @@ interface AnalysisPageProps {
   onSaveAssigned: (content: string, name: string) => void;
   onNotify: (message: string, tone?: 'info' | 'error') => void;
   onJumpToLine?: (line: number) => void;
+  onOpenVisual?: (target: VisualFocusTarget) => void;
 }
 
 export function AnalysisPage({
@@ -51,14 +53,20 @@ export function AnalysisPage({
   onSaveAssigned,
   onNotify,
   onJumpToLine,
+  onOpenVisual,
 }: AnalysisPageProps) {
-  const [collapsed, setCollapsed] = useState(
-    Boolean(run && !runningThisCase),
-  );
-
-  useEffect(() => {
-    if (!runningThisCase && run) setCollapsed(true);
-  }, [run?.id, runningThisCase, run]);
+  // Keep the configuration visible by default and never auto-collapse it
+  // when a run/validation starts or completes; the user can still hide it
+  // explicitly with the Hide configuration button.
+  const [collapsed, setCollapsed] = useState(false);
+  const runExpanded = () => {
+    setCollapsed(false);
+    onRun();
+  };
+  const validateExpanded = () => {
+    setCollapsed(false);
+    onValidate();
+  };
 
   return (
     <div className="analysis-page" data-testid="analysis-page">
@@ -74,8 +82,8 @@ export function AnalysisPage({
           toolHints={toolHints}
           collapsed={collapsed}
           onToggleCollapsed={() => setCollapsed((value) => !value)}
-          onValidate={onValidate}
-          onRun={onRun}
+          onValidate={validateExpanded}
+          onRun={runExpanded}
           onCancel={onCancel}
         />
       </div>
@@ -93,6 +101,7 @@ export function AnalysisPage({
           onRunAgain={onRunAgain}
           onSaveAssigned={onSaveAssigned}
           onJumpToLine={onJumpToLine}
+          onOpenVisual={onOpenVisual}
         />
       </div>
     </div>

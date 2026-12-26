@@ -128,18 +128,13 @@ export function RunBar({
               })}
             </select>
           </label>
-          <div className="tool-description-box" id="tool-hint">
-            <strong>{toolInfo.name}.</strong> {toolInfo.description}
+          <p className="field-hint" id="tool-hint" data-testid="tool-description">
+            {toolInfo.name}. {toolInfo.description}
             {toolInfo.restrictionHint && (
-              <span className="tool-restriction">
-                {' '}
-                Restriction hint: {toolInfo.restrictionHint}
-              </span>
+              <> Restriction hint: {toolInfo.restrictionHint}</>
             )}
-            {hint && (
-              <span className="hint-warning">Likely incompatible: {hint}.</span>
-            )}
-          </div>
+            {hint && <> Likely incompatible: {hint}.</>}
+          </p>
         </section>
 
         <section className="inspector-section">
@@ -182,7 +177,9 @@ export function RunBar({
                   ))}
                 </select>
               </label>
-              <p className="field-hint">{techniqueInfo.description}</p>
+              <p className="field-hint" data-testid="technique-description">
+                {techniqueInfo.description}
+              </p>
             </>
           )}
         </section>

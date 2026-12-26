@@ -29,6 +29,8 @@ export type IconName =
   | 'clock'
   | 'cpu'
   | 'arrowRight'
+  | 'chevronLeft'
+  | 'chevronRight'
   | 'wifiOff'
   | 'ban'
   | 'list'
@@ -188,6 +190,8 @@ const PATHS: Record<IconName, ReactElement> = {
       <path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5" />
     </>
   ),
+  chevronLeft: <path d="m14.5 6-6 6 6 6" />,
+  chevronRight: <path d="m9.5 6 6 6-6 6" />,
   arrowRight: (
     <>
       <path d="M4 12h16" />
