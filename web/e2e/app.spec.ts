@@ -481,6 +481,300 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     expect(errors).toEqual([]);
   });
 
+  test('simple editor edits periodic tasks and shared resources on eligible systems', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+
+    // Page tabs use the editor names; Visual editor has its own diagram icon.
+    await expect(page.locator('.case-page-tab')).toHaveText([
+      'Visual editor',
+      'Simple editor',
+      'Text editor',
+      'Analysis',
+    ]);
+    await expect(page.getByTestId('page-tab-visual').locator('rect')).toHaveCount(3);
+    // Analysis is styled like the other tabs; only its label text is green.
+    const analysisTabStyle = await page
+      .getByTestId('page-tab-analysis')
+      .evaluate((el) => {
+        const style = getComputedStyle(el);
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--success)';
+        document.body.appendChild(probe);
+        const successColor = getComputedStyle(probe).color;
+        probe.remove();
+        return {
+          color: style.color,
+          successColor,
+          marginLeft: style.marginLeft,
+          backgroundColor: style.backgroundColor,
+        };
+      });
+    expect(analysisTabStyle.color).toBe(analysisTabStyle.successColor);
+    expect(analysisTabStyle.marginLeft).toBe('0px');
+    expect(analysisTabStyle.backgroundColor).toBe('rgba(0, 0, 0, 0)');
+
+    // single_processor_example is a uniprocessor system of independent
+    // periodic tasks, so the Simple editor tab is enabled.
+    const simpleTab = page.getByTestId('page-tab-simple');
+    await expect(simpleTab).toBeEnabled();
+    await simpleTab.click();
+    await expect(page.getByTestId('simple-editor')).toBeVisible();
+    await expect(page.getByTestId('save-simple-button')).toBeDisabled();
+    await expect(page.getByTestId('discard-simple-button')).toBeDisabled();
+
+    const taskBoxes = page.locator('.simple-task-box');
+    await expect(taskBoxes).toHaveCount(3);
+    await expect(taskBoxes.nth(0)).toContainText('sensor');
+    await expect(taskBoxes.nth(1)).toContainText('control');
+    await expect(taskBoxes.nth(2)).toContainText('logging');
+
+    // Select a task rectangle: its properties open on the right.
+    await taskBoxes.nth(0).click();
+    await expect(page.getByTestId('simple-task-name')).toHaveValue('sensor');
+    await expect(page.getByTestId('simple-task-wcet')).toHaveValue('2');
+    await expect(page.getByTestId('simple-task-period')).toHaveValue('10');
+    await expect(page.getByTestId('simple-task-deadline')).toHaveValue('10');
+    await expect(page.getByTestId('simple-task-priority')).toHaveValue('3');
+    await expect(page.getByTestId('simple-task-scheduling-deadline')).toHaveCount(0);
+    await expect(taskBoxes.nth(0)).toContainText('Priority');
+    await page.getByTestId('simple-task-wcet').fill('2.5');
+    await page.getByTestId('simple-task-period').fill('12');
+    await page.getByTestId('simple-task-deadline').fill('12');
+    await expect(page.getByTestId('save-simple-button')).toBeEnabled();
+    await expect(page.getByTestId('discard-simple-button')).toBeEnabled();
+    await expect(page.getByTestId('simple-dirty-label')).toBeVisible();
+    await expect(taskBoxes.nth(0)).toContainText('WCET');
+    await expect(taskBoxes.nth(0)).toContainText('2.5');
+    await expect(taskBoxes.nth(0)).toContainText('Period');
+    await expect(taskBoxes.nth(0)).toContainText('Deadline');
+    await expect(taskBoxes.nth(0)).toContainText('12');
+
+    // Add and rename a shared resource, then assign it to the task.
+    await page.getByTestId('add-simple-resource-button').click();
+    await expect(page.getByTestId('simple-resource-name')).toBeVisible();
+    await page.getByTestId('simple-resource-name').fill('bus');
+    await expect(page.locator('.simple-resource-chip')).toContainText('bus');
+    await taskBoxes.nth(0).click();
+    await page.getByRole('checkbox', { name: 'bus' }).check();
+    await expect(taskBoxes.nth(0)).toContainText('bus');
+
+    // Add a new periodic task and edit C/T/D.
+    await page.getByTestId('add-simple-task-button').click();
+    await expect(taskBoxes).toHaveCount(4);
+    await expect(page.getByTestId('simple-task-name')).toHaveValue('task_1');
+    await page.getByTestId('simple-task-name').fill('extra');
+    await page.getByTestId('simple-task-wcet').fill('3');
+    await page.getByTestId('simple-task-period').fill('30');
+    await page.getByTestId('simple-task-deadline').fill('40');
+    await expect(taskBoxes.nth(3)).toContainText('extra');
+
+    // Save persists the simple projection back to full MAST.
+    await page.getByTestId('save-simple-button').click();
+    await expect(page.getByTestId('save-simple-button')).toBeDisabled();
+    await expect(page.getByTestId('discard-simple-button')).toBeDisabled();
+    await expect(page.getByTestId('simple-dirty-label')).toHaveCount(0);
+    await expect(page.getByTestId('status-save-state')).toContainText('Saved');
+
+    await openPage(page, 'text');
+    const savedText = await editorText(page);
+    expect(savedText).toContain('Name => sensor');
+    expect(savedText).toContain('Name => extra');
+    expect(savedText).toContain('Period => 12.00');
+    expect(savedText).toContain('Period => 30.00');
+    expect(savedText).toContain('Deadline => 12.00');
+    expect(savedText).toContain('Deadline => 40.00');
+    expect(savedText).toContain('Worst_Case_Execution_Time => 2.5');
+    expect(savedText).toContain('Worst_Case_Execution_Time => 3');
+    expect(savedText).toContain('Shared_Resources_List => (bus)');
+
+    // Discard restores the last saved values in the Simple editor.
+    await page.getByTestId('page-tab-simple').click();
+    await page.locator('.simple-task-box').nth(0).click();
+    await page.getByTestId('simple-task-deadline').fill('99');
+    await page.getByTestId('discard-simple-button').click();
+    await expect(page.getByTestId('simple-task-deadline')).toHaveValue('12');
+    await expect(page.getByTestId('save-simple-button')).toBeDisabled();
+    await expect(page.locator('.simple-task-box')).toHaveCount(4);
+
+    // Deleting the new task is also discardable back to the saved state.
+    await page.locator('.simple-task-box').nth(3).click();
+    await page.getByTestId('simple-delete-task-button').click();
+    await expect(page.locator('.simple-task-box')).toHaveCount(3);
+    await page.getByTestId('discard-simple-button').click();
+    await expect(page.locator('.simple-task-box')).toHaveCount(4);
+
+    // Shared-resource context menu: rename, add and delete, plus a clearly
+    // visible trash button in the properties header.
+    await page.getByTestId('add-simple-resource-button').click();
+    await page.getByTestId('simple-resource-name').fill('temp_bus');
+    const tempChip = page.locator('.simple-resource-chip').filter({
+      hasText: 'temp_bus',
+    });
+    await expect(tempChip).toBeVisible();
+    const deleteResourceButton = page.getByTestId('simple-delete-resource-button');
+    const deleteBox = await deleteResourceButton.boundingBox();
+    expect(deleteBox && deleteBox.width >= 28 && deleteBox.height >= 28).toBe(true);
+    const deleteGlyphBox = await deleteResourceButton.locator('svg').boundingBox();
+    expect(
+      deleteGlyphBox && deleteGlyphBox.width >= 20 && deleteGlyphBox.height >= 20,
+    ).toBe(true);
+    await tempChip.click({ button: 'right' });
+    const simpleMenu = page.getByTestId('simple-context-menu');
+    await expect(simpleMenu).toBeVisible();
+    await expect(simpleMenu).toContainText('Rename resource');
+    await expect(simpleMenu).toContainText('New shared resource');
+    await expect(simpleMenu).toContainText('Delete shared resource');
+    await page.getByTestId('simple-menu-rename-resource').click();
+    await expect(page.getByTestId('simple-resource-name')).toBeFocused();
+    await tempChip.click({ button: 'right' });
+    await page.getByTestId('simple-menu-delete-resource').click();
+    await expect(page.locator('.simple-resource-chip')).toHaveCount(1);
+    await expect(page.locator('.simple-resource-chip')).toContainText('bus');
+    await page.getByTestId('discard-simple-button').click();
+    await expect(page.locator('.simple-resource-chip')).toHaveCount(1);
+
+    // Scheduling policy selector sits left of New Task and converts all tasks
+    // between Fixed Priority and EDF; Discard restores the saved policy.
+    const policySelect = page.getByTestId('simple-policy-select');
+    await expect(policySelect).toHaveValue('fixed_priority');
+    await expect(policySelect).toBeVisible();
+    const newTaskBox = await page.getByTestId('add-simple-task-button').boundingBox();
+    const policyBox = await policySelect.boundingBox();
+    const autoAssignBox = await page
+      .getByTestId('simple-auto-assign-button')
+      .boundingBox();
+    const separatorBox = await page.locator('.simple-toolbar-separator').boundingBox();
+    expect(newTaskBox && policyBox && autoAssignBox && separatorBox).toBeTruthy();
+    expect(policyBox!.x + policyBox!.width).toBeLessThanOrEqual(autoAssignBox!.x);
+    expect(autoAssignBox!.x + autoAssignBox!.width).toBeLessThanOrEqual(
+      separatorBox!.x,
+    );
+    expect(separatorBox!.x + separatorBox!.width).toBeLessThanOrEqual(newTaskBox!.x);
+    // Fixed priority editing and RM auto-assignment.
+    const autoAssignButton = page.getByTestId('simple-auto-assign-button');
+    await expect(autoAssignButton).toContainText('RM priorities');
+    await page.locator('.simple-task-box').nth(0).click();
+    await page.getByTestId('simple-task-priority').fill('9');
+    await expect(page.getByTestId('simple-task-priority')).toHaveValue('9');
+    await page.getByTestId('discard-simple-button').click();
+    await page.locator('.simple-task-box').nth(0).click();
+    await expect(page.getByTestId('simple-task-priority')).toHaveValue('3');
+    await autoAssignButton.click();
+    // Periods 12/20/30/50 -> RM priorities sensor=4, control=3, extra=2, logging=1.
+    await expect(page.getByTestId('simple-task-priority')).toHaveValue('4');
+    await expect(page.getByTestId('simple-dirty-label')).toBeVisible();
+    await page.getByTestId('discard-simple-button').click();
+    await expect(page.getByTestId('simple-task-priority')).toHaveValue('3');
+
+    // Switching to EDF swaps Fixed priority for Scheduling deadline.
+    await policySelect.selectOption('edf');
+    await expect(policySelect).toHaveValue('edf');
+    await expect(page.getByTestId('simple-task-priority')).toHaveCount(0);
+    const schedulingDeadline = page.getByTestId('simple-task-scheduling-deadline');
+    await expect(schedulingDeadline).toHaveValue('12');
+    await expect(page.locator('.simple-task-box').nth(0)).toContainText(
+      'Sched. deadline',
+    );
+    await expect(autoAssignButton).toContainText('Assign task deadlines');
+    await schedulingDeadline.fill('99');
+    await autoAssignButton.click();
+    await expect(schedulingDeadline).toHaveValue('12');
+    await expect(page.getByTestId('simple-dirty-label')).toBeVisible();
+    await page.getByTestId('discard-simple-button').click();
+    await expect(policySelect).toHaveValue('fixed_priority');
+    await policySelect.selectOption('edf');
+    await page.getByTestId('save-simple-button').click();
+    await openPage(page, 'text');
+    const edfText = await editorText(page);
+    expect(edfText).toContain('Type => EDF,');
+    expect(edfText).toContain('Type => EDF_Policy');
+    expect(edfText).not.toContain('Fixed_Priority_Policy');
+    await page.getByTestId('page-tab-simple').click();
+    await expect(page.getByTestId('simple-policy-select')).toHaveValue('edf');
+    await page.getByTestId('simple-policy-select').selectOption('fixed_priority');
+    await page.getByTestId('save-simple-button').click();
+    await openPage(page, 'text');
+    const fixedText = await editorText(page);
+    expect(fixedText).toContain('Fixed_Priority_Policy');
+    expect(fixedText).not.toContain('EDF_Policy');
+
+    expect(errors).toEqual([]);
+  });
+
+  test('simple editor is disabled for complex models and materialises hidden platform on new systems', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+
+    // Sporadic transactions are outside the simple periodic subset.
+    await openCase(page, 'example_5_3_5_4');
+    const simpleTab = page.getByTestId('page-tab-simple');
+    await expect(simpleTab).toBeDisabled();
+    await expect(page.getByTestId('page-tab-visual')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    // Eligible examples open directly in the Simple editor on double-click.
+    await openCase(page, 'edf_example');
+    await expect(simpleTab).toBeEnabled();
+    await expect(simpleTab).toHaveAttribute('aria-selected', 'true');
+    await openCase(page, 'single_processor_example');
+    await expect(simpleTab).toHaveAttribute('aria-selected', 'true');
+    await openCase(page, 'example_5_3_5_4');
+    await expect(simpleTab).toBeDisabled();
+    const simpleUnavailableTitle = await simpleTab.getAttribute('title');
+    expect(simpleUnavailableTitle).toContain(
+      'Simple editor unavailable for this system:\n• ',
+    );
+    expect(simpleUnavailableTitle).toContain('must be Periodic');
+
+    // New empty systems are eligible; adding a task creates the hidden
+    // canonical processor/scheduler and opens the task properties.
+    await page.click('[data-testid="new-case-button"]');
+    await expect(page.getByTestId('status-active-case')).toContainText('system');
+    await expect(simpleTab).toBeEnabled();
+    await simpleTab.click();
+    await expect(page.getByTestId('simple-empty-tasks')).toBeVisible();
+    // Right-click empty canvas offers New task / New shared resource.
+    const simpleCanvas = page.getByTestId('simple-task-canvas');
+    const canvasBox = await simpleCanvas.boundingBox();
+    expect(canvasBox).toBeTruthy();
+    await page.mouse.click(
+      canvasBox!.x + canvasBox!.width - 40,
+      canvasBox!.y + canvasBox!.height - 40,
+      { button: 'right' },
+    );
+    const canvasMenu = page.getByTestId('simple-context-menu');
+    await expect(canvasMenu).toBeVisible();
+    await expect(canvasMenu).toContainText('New task');
+    await expect(canvasMenu).toContainText('New shared resource');
+    await page.getByTestId('simple-canvas-menu-new-resource').click();
+    await expect(page.locator('.simple-resource-chip')).toHaveCount(1);
+    await page.mouse.click(
+      canvasBox!.x + canvasBox!.width - 40,
+      canvasBox!.y + canvasBox!.height - 40,
+      { button: 'right' },
+    );
+    await expect(canvasMenu).toBeVisible();
+    await page.getByTestId('simple-canvas-menu-new-task').click();
+    await expect(page.locator('.simple-task-box')).toHaveCount(1);
+    await expect(page.getByTestId('simple-task-name')).toHaveValue('task_1');
+    await page.getByTestId('save-simple-button').click();
+    await expect(page.getByTestId('save-simple-button')).toBeDisabled();
+    await openPage(page, 'visual');
+    await expect(page.getByTestId('visual-node-processor-cpu_1')).toBeVisible();
+    await expect(page.getByTestId('visual-node-scheduler-sched_cpu_1')).toBeVisible();
+    await page.click('[data-testid="visual-tab-transactions"]');
+    await expect(page.getByTestId('visual-node-transaction-task_1')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
   test('graphical visual editor, pages, properties, RM/EDF and unified text Save', async ({
     page,
   }) => {
@@ -1325,7 +1619,7 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     expect(errors).toEqual([]);
   });
 
-  test('all bundled examples open in the graphical Visual page with every canvas', async ({
+  test('all bundled examples open in their default editor (Simple if eligible, otherwise Visual) and show every canvas', async ({
     page,
   }) => {
     const errors = trackErrors(page);
@@ -1343,13 +1637,22 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
       'np_table_16',
       'aperiodic_example',
     ];
+    const eligibleSimpleExamples = new Set(['edf_example']);
     for (const example of examples) {
       await openCase(page, example);
-      // Built-in examples open directly in their Visual editor.
-      await expect(page.getByTestId('page-tab-visual')).toHaveAttribute(
-        'aria-selected',
-        'true',
-      );
+      // Double-clicking a system opens the Simple editor when eligible,
+      // otherwise the full Visual editor.
+      if (eligibleSimpleExamples.has(example)) {
+        await expect(page.getByTestId('page-tab-simple')).toHaveAttribute(
+          'aria-selected',
+          'true',
+        );
+      } else {
+        await expect(page.getByTestId('page-tab-visual')).toHaveAttribute(
+          'aria-selected',
+          'true',
+        );
+      }
       await openPage(page, 'visual');
       await expect(page.getByTestId('text-visual-panel')).toBeVisible();
       await expect(page.getByTestId('text-visual-unsupported')).toHaveCount(0);
@@ -1443,6 +1746,33 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await waitForSeededCases(page);
     await openPage(page, 'analysis');
     await ensureConfigVisible(page);
+
+    // Analysis tab is separated with a green accent, and Validate sits left of
+    // the green Run analysis button.
+    const analysisTab = page.getByTestId('page-tab-analysis');
+    await expect(analysisTab).toHaveClass(/case-page-tab-analysis/);
+    const textTabBox = await page.getByTestId('page-tab-text').boundingBox();
+    const analysisTabBox = await analysisTab.boundingBox();
+    expect(textTabBox && analysisTabBox).toBeTruthy();
+    // A thin vertical separator sits between Text editor and Analysis.
+    const tabSeparators = page.locator('.case-pages-tabs .tab-separator');
+    await expect(tabSeparators).toHaveCount(1);
+    const separatorBox = await tabSeparators.boundingBox();
+    expect(separatorBox).toBeTruthy();
+    expect(separatorBox!.x).toBeGreaterThan(textTabBox!.x + textTabBox!.width);
+    expect(separatorBox!.x + separatorBox!.width).toBeLessThan(analysisTabBox!.x);
+    expect(analysisTabBox!.x - (textTabBox!.x + textTabBox!.width)).toBeGreaterThanOrEqual(
+      8,
+    );
+    const validateBox = await page.getByTestId('validate-button').boundingBox();
+    const runBox = await page.getByTestId('run-button').boundingBox();
+    expect(validateBox && runBox).toBeTruthy();
+    expect(validateBox!.x + validateBox!.width).toBeLessThanOrEqual(runBox!.x);
+    await expect(page.getByTestId('run-button')).toHaveClass(/btn-success/);
+    const runBg = await page
+      .getByTestId('run-button')
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(runBg).not.toBe('rgba(0, 0, 0, 0)');
 
     // Assignment technique combo is always visible (disabled when assignment
     // is off) and aligned at the same height as the Analysis tool combo.

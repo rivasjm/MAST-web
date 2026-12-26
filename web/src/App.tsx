@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Header } from './components/Header';
+import { SimpleTasksEditor } from './components/SimpleTasksEditor';
 import { TextEditor } from './components/TextEditor';
 import { VisualEditor, type VisualPage } from './components/VisualEditor';
 import { AnalysisPage } from './components/AnalysisPage';
@@ -19,6 +20,7 @@ import {
 import { parseMastOutput, type ParsedRun, type RawRunResult } from './lib/mastOutput';
 import { normalisePolicy, parseModelStructure, summarizeModelStructure } from './lib/modelStructure';
 import { parseMastToVisual } from './lib/mastToVisual';
+import { projectSimpleTasks } from './lib/simpleTasks';
 import { MastRunner } from './lib/mastRunner';
 import { buildToolOptions, TIMEOUT_OPTIONS, TOOLS, type RunOptionsState } from './lib/tools';
 import type { ExampleMeta } from './lib/examples';
@@ -138,13 +140,24 @@ function defaultPageForSource(source: 'visual' | 'text'): EditorPage {
   return source === 'visual' ? 'visual' : 'text';
 }
 
-function defaultPageForRecord(
-  record: SavedSystemRecord,
-  source: 'visual' | 'text',
-): EditorPage {
-  // Built-in examples always open in the graphical Visual editor by default.
-  if (record.origin?.startsWith('builtin:')) return 'visual';
-  return defaultPageForSource(source);
+function isSimpleRecordEligible(record: SavedSystemRecord): boolean {
+  if (record.source === 'visual') {
+    return projectSimpleTasks(
+      normalizeVisualModel(record.visualModel ?? createDefaultVisualModel()),
+    ).eligible;
+  }
+  const parsed = parseMastToVisual(record.textContent);
+  return (
+    parsed.parsed &&
+    parsed.unsupported.length === 0 &&
+    projectSimpleTasks(parsed.model).eligible
+  );
+}
+
+function defaultPageForRecord(record: SavedSystemRecord): EditorPage {
+  // Opening a system defaults to the Simple editor when the model fits the
+  // simple periodic-task subset, otherwise to the full Visual editor.
+  return isSimpleRecordEligible(record) ? 'simple' : 'visual';
 }
 
 function stableConfigKey(config: RunConfig): string {
@@ -286,7 +299,7 @@ export default function App() {
   const activePage: EditorPage = activeCaseId
     ? casePages[activeCaseId] ??
       (activeCaseRecord
-        ? defaultPageForRecord(activeCaseRecord, source)
+        ? defaultPageForRecord(activeCaseRecord)
         : defaultPageForSource(source))
     : 'visual';
 
@@ -369,11 +382,8 @@ export default function App() {
     [textContent],
   );
   const textVisualResult = useMemo(
-    () =>
-      source === 'text' && activePage === 'visual'
-        ? parseMastToVisual(textContent)
-        : null,
-    [source, activePage, textContent],
+    () => (source === 'text' ? parseMastToVisual(textContent) : null),
+    [source, textContent],
   );
   const textVisualValidation = useMemo(
     () =>
@@ -382,6 +392,36 @@ export default function App() {
         : null,
     [textVisualResult],
   );
+  const simpleProjection = useMemo(() => {
+    if (source === 'text') {
+      if (!textVisualResult?.parsed) {
+        return {
+          eligible: false,
+          reasons: ['The text model could not be parsed as MAST text.'],
+          tasks: [],
+          resources: [],
+        };
+      }
+      if (textVisualResult.unsupported.length > 0) {
+        return {
+          eligible: false,
+          reasons: [
+            'The text contains constructs not supported by the simple editor.',
+          ],
+          tasks: [],
+          resources: [],
+        };
+      }
+      return projectSimpleTasks(textVisualResult.model);
+    }
+    return projectSimpleTasks(visualModel);
+  }, [source, visualModel, textVisualResult]);
+  const simpleEditorModel =
+    source === 'visual'
+      ? visualModel
+      : textVisualResult?.parsed
+        ? textVisualResult.model
+        : null;
   const parsedTextViewable =
     textVisualResult?.parsed === true &&
     (textVisualResult.model.processors.length > 0 ||
@@ -391,6 +431,13 @@ export default function App() {
       textVisualResult.model.operations.length > 0 ||
       textVisualResult.model.transactions.length > 0);
   const showVisualEditor = source === 'visual' || parsedTextViewable;
+
+  useEffect(() => {
+    if (!activeCaseId || activePage !== 'simple' || simpleProjection.eligible) {
+      return;
+    }
+    setCasePages((previous) => ({ ...previous, [activeCaseId]: 'visual' }));
+  }, [activeCaseId, activePage, simpleProjection.eligible]);
 
   const canRun = activeCaseId
     ? source === 'visual'
@@ -689,12 +736,7 @@ export default function App() {
         const nextPage =
           pageOverride ??
           previous[system.id] ??
-          defaultPageForRecord(
-            system,
-            draft && draft.baseRevision === system.revision
-              ? draft.source
-              : system.source,
-          );
+          defaultPageForRecord(system);
         return { ...previous, [system.id]: nextPage };
       });
       setSidebarOpen(false);
@@ -704,9 +746,7 @@ export default function App() {
 
   const openCaseRecord = useCallback(
     (caseRecord: SavedSystemRecord, pageOverride?: EditorPage) => {
-      const resolvedPage =
-        pageOverride ??
-        (caseRecord.origin?.startsWith('builtin:') ? 'visual' : undefined);
+      const resolvedPage = pageOverride ?? defaultPageForRecord(caseRecord);
       if (!openCaseIds.includes(caseRecord.id)) {
         setOpenCaseIds((previous) =>
           previous.includes(caseRecord.id) ? previous : [...previous, caseRecord.id],
@@ -1184,7 +1224,7 @@ export default function App() {
               loadCaseState(freshActive);
               setCasePages((previous) => ({
                 ...previous,
-                [activeId]: defaultPageForRecord(freshActive, freshActive.source),
+                [activeId]: defaultPageForRecord(freshActive),
               }));
             }
           }
@@ -1300,12 +1340,7 @@ export default function App() {
           const draft = draftsRef.current[system.id];
           const page =
             initialDraft?.casePages?.[system.id] ??
-            defaultPageForRecord(
-              system,
-              draft && draft.baseRevision === system.revision
-                ? draft.source
-                : system.source,
-            );
+            defaultPageForRecord(system);
           loadCaseState(system, draft);
           activeCaseIdRef.current = system.id;
           setActiveCaseId(system.id);
@@ -2462,10 +2497,43 @@ export default function App() {
   const editorTabs = openCaseIds
     .map((id) => cases.find((item) => item.id === id))
     .filter((item): item is SavedSystemRecord => Boolean(item));
+  const simpleDisabledReason = simpleProjection.eligible
+    ? undefined
+    : [
+        'Simple editor unavailable for this system:',
+        ...Array.from(new Set(simpleProjection.reasons)).map(
+          (reason) => `• ${reason}`,
+        ),
+      ].join('\n');
   const pageTabs = [
-    { id: 'visual' as const, label: 'Visual', icon: <Icon name="sliders" size={14} />, testId: 'page-tab-visual' },
-    { id: 'text' as const, label: 'Text', icon: <Icon name="code" size={14} />, testId: 'page-tab-text' },
-    { id: 'analysis' as const, label: 'Analysis', icon: <Icon name="play" size={14} />, testId: 'page-tab-analysis' },
+    {
+      id: 'visual' as const,
+      label: 'Visual editor',
+      icon: <Icon name="diagram" size={14} />,
+      testId: 'page-tab-visual',
+    },
+    {
+      id: 'simple' as const,
+      label: 'Simple editor',
+      icon: <Icon name="clock" size={14} />,
+      testId: 'page-tab-simple',
+      disabled: !simpleProjection.eligible,
+      title: simpleDisabledReason,
+    },
+    {
+      id: 'text' as const,
+      label: 'Text editor',
+      icon: <Icon name="code" size={14} />,
+      testId: 'page-tab-text',
+    },
+    {
+      id: 'analysis' as const,
+      label: 'Analysis',
+      icon: <Icon name="play" size={14} />,
+      testId: 'page-tab-analysis',
+      className: 'case-page-tab-analysis',
+      separatorBefore: true,
+    },
   ];
 
   return (
@@ -2841,6 +2909,71 @@ export default function App() {
                                 ))}
                               </ul>
                             )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {activePage === 'simple' && (
+                    <div
+                      id="case-page-panel-simple"
+                      role="tabpanel"
+                      aria-labelledby="case-page-tab-simple"
+                      className="case-page-panel"
+                    >
+                      {simpleEditorModel && simpleProjection.eligible ? (
+                        <SimpleTasksEditor
+                          model={simpleEditorModel}
+                          projection={simpleProjection}
+                          validation={
+                            source === 'visual'
+                              ? validation
+                              : textVisualValidation ?? {
+                                  valid: true,
+                                  errors: [],
+                                  warnings: [],
+                                  utilization: 0,
+                                }
+                          }
+                          dirty={hasUnsavedChanges}
+                          saving={saveState === 'saving'}
+                          onChange={handleVisualChange}
+                          onSave={() => void handleSaveVisual()}
+                          onDiscard={handleDiscardChanges}
+                          onCopy={async () => {
+                            const content = source === 'visual' ? previewText : textContent;
+                            const ok = await copyToClipboard(content);
+                            addLog(
+                              ok
+                                ? source === 'visual'
+                                  ? 'Copied generated MAST model to clipboard.'
+                                  : 'Copied model text to clipboard.'
+                                : 'Could not copy to clipboard.',
+                              ok ? 'info' : 'error',
+                              activeCaseId,
+                              systemName,
+                            );
+                          }}
+                          onDownload={() =>
+                            handleDownloadCase(
+                              undefined,
+                              source === 'visual' ? previewText : textContent,
+                            )
+                          }
+                        />
+                      ) : (
+                        <div className="visual-unavailable" data-testid="simple-unavailable-panel">
+                          <div className="alert alert-info" role="status">
+                            <Icon name="info" size={18} />
+                            <div>
+                              <p className="alert-title">
+                                Simple editor is not available for this system
+                              </p>
+                              <p className="alert-text">
+                                {simpleProjection.reasons.join(' ')}
+                              </p>
+                            </div>
                           </div>
                         </div>
                       )}

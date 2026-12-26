@@ -1,4 +1,4 @@
-export type EditorPage = 'visual' | 'text' | 'analysis';
+export type EditorPage = 'visual' | 'simple' | 'text' | 'analysis';
 export type BottomTab = 'problems' | 'log' | 'history';
 
 export interface ProblemNavigation {

@@ -114,7 +114,7 @@ export interface DraftState {
   drafts: Record<string, SystemDraft>;
   /** Eclipse-style workbench UI state (optional for legacy drafts). */
   openCaseIds?: string[];
-  casePages?: Record<string, 'visual' | 'text' | 'analysis'>;
+  casePages?: Record<string, 'visual' | 'simple' | 'text' | 'analysis'>;
   bottomPanelTab?: 'problems' | 'log' | 'history';
   bottomPanelOpen?: boolean;
 }

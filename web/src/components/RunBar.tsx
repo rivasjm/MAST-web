@@ -350,7 +350,22 @@ export function RunBar({
         <div className="inspector-actions">
           <button
             type="button"
-            className="btn btn-primary btn-small btn-run"
+            className="btn btn-secondary btn-small"
+            onClick={onValidate}
+            disabled={busy || !canRun}
+            title={
+              canRun
+                ? 'Validate model syntax with parse (does not create a snapshot)'
+                : disabledReason
+            }
+            data-testid="validate-button"
+          >
+            <Icon name="shieldCheck" size={15} />
+            Validate
+          </button>
+          <button
+            type="button"
+            className="btn btn-success btn-small btn-run"
             onClick={onRun}
             disabled={busy || !canRun}
             title={canRun ? undefined : disabledReason}
@@ -363,34 +378,17 @@ export function RunBar({
             />
             {running ? 'Running…' : 'Run analysis'}
           </button>
-          <div className="inspector-secondary-actions">
+          {running && (
             <button
               type="button"
-              className="btn btn-secondary btn-small"
-              onClick={onValidate}
-              disabled={busy || !canRun}
-              title={
-                canRun
-                  ? 'Validate model syntax with parse (does not create a snapshot)'
-                  : disabledReason
-              }
-              data-testid="validate-button"
+              className="btn btn-danger btn-small"
+              onClick={onCancel}
+              data-testid="cancel-button"
             >
-              <Icon name="shieldCheck" size={15} />
-              Validate
+              <Icon name="ban" size={14} />
+              Cancel
             </button>
-            {running && (
-              <button
-                type="button"
-                className="btn btn-danger btn-small"
-                onClick={onCancel}
-                data-testid="cancel-button"
-              >
-                <Icon name="ban" size={14} />
-                Cancel
-              </button>
-            )}
-          </div>
+          )}
         </div>
       </footer>
     </section>
