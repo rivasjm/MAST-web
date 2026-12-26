@@ -1178,6 +1178,17 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     await waitForSeededCases(page);
     await expect(page.getByTestId('app-footer')).toHaveCount(0);
     await expect(page.locator('.app-footer')).toHaveCount(0);
+    // Header brand: sundial-mast emblem + MAST followed tight by italic
+    // lowercase amber "web" (no hyphen, no gap).
+    await expect(page.locator('.brand-mark svg ellipse')).toHaveAttribute(
+      'fill',
+      '#35B255',
+    );
+    await expect(page.locator('.brand-mark svg path')).toHaveCount(2);
+    await expect(page.locator('.brand-text h1')).toHaveText('MASTweb');
+    const brandWeb = page.locator('.brand-text h1 .brand-web');
+    await expect(brandWeb).toHaveCSS('font-style', 'italic');
+    await expect(brandWeb).toHaveCSS('color', 'rgb(251, 191, 36)');
     const chip = page.getByTestId('engine-chip');
     await expect(chip).toHaveAttribute('aria-haspopup', 'dialog');
     await chip.click();

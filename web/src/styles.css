@@ -272,15 +272,22 @@ p {
 }
 
 .brand-text h1 {
+  display: inline-flex;
+  align-items: baseline;
   margin: 0;
   font-size: 20px;
   font-weight: 800;
   letter-spacing: -0.02em;
   line-height: 1.1;
+  white-space: nowrap;
 }
 
-.brand-text h1 span {
+.brand-text h1 .brand-web {
+  margin-left: 0;
+  padding-left: 0;
   color: #fbbf24;
+  font-style: italic;
+  letter-spacing: -0.01em;
 }
 
 .brand-text p {
@@ -3368,7 +3375,7 @@ code {
 .brand-mark svg {
   width: 30px;
   height: 30px;
-  border-radius: 5px;
+  border-radius: 0;
 }
 
 .brand-mark {
@@ -3376,12 +3383,13 @@ code {
 }
 
 .brand-text h1 {
-  font-size: 17px;
+  font-size: 20px;
   letter-spacing: 0.01em;
 }
 
-.brand-text h1 span {
-  color: #8fc1ed;
+.brand-text h1 .brand-web {
+  color: #fbbf24;
+  font-style: italic;
 }
 
 .brand-text p {
@@ -5915,12 +5923,12 @@ select:disabled {
 }
 
 .workbench-header .brand-mark svg {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
 }
 
 .workbench-header .brand-text h1 {
-  font-size: 15px;
+  font-size: 19px;
 }
 
 .cases-toggle {

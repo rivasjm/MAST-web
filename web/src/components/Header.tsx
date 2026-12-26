@@ -30,35 +30,13 @@ export function Header({
         <div className="brand">
           <div className="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 64 64" width="28" height="28">
-              <defs>
-                <linearGradient id="brand-bg" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0" stopColor="#0f172a" />
-                  <stop offset="1" stopColor="#115e59" />
-                </linearGradient>
-              </defs>
-              <rect width="64" height="64" rx="12" fill="url(#brand-bg)" />
-              <path
-                d="M14 44V20l9 14 9-14v24"
-                fill="none"
-                stroke="#f8fafc"
-                strokeWidth="5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <path
-                d="M36 36h4l3-10 4 20 3-10h4"
-                fill="none"
-                stroke="#fbbf24"
-                strokeWidth="4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
+              <ellipse cx="32" cy="48" rx="30" ry="14" fill="#35B255" />
+              <path d="M16 48L30 43L53 54L48 59Z" fill="#0F4A26" />
+              <path d="M20 2H26L30 48Q23 51 16 48Z" fill="#E2553A" />
             </svg>
           </div>
           <div className="brand-text">
-            <h1>
-              MAST<span>-web</span>
-            </h1>
+            <h1>MAST<span className="brand-web">web</span></h1>
           </div>
         </div>
 
