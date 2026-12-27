@@ -209,6 +209,8 @@ export function getTechniqueLabel(id: string): string {
 export interface RunOptionsState {
   verbose: boolean;
   slacks: boolean;
+  /** Operation name for mast_analysis -os, or empty when disabled. */
+  operationSlack?: string;
   ceilings: boolean;
   assign: boolean;
   technique: string;
@@ -226,6 +228,10 @@ export function buildToolOptions(tool: string, options: RunOptionsState): string
   // has ceilings unchecked.
   if (options.ceilings || options.assign) args.push('-c');
   if (options.slacks) args.push('-s');
+  // MAST lowercases identifiers internally and -os does a case-sensitive
+  // lookup against the analysis model, so pass the operation name lowercased.
+  const operationSlack = options.operationSlack?.trim().toLowerCase();
+  if (operationSlack) args.push('-os', operationSlack);
   if (options.assign) {
     args.push('-p');
     if (options.technique && options.technique !== 'default') {
@@ -241,6 +247,7 @@ export function optionsFromArgs(args: string[]): RunOptionsState {
   const options: RunOptionsState = {
     verbose: false,
     slacks: false,
+    operationSlack: '',
     ceilings: false,
     assign: false,
     technique: 'default',
@@ -250,7 +257,12 @@ export function optionsFromArgs(args: string[]): RunOptionsState {
     if (arg === '-v' || arg === '-verbose') options.verbose = true;
     else if (arg === '-c' || arg === '-ceilings') options.ceilings = true;
     else if (arg === '-s' || arg === '-slack') options.slacks = true;
-    else if (arg === '-p' || arg === '-sched_parameters') options.assign = true;
+    else if (arg === '-os' || arg === '-operation_slack') {
+      if (i + 1 < args.length) {
+        options.operationSlack = args[i + 1].trim();
+        i += 1;
+      }
+    } else if (arg === '-p' || arg === '-sched_parameters') options.assign = true;
     else if ((arg === '-t' || arg === '-technique') && i + 1 < args.length) {
       options.technique = args[i + 1];
       i += 1;
@@ -289,6 +301,12 @@ export function formatOptions(options: string[]): string {
       labels.push(getTechniqueLabel(options[i + 1]));
       i += 1;
     } else if (
+      (option === '-os' || option === '-operation_slack') &&
+      i + 1 < options.length
+    ) {
+      labels.push(`operation slack: ${options[i + 1]}`);
+      i += 1;
+    } else if (
       (option === '-d' ||
         option === '-description' ||
         option === '-a' ||
@@ -319,6 +337,9 @@ export function summarizeRunConfig(options: RunOptionsState): string {
       : 'Assignment: Off',
     options.slacks ? 'Slack: On' : 'Slack: Off',
   ];
+  if (options.operationSlack?.trim()) {
+    parts.push(`Operation slack: ${options.operationSlack.trim()}`);
+  }
   if (options.ceilings || options.assign) parts.push('Ceilings: On');
   if (options.verbose) parts.push('Verbose');
   return parts.join(' · ');

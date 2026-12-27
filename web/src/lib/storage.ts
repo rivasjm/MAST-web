@@ -133,6 +133,7 @@ const VALIDATIONS_STORE = 'validations';
 export const DEFAULT_OPTIONS: RunOptionsState = {
   verbose: false,
   slacks: false,
+  operationSlack: '',
   ceilings: false,
   assign: false,
   technique: 'default',
@@ -336,6 +337,10 @@ function normalizeOptions(raw: unknown): RunOptionsState {
   return {
     verbose: value.verbose === true,
     slacks: value.slacks === true,
+    operationSlack:
+      typeof value.operationSlack === 'string'
+        ? value.operationSlack.trim()
+        : '',
     ceilings: value.ceilings === true,
     assign: value.assign === true,
     technique:

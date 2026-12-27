@@ -11,17 +11,14 @@ import {
   extractRestrictionId,
   formatDateTime,
   formatDuration,
-  formatTimeValue,
   isUnboundedValue,
   parseAssignedModel,
   parseModelServers,
   parsePercent,
   type AssignedParameter,
-  type ParameterChange,
   type ParameterDiffRow,
   type ParameterField,
   type ParsedRun,
-  type ResponseTime,
   type ResultItem,
   type StatusTone,
 } from '../lib/mastOutput';
@@ -127,30 +124,6 @@ export function resultVerdict(run: RunView, parsed: ParsedRun): ResultVerdict {
   };
 }
 
-function ValueList({ values }: { values: ResponseTime[] }) {
-  if (values.length === 0) return <span className="muted">—</span>;
-  return (
-    <>
-      {values.map((item, index) => (
-        <span
-          key={`${item.event}-${index}`}
-          className="value-item"
-          title={`${item.event}: ${item.value}`}
-        >
-          {index > 0 && <span className="value-sep">, </span>}
-          {isUnboundedValue(item.value) ? (
-            <span className="unbounded" title={`Unbounded (${item.value})`}>
-              ∞
-            </span>
-          ) : (
-            <span>{formatTimeValue(item.value)}</span>
-          )}
-        </span>
-      ))}
-    </>
-  );
-}
-
 function extraItems(items: ResultItem[]): string {
   return items
     .map((item) =>
@@ -246,36 +219,6 @@ function rawOutputText(run: RunView): string {
   return parts.join('\n') || '(no output)';
 }
 
-function ParameterCell({
-  param,
-  changes,
-}: {
-  param: AssignedParameter | undefined;
-  changes: ParameterChange[];
-}) {
-  if (!param) return <span className="muted">—</span>;
-  const changed = (field: string) => changes.some((item) => item.field === field);
-  const hasPriority = param.priority !== undefined;
-  const hasDeadline = param.deadline !== undefined;
-  if (!hasPriority && !hasDeadline) {
-    return <span className="muted">—</span>;
-  }
-  return (
-    <span className="param-cell">
-      {hasPriority && (
-        <span className={changed('priority') ? 'diff-changed' : undefined}>
-          Priority {param.priority}
-        </span>
-      )}
-      {hasDeadline && (
-        <span className={changed('deadline') ? 'diff-changed' : undefined}>
-          Deadline {param.deadline}
-        </span>
-      )}
-    </span>
-  );
-}
-
 function ResponseDeadlineBar({
   responseNumeric,
   deadlineNumeric,
@@ -316,54 +259,18 @@ function displayValue(value: string | undefined): string {
   return value;
 }
 
+function numericTimeValue(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const numeric = Number(value.replace(',', '.'));
+  return Number.isFinite(numeric) ? numeric : undefined;
+}
+
 const PARAMETER_FIELD_LABELS: Record<ParameterField, string> = {
   policy: 'Policy',
   priority: 'Priority',
   deadline: 'Deadline',
   preassigned: 'Preassigned',
 };
-
-type SortKey =
-  | 'flow'
-  | 'event'
-  | 'task'
-  | 'operation'
-  | 'server'
-  | 'execution'
-  | 'period'
-  | 'deadline'
-  | 'response'
-  | 'slack'
-  | 'utilization';
-
-function sortValue(row: TaskRow, key: SortKey): string | number {
-  switch (key) {
-    case 'flow':
-      return row.flow;
-    case 'event':
-      return row.event;
-    case 'task':
-      return row.taskName ?? (row.resolved ? '' : 'not resolved');
-    case 'operation':
-      return row.operation ?? '';
-    case 'server':
-      return row.server ?? '';
-    case 'execution':
-      return Number(row.execution ?? Number.POSITIVE_INFINITY);
-    case 'period':
-      return Number(row.period ?? Number.POSITIVE_INFINITY);
-    case 'deadline':
-      return Number(row.deadline ?? Number.POSITIVE_INFINITY);
-    case 'response':
-      return row.worstUnbounded
-        ? Number.POSITIVE_INFINITY
-        : (row.responseNumeric ?? Number.NaN);
-    case 'slack':
-      return parsePercent(row.slack) ?? Number.NaN;
-    case 'utilization':
-      return row.utilizationPercent ?? Number.NaN;
-  }
-}
 
 function runFlagLabels(options: string[]): string[] {
   const labels: string[] = [];
@@ -430,232 +337,350 @@ interface AssignmentContext {
   diffByServer: Map<string, ParameterDiffRow>;
 }
 
-function TaskTable({
-  rows,
-  showFlow,
-  testId,
-  sortable = false,
+function serverParamKey(name: string | undefined): string {
+  return (name ?? '').trim().toLowerCase();
+}
+
+interface OperationSlackContext {
+  target: string;
+  byOperation: Map<string, string>;
+}
+
+function operationSlackValue(
+  operation: string | undefined,
+  context?: OperationSlackContext,
+): string | undefined {
+  if (!context || !operation) return undefined;
+  const key = operation.trim().toLowerCase();
+  if (key !== context.target) return undefined;
+  return context.byOperation.get(key);
+}
+
+function AssignmentChangeCell({
+  row,
   assignment,
+}: {
+  row: TaskRow;
+  assignment?: AssignmentContext;
+}) {
+  if (/^(yes|true)$/i.test((row.preassigned ?? '').trim())) {
+    return (
+      <span title={`Preassigned => ${row.preassigned}`}>Preassigned</span>
+    );
+  }
+  if (assignment && assignment.hasAssignedModel && row.server) {
+    const diffRow = assignment.diffByServer.get(serverParamKey(row.server));
+    const changes = (diffRow?.changes ?? []).filter(
+      (change) => change.field === 'priority' || change.field === 'deadline',
+    );
+    if (changes.length > 0) {
+      return (
+        <span className="assignment-change-cell">
+          {changes.map((change) => (
+            <span key={change.field} className="assignment-change-line">
+              {PARAMETER_FIELD_LABELS[change.field]} {change.before} →{' '}
+              <span className="diff-changed">{change.after}</span>
+            </span>
+          ))}
+        </span>
+      );
+    }
+  }
+  return <span className="muted">—</span>;
+}
+
+function TaskResultsTable({
+  rows,
+  assignment,
+  operationSlack,
+  testId,
+  showTransactionInPopup = false,
   onOpenVisual,
 }: {
   rows: TaskRow[];
-  showFlow: boolean;
-  testId?: string;
-  sortable?: boolean;
   assignment?: AssignmentContext;
+  operationSlack?: OperationSlackContext;
+  testId?: string;
+  showTransactionInPopup?: boolean;
   onOpenVisual?: (target: VisualFocusTarget) => void;
 }) {
-  const [sortKey, setSortKey] = useState<SortKey>('flow');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
-
-  const sorted = useMemo(() => {
-    if (!sortable) return rows;
-    const copy = [...rows];
-    copy.sort((a, b) => {
-      const va = sortValue(a, sortKey);
-      const vb = sortValue(b, sortKey);
-      let comparison = 0;
-      if (typeof va === 'number' && typeof vb === 'number') {
-        const na = Number.isNaN(va) ? Number.POSITIVE_INFINITY : va;
-        const nb = Number.isNaN(vb) ? Number.POSITIVE_INFINITY : vb;
-        comparison = na - nb;
-      } else {
-        comparison = String(va).localeCompare(String(vb));
+  const [detailPopup, setDetailPopup] = useState<{
+    row: TaskRow;
+    x: number;
+    y: number;
+  } | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!detailPopup) return;
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setDetailPopup(null);
+    };
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        popoverRef.current &&
+        !popoverRef.current.contains(event.target as Node)
+      ) {
+        setDetailPopup(null);
       }
-      if (comparison === 0) comparison = a.event.localeCompare(b.event);
-      return sortDir === 'asc' ? comparison : -comparison;
-    });
-    return copy;
-  }, [rows, sortable, sortKey, sortDir]);
-
-  const toggleSort = (key: SortKey) => {
-    if (sortKey === key) setSortDir((dir) => (dir === 'asc' ? 'desc' : 'asc'));
-    else {
-      setSortKey(key);
-      setSortDir('asc');
-    }
-  };
-
-  const sortHeader = (key: SortKey, label: string, visible = true) => {
-    if (!visible) return null;
-    return (
-      <th key={key}>
-        {sortable ? (
-          <button
-            type="button"
-            className="sort-button"
-            onClick={() => toggleSort(key)}
-            data-testid={`sort-${key}`}
-          >
-            {label}
-            {sortKey === key && (
-              <span aria-hidden="true">{sortDir === 'asc' ? ' ▲' : ' ▼'}</span>
-            )}
-          </button>
-        ) : (
-          label
-        )}
-      </th>
-    );
-  };
-
+    };
+    const handleScroll = () => setDetailPopup(null);
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('scroll', handleScroll, true);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('scroll', handleScroll, true);
+    };
+  }, [detailPopup]);
   if (rows.length === 0) {
-    return <div className="inline-empty">No tasks to show.</div>;
+    return <div className="inline-empty">No event results to show.</div>;
   }
-
   return (
-    <div className="table-scroll analysis-table-scroll">
-      <table className="data-table task-table analysis-table stacked-mobile" data-testid={testId}>
-        <thead>
-          <tr>
-            {sortHeader('task', 'Task')}
-            {sortHeader('flow', 'Flow', showFlow)}
-            {sortHeader('event', 'Event')}
-            {sortHeader('operation', 'Operation')}
-            {sortHeader('server', 'Server')}
-            <th>Policy</th>
-            {sortHeader('execution', 'C')}
-            {sortHeader('period', 'T')}
-            {sortHeader('deadline', 'D')}
-            <th>Priority / deadline</th>
-            {assignment && <th>Before</th>}
-            {assignment && <th>After</th>}
-            {sortHeader('response', 'Response')}
-            {sortHeader('slack', 'Slack')}
-            {sortHeader('utilization', 'Util.')}
-            <th>Response / deadline</th>
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((row, index) => {
-            const missingLabel = row.unresolvedReason ?? 'Not resolved in the model structure';
-            const serverName = row.server;
-            const diffRow = serverName
-              ? assignment?.diffByServer.get(serverName)
-              : undefined;
-            const changes = diffRow?.changes ?? [];
-            return (
-              <tr
-                key={`${row.flow}-${row.event}-${index}`}
-                className={row.resolved ? undefined : 'unresolved-row'}
-                data-testid={
-                  row.resolved ? `task-row-${row.flow}-${row.event}` : 'task-unresolved-row'
-                }
-                data-server={row.server}
-                title={row.resolved ? undefined : missingLabel}
-              >
-                <td data-label="Task">
-                  {row.resolved ? (
-                    <span className="result-name-label">
-                      {row.taskName ?? row.transactionName ?? '—'}
-                    </span>
-                  ) : (
-                    <span className="badge badge-small tone-warning" title={missingLabel}>
-                      Not resolved
-                    </span>
-                  )}
-                </td>
-                {showFlow && (
-                  <td data-label="Flow" className="mono">
-                    <EntityLink
-                      name={row.flow}
-                      kind="transaction"
-                      onOpenVisual={onOpenVisual}
-                    />
+    <>
+      <div className="table-scroll analysis-table-scroll">
+        <table
+          className="data-table task-table analysis-table transaction-events-table stacked-mobile"
+          data-testid={testId}
+        >
+          <thead>
+            <tr>
+              <th>Task</th>
+              <th>Policy</th>
+              <th>C</th>
+              <th>T</th>
+              <th>Sched Param</th>
+              <th>New assignment</th>
+              <th>BCRT</th>
+              <th>Jitter</th>
+              <th>WCRT</th>
+              <th>Deadline</th>
+              <th>Response / deadline</th>
+              {operationSlack && <th title="Operation slack (-os)">Slack</th>}
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => {
+              const deadlineNumeric = numericTimeValue(row.eventDeadline);
+              const operationSlackItem = operationSlackValue(
+                row.operation,
+                operationSlack,
+              );
+              return (
+                <tr
+                  key={`${row.event}-${index}`}
+                  data-event={row.event}
+                  data-testid={`transaction-event-row-${index}`}
+                >
+                  <td data-label="Task">
+                    {row.resolved && row.taskName ? (
+                      <button
+                        type="button"
+                        className="task-cell-button result-name-label"
+                        onClick={(event) =>
+                          setDetailPopup({
+                            row,
+                            x: event.clientX,
+                            y: event.clientY,
+                          })
+                        }
+                        title="Show event, operation and server"
+                        data-testid={`transaction-task-button-${index}`}
+                      >
+                        {row.taskName}
+                      </button>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
                   </td>
-                )}
-                <td data-label="Event" className="mono">
-                  <EntityLink
-                    name={row.event}
-                    kind="event"
-                    onOpenVisual={onOpenVisual}
-                    transactionName={row.flow}
-                  />
-                </td>
-                <td data-label="Operation" className="mono">
-                  <EntityLink
-                    name={row.operation}
-                    kind="operation"
-                    onOpenVisual={onOpenVisual}
-                  />
-                </td>
-                <td data-label="Server" className="mono">
-                  <EntityLink
-                    name={row.server}
-                    kind="server"
-                    onOpenVisual={onOpenVisual}
-                  />
-                </td>
-                <td data-label="Policy" className="small">
-                  {row.policy ?? <span className="muted">—</span>}
-                  {row.preassigned && (
-                    <span className="chip chip-soft">Preassigned {row.preassigned}</span>
-                  )}
-                </td>
-                <td data-label="C" className="num">
-                  {displayValue(row.execution)}
-                </td>
-                <td data-label="T" className="num">
-                  {displayValue(row.period)}
-                </td>
-                <td data-label="D" className="num">
-                  {displayValue(row.deadline)}
-                </td>
-                <td data-label="Priority / deadline" className="num">
-                  {row.priority !== undefined
-                    ? `Priority ${row.priority}`
-                    : row.deadline !== undefined
-                      ? `Deadline ${row.deadline}`
-                      : '—'}
-                </td>
-                {assignment && (
-                  <td data-label="Before" className="small assignment-cell">
-                    <ParameterCell
-                      param={serverName ? assignment.beforeByName.get(serverName) : undefined}
-                      changes={changes}
-                    />
+                  <td data-label="Policy" className="small">
+                    {row.policy ?? <span className="muted">—</span>}
                   </td>
-                )}
-                {assignment && (
-                  <td data-label="After" className="small assignment-cell">
-                    <ParameterCell
-                      param={
-                        serverName && assignment.hasAssignedModel
-                          ? assignment.assignedByName.get(serverName)
-                          : undefined
-                      }
-                      changes={changes}
-                    />
+                  <td data-label="C" className="num">
+                    {displayValue(row.execution)}
                   </td>
-                )}
-                <td data-label="Response" className="num">
-                  {row.worstUnbounded ? (
-                    <span className="unbounded" title="Unbounded response time">∞</span>
-                  ) : (
-                    displayValue(row.worstResponse)
+                  <td data-label="T" className="num">
+                    {displayValue(row.period)}
+                  </td>
+                  <td data-label="Sched Param" className="num">
+                    {row.priority !== undefined
+                      ? `Priority ${row.priority}`
+                      : row.deadline !== undefined
+                        ? `Deadline ${row.deadline}`
+                        : '—'}
+                  </td>
+                  <td
+                    data-label="New assignment"
+                    className="small assignment-cell"
+                  >
+                    <AssignmentChangeCell row={row} assignment={assignment} />
+                  </td>
+                  <td
+                    data-label="BCRT"
+                    className="num"
+                    title="Best-case response time"
+                  >
+                    {displayValue(row.bestResponse)}
+                  </td>
+                  <td data-label="Jitter" className="num" title="Jitter">
+                    {displayValue(row.jitter)}
+                  </td>
+                  <td
+                    data-label="WCRT"
+                    className="num"
+                    title="Worst-case response time"
+                  >
+                    {row.worstUnbounded ? (
+                      <span className="unbounded" title="Unbounded response time">
+                        ∞
+                      </span>
+                    ) : (
+                      displayValue(row.worstResponse)
+                    )}
+                  </td>
+                  <td data-label="Deadline" className="num">
+                    {row.eventDeadline !== undefined ? (
+                      displayValue(row.eventDeadline)
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                  </td>
+                  <td data-label="Response / deadline">
+                    {row.eventDeadline !== undefined ? (
+                      <ResponseDeadlineBar
+                        responseNumeric={row.responseNumeric}
+                        deadlineNumeric={deadlineNumeric}
+                        unbounded={row.worstUnbounded}
+                      />
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                  </td>
+                  {operationSlack && (
+                    <td data-label="Slack" className="num">
+                      {operationSlackItem ? (
+                        <SlackChip value={operationSlackItem} />
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </td>
                   )}
-                </td>
-                <td data-label="Slack" className="num">
-                  <SlackChip value={row.slack} />
-                </td>
-                <td data-label="Utilization" className="num">
-                  {row.utilizationPercent !== undefined
-                    ? `${row.utilizationPercent.toFixed(2)}%`
-                    : '—'}
-                </td>
-                <td data-label="Response / deadline">
-                  <ResponseDeadlineBar
-                    responseNumeric={row.responseNumeric}
-                    deadlineNumeric={row.deadlineNumeric}
-                    unbounded={row.worstUnbounded}
+                  <td data-label="Status">
+                    {row.eventDeadline !== undefined ? (
+                      <span
+                        className={`chip ${
+                          row.eventDeadlineMet ? 'chip-success' : 'chip-danger'
+                        }`}
+                      >
+                        {row.eventDeadlineMet
+                          ? 'Schedulable'
+                          : 'Not schedulable'}
+                      </span>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {detailPopup && (
+        <div
+          ref={popoverRef}
+          className="task-detail-popover"
+          role="dialog"
+          aria-label={`Task ${detailPopup.row.taskName ?? ''}`}
+          data-testid="task-details-popup"
+          style={{
+            left: `${Math.max(
+              8,
+              Math.min(
+                detailPopup.x + 12,
+                (typeof window !== 'undefined' ? window.innerWidth : 1024) - 372,
+              ),
+            )}px`,
+            top: `${Math.max(
+              8,
+              Math.min(
+                detailPopup.y + 12,
+                (typeof window !== 'undefined' ? window.innerHeight : 768) - 190,
+              ),
+            )}px`,
+          }}
+          onClick={(event) => {
+            if ((event.target as Element).closest('.entity-link')) {
+              setDetailPopup(null);
+            }
+          }}
+        >
+          <div className="task-detail-popover-head">
+            <div>
+              <p className="eyebrow">Task details</p>
+              <strong>{detailPopup.row.taskName ?? 'Task'}</strong>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon btn-small"
+              onClick={() => setDetailPopup(null)}
+              aria-label="Close task details"
+              data-testid="task-details-close"
+            >
+              <Icon name="x" size={13} />
+            </button>
+          </div>
+          <dl className="task-detail-list">
+            {showTransactionInPopup && (
+              <div>
+                <dt>Transaction</dt>
+                <dd>
+                  <EntityLink
+                    name={
+                      detailPopup.row.transactionName ?? detailPopup.row.flow
+                    }
+                    kind="transaction"
+                    onOpenVisual={onOpenVisual}
                   />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt>Event</dt>
+              <dd>
+                <EntityLink
+                  name={detailPopup.row.event}
+                  kind="event"
+                  onOpenVisual={onOpenVisual}
+                  transactionName={detailPopup.row.flow}
+                />
+              </dd>
+            </div>
+            <div>
+              <dt>Operation</dt>
+              <dd>
+                <EntityLink
+                  name={detailPopup.row.operation}
+                  kind="operation"
+                  onOpenVisual={onOpenVisual}
+                />
+              </dd>
+            </div>
+            <div>
+              <dt>Server</dt>
+              <dd>
+                <EntityLink
+                  name={detailPopup.row.server}
+                  kind="server"
+                  onOpenVisual={onOpenVisual}
+                />
+              </dd>
+            </div>
+          </dl>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -719,6 +744,13 @@ export function ResultsTabs({
     () => buildTaskRows(parsed, run.modelContent, assignedModel),
     [parsed, run.modelContent, assignedModel],
   );
+  const transactionEventRows = useMemo(
+    () =>
+      buildTaskRows(parsed, run.modelContent, assignedModel, {
+        perInternalEvent: true,
+      }),
+    [parsed, run.modelContent, assignedModel],
+  );
   const modelStructure = useMemo(
     () => parseModelStructure(run.modelContent),
     [run.modelContent],
@@ -779,9 +811,15 @@ export function ResultsTabs({
     () => ({
       requested: assignmentRequested,
       hasAssignedModel: Boolean(assignedModel),
-      beforeByName: new Map(beforeParams.map((item) => [item.name, item])),
-      assignedByName: new Map(assignedParams.map((item) => [item.name, item])),
-      diffByServer: new Map(diff.rows.map((row) => [row.server, row])),
+      beforeByName: new Map(
+        beforeParams.map((item) => [serverParamKey(item.name), item]),
+      ),
+      assignedByName: new Map(
+        assignedParams.map((item) => [serverParamKey(item.name), item]),
+      ),
+      diffByServer: new Map(
+        diff.rows.map((row) => [serverParamKey(row.server), row]),
+      ),
     }),
     [
       assignmentRequested,
@@ -791,6 +829,24 @@ export function ResultsTabs({
       diff.rows,
     ],
   );
+
+  const operationSlackTarget = useMemo(() => {
+    const configured = run.runConfig?.options.operationSlack?.trim();
+    if (configured) return configured;
+    const index = run.options.findIndex(
+      (option) => option === '-os' || option === '-operation_slack',
+    );
+    return index >= 0 ? (run.options[index + 1] ?? '').trim() : '';
+  }, [run.runConfig?.options.operationSlack, run.options]);
+  const operationSlackContext = useMemo<OperationSlackContext | undefined>(() => {
+    if (!operationSlackTarget) return undefined;
+    const byOperation = new Map<string, string>();
+    for (const operation of parsed.operations ?? []) {
+      if (operation.slack === undefined) continue;
+      byOperation.set(operation.name.trim().toLowerCase(), operation.slack);
+    }
+    return { target: operationSlackTarget.toLowerCase(), byOperation };
+  }, [operationSlackTarget, parsed.operations]);
 
   const extraMessages = useMemo(() => {
     const errorMsg = parsed.errorMessage;
@@ -1357,7 +1413,9 @@ export function ResultsTabs({
                   </span>
                 </div>
                 {parsed.transactions.map((tx, index) => {
-                  const txRows = taskRows.filter((row) => row.flow === tx.name);
+                  const txRows = transactionEventRows.filter(
+                    (row) => row.flow === tx.name,
+                  );
                   const structureTx = modelStructure.transactions.find(
                     (item) => item.name.toLowerCase() === tx.name.toLowerCase(),
                   );
@@ -1474,87 +1532,13 @@ export function ResultsTabs({
                           id={`analysis-transaction-tasks-${index}`}
                           data-testid={`analysis-transaction-tasks-${index}`}
                         >
-                          <TaskTable
+                          <TaskResultsTable
                             rows={txRows}
-                            showFlow={false}
                             testId={`transaction-tasks-table-${index}`}
                             assignment={showAssignment ? assignmentContext : undefined}
+                            operationSlack={operationSlackContext}
                             onOpenVisual={onOpenVisual}
                           />
-                          {tx.timingResults.length > 0 && (
-                            <details className="details-box analysis-timing-details">
-                              <summary>
-                                <Icon name="list" size={14} />
-                                Transaction timing details ({tx.timingResults.length})
-                              </summary>
-                              <div className="table-scroll">
-                                <table
-                                  className="data-table analysis-table"
-                                  data-testid={`flow-timing-table-${index}`}
-                                >
-                                  <thead>
-                                    <tr>
-                                      <th>Event</th>
-                                      <th>Deadline</th>
-                                      <th>Worst response</th>
-                                      <th>Best response</th>
-                                      <th>Jitter</th>
-                                      <th>Blocking</th>
-                                      <th>Susp.</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {tx.timingResults.map((timing, timingIndex) => {
-                                      const timingDeadline =
-                                        structureTx?.deadlines.find(
-                                          (item) =>
-                                            item.internalEventName?.trim().toLowerCase() ===
-                                            timing.eventName.trim().toLowerCase(),
-                                        )?.deadline;
-                                      return (
-                                      <tr
-                                        key={`${tx.name}-${timing.eventName}-${timingIndex}`}
-                                      >
-                                        <td className="mono">
-                                          <EntityLink
-                                            name={timing.eventName}
-                                            kind="event"
-                                            onOpenVisual={onOpenVisual}
-                                            transactionName={tx.name}
-                                          />
-                                        </td>
-                                        <td className="num">
-                                          {displayValue(timingDeadline)}
-                                        </td>
-                                        <td className="num">
-                                          <ValueList
-                                            values={timing.worstResponseTimes}
-                                          />
-                                        </td>
-                                        <td className="num">
-                                          <ValueList
-                                            values={timing.bestResponseTimes}
-                                          />
-                                        </td>
-                                        <td className="num">
-                                          <ValueList values={timing.jitters} />
-                                        </td>
-                                        <td className="num">
-                                          {timing.worstBlockingTime !== undefined
-                                            ? formatTimeValue(timing.worstBlockingTime)
-                                            : '—'}
-                                        </td>
-                                        <td className="num">
-                                          {timing.numSuspensions ?? '—'}
-                                        </td>
-                                      </tr>
-                                      );
-                                    })}
-                                  </tbody>
-                                </table>
-                              </div>
-                            </details>
-                          )}
                         </div>
                       )}
                     </div>
@@ -1569,12 +1553,12 @@ export function ResultsTabs({
               Tasks
               <span className="count-pill">{taskRows.length}</span>
             </h3>
-            <TaskTable
+            <TaskResultsTable
               rows={taskRows}
-              showFlow
               testId="tasks-flat-table"
-              sortable
+              showTransactionInPopup
               assignment={showAssignment ? assignmentContext : undefined}
+              operationSlack={operationSlackContext}
               onOpenVisual={onOpenVisual}
             />
           </section>

@@ -445,6 +445,8 @@ export interface TaskRow {
   period?: string;
   execution?: string;
   deadline?: string;
+  eventDeadline?: string;
+  eventDeadlineMet?: boolean;
   priority?: string;
   worstResponse?: string;
   worstUnbounded: boolean;
@@ -458,6 +460,11 @@ export interface TaskRow {
   responseNumeric?: number;
 }
 
+export interface BuildTaskRowsOptions {
+  /** Emit one row per transaction internal event, even if it has no timing result. */
+  perInternalEvent?: boolean;
+}
+
 /**
  * Builds flat task rows from parsed MAST results by joining each timing
  * result (keyed by output event) with the model structure. Rows that cannot be
@@ -467,6 +474,7 @@ export function buildTaskRows(
   parsed: ParsedRun,
   modelText: string,
   assignedModelText?: string,
+  options: BuildTaskRowsOptions = {},
 ): TaskRow[] {
   const structure = parseModelStructure(modelText);
   const assignedServers = assignedModelText
@@ -474,20 +482,58 @@ export function buildTaskRows(
     : undefined;
   const rows: TaskRow[] = [];
   for (const tx of parsed.transactions) {
-    const timings =
-      tx.timingResults.length > 0
-        ? tx.timingResults
-        : [
-            {
-              eventName: '—',
-              worstResponseTimes: [],
-              bestResponseTimes: [],
-              jitters: [],
-            },
-          ];
+    const structureTx = structure.transactions.find((item) =>
+      sameIdentifier(item.name, tx.name),
+    );
+    let timings: TimingResult[];
+    if (options.perInternalEvent) {
+      const eventNames = structureTx?.internalEvents.map((event) => event.name) ?? [];
+      for (const timing of tx.timingResults) {
+        if (!eventNames.some((name) => sameIdentifier(name, timing.eventName))) {
+          eventNames.push(timing.eventName);
+        }
+      }
+      if (eventNames.length === 0 && tx.timingResults.length === 0) {
+        eventNames.push('—');
+      }
+      timings = eventNames.map(
+        (eventName) =>
+          tx.timingResults.find((timing) =>
+            sameIdentifier(timing.eventName, eventName),
+          ) ?? {
+            eventName,
+            worstResponseTimes: [],
+            bestResponseTimes: [],
+            jitters: [],
+          },
+      );
+    } else {
+      timings =
+        tx.timingResults.length > 0
+          ? tx.timingResults
+          : [
+              {
+                eventName: '—',
+                worstResponseTimes: [],
+                bestResponseTimes: [],
+                jitters: [],
+              },
+            ];
+    }
     for (const timing of timings) {
       const event = timing.eventName;
       const resolution = resolveOutputEvent(structure, event, assignedServers);
+      const eventDeadlines =
+        structureTx?.deadlines.filter((item) =>
+          sameIdentifier(item.internalEventName, event),
+        ) ?? [];
+      const eventDeadline = eventDeadlines[0]?.deadline;
+      const eventDeadlineMet =
+        eventDeadlines.length > 0
+          ? eventDeadlines.every((requirement) =>
+              isDeadlineMet(tx, requirement),
+            )
+          : undefined;
       const { worstResponse, unbounded } = responseValue(
         timing.worstResponseTimes,
       );
@@ -501,23 +547,32 @@ export function buildTaskRows(
       const responseNumeric = unbounded
         ? undefined
         : (parseNumberValue(worstResponse) ?? undefined);
+      const operationName =
+        resolution.operation?.name ??
+        (resolution.handler?.operation || undefined);
+      const serverName =
+        resolution.server?.name ??
+        resolution.handler?.server ??
+        undefined;
       rows.push({
         event,
         flow: tx.name,
         transactionName: resolution.transaction?.name,
         taskName:
-          resolution.operation?.name ??
-          (resolution.handler?.operation || undefined) ??
+          serverName ??
+          operationName ??
           resolution.transaction?.name,
         resolved: resolution.resolved,
         unresolvedReason: resolution.unresolvedReason,
-        operation: resolution.operation?.name ?? resolution.handler?.operation,
-        server: resolution.handler?.server,
+        operation: operationName,
+        server: serverName,
         policy: resolution.server?.policy,
         preassigned: resolution.server?.preassigned,
         period: resolution.period,
         execution: resolution.execution,
         deadline: resolution.deadline ?? resolution.server?.deadline,
+        eventDeadline,
+        eventDeadlineMet,
         priority: resolution.server?.priority,
         worstResponse,
         worstUnbounded: unbounded,
@@ -535,6 +590,21 @@ export function buildTaskRows(
         deadlineNumeric: deadlineNumeric ?? undefined,
         responseNumeric,
       });
+    }
+  }
+  // Task labels default to the scheduling server name. When several task rows
+  // share the same server, disambiguate them as "server (operation)".
+  const taskNameCounts = new Map<string, number>();
+  for (const row of rows) {
+    const key = (row.taskName ?? '').trim().toLowerCase();
+    if (!key) continue;
+    taskNameCounts.set(key, (taskNameCounts.get(key) ?? 0) + 1);
+  }
+  for (const row of rows) {
+    const key = (row.taskName ?? '').trim().toLowerCase();
+    if (!key || (taskNameCounts.get(key) ?? 0) <= 1) continue;
+    if (row.operation) {
+      row.taskName = `${row.taskName} (${row.operation})`;
     }
   }
   return rows;

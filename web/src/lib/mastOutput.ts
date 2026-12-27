@@ -66,6 +66,12 @@ export interface ResourceResult {
   extra: ResultItem[];
 }
 
+export interface OperationResult {
+  name: string;
+  slack?: string;
+  extra: ResultItem[];
+}
+
 export interface ParseErrorInfo {
   line?: number;
   col?: number;
@@ -94,6 +100,7 @@ export interface ParsedRun {
   };
   transactions: TransactionResult[];
   resources: ResourceResult[];
+  operations: OperationResult[];
   resultsParseFailed: boolean;
   resultsParseError?: string;
 }
@@ -349,7 +356,7 @@ function extractResultsText(
     return lines.slice(resultsLineIdx + 1, end).join('\n');
   }
   // Some dumps may omit the "Results:" line.
-  const match = /^(Real_Time_Situation|Transaction|Processing_Resource)\s*\(/m.exec(
+  const match = /^(Real_Time_Situation|Transaction|Processing_Resource|Operation)\s*\(/m.exec(
     normalized,
   );
   if (!match || match.index === undefined) return undefined;
@@ -573,6 +580,7 @@ export function parseMastOutput(
   };
   const transactions: TransactionResult[] = [];
   const resources: ResourceResult[] = [];
+  const operations: OperationResult[] = [];
   let resultsParseFailed = false;
   let resultsParseError: string | undefined;
 
@@ -622,6 +630,14 @@ export function parseMastOutput(
             utilization: parsed.utilization,
             extra: parsed.extra,
           });
+        } else if (element.kind === 'Operation') {
+          const name = strField(record, 'Name') ?? 'Operation';
+          const parsed = parseResultList(field(record, 'Results'));
+          operations.push({
+            name,
+            slack: parsed.slack,
+            extra: parsed.extra,
+          });
         }
       }
     } catch (error) {
@@ -646,6 +662,7 @@ export function parseMastOutput(
     system,
     transactions,
     resources,
+    operations,
     resultsParseFailed,
     resultsParseError,
   };
@@ -919,16 +936,28 @@ export function diffServerParameters(
   before: AssignedParameter[],
   after: AssignedParameter[],
 ): ParameterDiff {
-  const beforeByName = new Map(before.map((item) => [item.name, item]));
-  const afterByName = new Map(after.map((item) => [item.name, item]));
+  const serverKey = (name: string) => name.trim().toLowerCase();
+  const beforeByName = new Map(before.map((item) => [serverKey(item.name), item]));
+  const afterByName = new Map(after.map((item) => [serverKey(item.name), item]));
   const names: string[] = [];
-  for (const item of before) names.push(item.name);
+  const seen = new Set<string>();
+  for (const item of before) {
+    const key = serverKey(item.name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    names.push(item.name);
+  }
   for (const item of after) {
-    if (!beforeByName.has(item.name)) names.push(item.name);
+    const key = serverKey(item.name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    names.push(item.name);
   }
   const rows: ParameterDiffRow[] = names.map((name) => {
-    const beforeItem = beforeByName.get(name);
-    const afterItem = afterByName.get(name);
+    const key = serverKey(name);
+    const beforeItem = beforeByName.get(key);
+    const afterItem = afterByName.get(key);
+    const displayName = afterItem?.name ?? beforeItem?.name ?? name;
     const changes: ParameterChange[] = [];
     for (const field of DIFF_FIELDS) {
       const beforeValue = beforeItem?.[field];
@@ -942,7 +971,7 @@ export function diffServerParameters(
       }
     }
     return {
-      server: name,
+      server: displayName,
       before: beforeItem,
       after: afterItem,
       changes,

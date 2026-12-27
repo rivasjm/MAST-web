@@ -104,6 +104,7 @@ describe('tool catalog and run options', () => {
     expect(optionsFromArgs(args)).toEqual({
       verbose: true,
       slacks: true,
+      operationSlack: '',
       ceilings: true,
       assign: true,
       technique: 'npd',
@@ -111,6 +112,7 @@ describe('tool catalog and run options', () => {
     expect(optionsFromArgs(['-p', '-d', 'assigned_model.txt'])).toEqual({
       verbose: false,
       slacks: false,
+      operationSlack: '',
       ceilings: false,
       assign: true,
       technique: 'default',
@@ -118,10 +120,20 @@ describe('tool catalog and run options', () => {
     expect(optionsFromArgs(['-t', 'pd'])).toEqual({
       verbose: false,
       slacks: false,
+      operationSlack: '',
       ceilings: false,
       assign: false,
       technique: 'default',
     });
+    expect(optionsFromArgs(['-os', 'servo_control'])).toMatchObject({
+      operationSlack: 'servo_control',
+    });
+    expect(
+      buildToolOptions('holistic', {
+        ...baseOptions,
+        operationSlack: 'servo_control',
+      }),
+    ).toEqual(['-os', 'servo_control']);
     const options = optionsFromArgs(['-c', '-s', '-p', '-t', 'ed', '-d', 'assigned_model.txt']);
     expect(buildToolOptions('holistic', options)).toEqual([
       '-c',

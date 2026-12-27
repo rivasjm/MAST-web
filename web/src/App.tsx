@@ -401,6 +401,37 @@ export default function App() {
   const validation = generated.validation;
   const previewText = generated.text;
   const currentText = source === 'visual' ? previewText : textContent;
+  const operationNames = useMemo(() => {
+    if (!currentText.trim()) return [];
+    try {
+      const structure = parseModelStructure(currentText);
+      const seen = new Set<string>();
+      const names: string[] = [];
+      const addName = (raw: string | undefined) => {
+        const name = raw?.trim();
+        if (!name) return;
+        const key = name.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        names.push(name);
+      };
+      // Only operations actually executed by task handlers appear in the Task
+      // tables, so restrict -os choices to them (not composite sub-operations).
+      for (const transaction of structure.transactions) {
+        for (const handler of transaction.handlers) {
+          addName(handler.operation);
+        }
+      }
+      if (names.length === 0) {
+        for (const operation of structure.operations) {
+          addName(operation.name);
+        }
+      }
+      return names;
+    } catch {
+      return [];
+    }
+  }, [currentText]);
   const hasUnsavedChanges = textDirty || visualDirty;
 
   const effectiveRunConfig = useMemo(() => withComputedArgs(runConfig), [runConfig]);
@@ -3196,6 +3227,7 @@ export default function App() {
                         canRun={canRun}
                         disabledReason={disabledReason}
                         toolHints={toolHints}
+                        operationNames={operationNames}
                         run={currentRun}
                         parsed={parsed}
                         stale={stale}

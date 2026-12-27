@@ -240,9 +240,10 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     const firstTx = page.getByTestId('analysis-transaction-tasks-0');
     await expect(firstTx).toBeVisible();
     await expect(firstTx.getByTestId('transaction-tasks-table-0')).toBeVisible();
-    await firstTx.locator('.analysis-timing-details summary').click();
-    await expect(firstTx.getByTestId('flow-timing-table-0')).toBeVisible();
-    await expect(firstTx.getByTestId('flow-timing-table-0')).toContainText('Deadline');
+    await expect(firstTx.getByTestId('transaction-tasks-table-0')).toContainText('Task');
+    await expect(firstTx.getByTestId('transaction-tasks-table-0')).toContainText('WCRT');
+    await expect(firstTx.getByTestId('transaction-tasks-table-0')).toContainText('Deadline');
+    await expect(firstTx.getByTestId('transaction-tasks-table-0')).toContainText('Status');
 
     await expect(page.getByTestId('assignment-empty')).toContainText('No assignment ran');
     // Results live in a collapsible, vertically resizable panel.
@@ -2596,13 +2597,11 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await expect(
       firstTxExpanded.getByTestId('transaction-tasks-table-0'),
     ).toContainText('sensor_op');
-    await firstTxExpanded.locator('.analysis-timing-details summary').click();
-    await expect(firstTxExpanded.getByTestId('flow-timing-table-0')).toContainText(
-      'Deadline',
-    );
-    await expect(firstTxExpanded.getByTestId('flow-timing-table-0')).toContainText(
-      '10',
-    );
+    const expandedTasksTable = firstTxExpanded.getByTestId('transaction-tasks-table-0');
+    await expect(expandedTasksTable).toContainText('Sched Param');
+    await expect(expandedTasksTable).toContainText('New assignment');
+    await expect(expandedTasksTable).toContainText('Deadline');
+    await expect(expandedTasksTable).toContainText('10');
 
     // Clicking a result element opens the Visual editor on its notebook page
     // and selects the matching object.

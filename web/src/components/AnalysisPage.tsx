@@ -18,6 +18,7 @@ interface AnalysisPageProps {
   canRun: boolean;
   disabledReason?: string;
   toolHints: Record<string, string>;
+  operationNames: string[];
   run: RunView | null;
   parsed: ParsedRun | null;
   stale: boolean;
@@ -41,6 +42,7 @@ export function AnalysisPage({
   canRun,
   disabledReason,
   toolHints,
+  operationNames,
   run,
   parsed,
   stale,
@@ -62,6 +64,7 @@ export function AnalysisPage({
         canRun={canRun}
         disabledReason={disabledReason}
         toolHints={toolHints}
+        operationNames={operationNames}
         onValidate={onValidate}
         onRun={onRun}
         onCancel={onCancel}

@@ -18,6 +18,7 @@ interface RunBarProps {
   canRun: boolean;
   disabledReason?: string;
   toolHints: Record<string, string>;
+  operationNames: string[];
   onValidate: () => void;
   onRun: () => void;
   onCancel: () => void;
@@ -37,6 +38,7 @@ export function RunBar({
   canRun,
   disabledReason,
   toolHints,
+  operationNames,
   onValidate,
   onRun,
   onCancel,
@@ -44,6 +46,16 @@ export function RunBar({
   const effective = withArgs(config);
   const options = effective.options;
   const isParse = effective.tool === 'parse';
+  const selectedOperationSlack = options.operationSlack ?? '';
+  const resolvedOperationSlackOption =
+    operationNames.find(
+      (name) => name.toLowerCase() === selectedOperationSlack.toLowerCase(),
+    ) ?? selectedOperationSlack;
+  const hasSelectedOperationSlackOption =
+    selectedOperationSlack !== '' &&
+    operationNames.some(
+      (name) => name.toLowerCase() === selectedOperationSlack.toLowerCase(),
+    );
 
   const updateOptions = (patch: Partial<RunOptionsState>) => {
     const nextOptions: RunOptionsState = { ...options, ...patch };
@@ -279,6 +291,36 @@ export function RunBar({
                     <strong>Verbose output</strong>
                     <small>Detailed MAST output (-v)</small>
                   </span>
+                </label>
+                <label className="field analysis-advanced-field">
+                  <span>Operation slack</span>
+                  <select
+                    value={resolvedOperationSlackOption}
+                    onChange={(event) =>
+                      updateOptions({ operationSlack: event.target.value })
+                    }
+                    disabled={busy || running || isParse}
+                    data-testid="operation-slack-select"
+                    aria-label="Operation slack"
+                    title="Calculate operation slack (-os) for one operation; task Slack is shown only when enabled"
+                  >
+                    <option value="">Off (-os not used)</option>
+                    {operationNames.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                    {selectedOperationSlack !== '' &&
+                      !hasSelectedOperationSlackOption && (
+                        <option value={selectedOperationSlack}>
+                          {selectedOperationSlack} (not a task operation)
+                        </option>
+                      )}
+                  </select>
+                  <small className="field-hint">
+                    Runs mast_analysis -os for the selected operation; task Slack is
+                    shown only when enabled.
+                  </small>
                 </label>
                 <label className="field analysis-advanced-field">
                   <span>Maximum time</span>
