@@ -108,6 +108,40 @@ function eventKindNote(kind: string, burstCount?: number): string {
   return '';
 }
 
+function serverPolicyNote(task: TimelineTaskMeta): string {
+  if (task.serverPolicy === 'polling') {
+    return `Server policy: Polling · period ${
+      task.pollingPeriod !== undefined ? formatTime(task.pollingPeriod) : '—'
+    } · worst overhead ${
+      task.pollingWorstOverhead !== undefined
+        ? formatTime(task.pollingWorstOverhead)
+        : '0'
+    } (releases at poll instants)`;
+  }
+  if (task.serverPolicy === 'sporadic_server') {
+    return `Server policy: Sporadic Server · normal P ${
+      task.sporadicNormalPriority ?? task.priority
+    } · background P ${task.sporadicBackgroundPriority ?? '—'} · capacity ${
+      task.sporadicInitialCapacity !== undefined
+        ? formatTime(task.sporadicInitialCapacity)
+        : '—'
+    } / replenishment ${
+      task.sporadicReplenishmentPeriod !== undefined
+        ? formatTime(task.sporadicReplenishmentPeriod)
+        : '—'
+    } · max pending ${task.sporadicMaxPendingReplenishments ?? '—'}`;
+  }
+  if (task.serverPolicy === 'interrupt_fp') {
+    return `Server policy: Interrupt FP · priority ${
+      task.interruptPriority ?? task.priority
+    } (ISR preempts application tasks)`;
+  }
+  if (task.serverPolicy === 'non_preemptive_fp') {
+    return 'Server policy: Non-preemptive fixed priority';
+  }
+  return '';
+}
+
 function safeFilename(value: string): string {
   return (
     value
@@ -333,6 +367,9 @@ export function TimelineEditor({
               task.serverPolicy === 'non_preemptive_fp' ? ' (non-preemptive)' : ''
             }`
         : '',
+      task && task.serverPolicy !== 'fixed_priority' && task.serverPolicy !== 'edf'
+        ? serverPolicyNote(task)
+        : '',
       task && task.eventKind !== 'periodic' && task.eventKind !== 'sporadic'
         ? eventKindNote(task.eventKind, task.burstCount)
         : '',
@@ -381,6 +418,50 @@ export function TimelineEditor({
         aria-label={`${task?.name ?? 'Task'} executing from ${formatTime(slice.start)} to ${formatTime(slice.end)}`}
       >
         {width >= 54 ? task?.name : ''}
+      </button>
+    );
+  };
+
+  const renderOverheadSlice = (
+    overhead: NonNullable<TimelineResult['overheadSlices']>[number],
+    index: number,
+    heightStyle?: number,
+  ) => {
+    const left = xFor(overhead.start);
+    const width = Math.max(2, xFor(overhead.end) - left);
+    return (
+      <button
+        type="button"
+        key={`${overhead.id}:${index}`}
+        className={`timeline-block timeline-overhead-block timeline-overhead-${overhead.kind}`}
+        style={{
+          left,
+          width,
+          ...(heightStyle ? { height: heightStyle } : {}),
+        }}
+        data-testid={`timeline-overhead-${overhead.id}`}
+        data-overhead-kind={overhead.kind}
+        onMouseEnter={(event) =>
+          showTooltip(event, [
+            `Overhead: ${overhead.label}`,
+            `Kind: ${overhead.kind}`,
+            `Execution: ${formatTime(overhead.start)} → ${formatTime(
+              overhead.end,
+            )} (Δ ${formatTime(overhead.amount)})`,
+            overhead.serverName
+              ? `Server: ${overhead.serverName}`
+              : '',
+            overhead.kind === 'polling'
+              ? 'Worst-case Polling_Worst_Overhead per poll instant'
+              : '',
+          ].filter(Boolean))
+        }
+        onMouseLeave={() => setTooltip(null)}
+        aria-label={`${overhead.label} overhead from ${formatTime(
+          overhead.start,
+        )} to ${formatTime(overhead.end)}`}
+      >
+        {width >= 54 ? `poll ${overhead.serverName ?? overhead.label}` : ''}
       </button>
     );
   };
@@ -675,12 +756,24 @@ export function TimelineEditor({
               : ''
           }${handlerType} · `
         : '';
+    const prioritySuffix =
+      task.serverPolicy === 'polling'
+        ? `P ${task.priority} · Polling ${task.pollingPeriod ?? '—'}`
+        : task.serverPolicy === 'sporadic_server'
+          ? `P ${task.sporadicNormalPriority ?? task.priority}/bg ${
+              task.sporadicBackgroundPriority ?? '—'
+            } · SS ${task.sporadicInitialCapacity ?? '—'}/${
+              task.sporadicReplenishmentPeriod ?? '—'
+            }`
+          : task.serverPolicy === 'interrupt_fp'
+            ? `ISR ${task.interruptPriority ?? task.priority}`
+            : `P ${task.priority}${
+                task.serverPolicy === 'non_preemptive_fp' ? ' · NP' : ''
+              }`;
     const base =
       task.policy === 'edf'
         ? `C ${task.wcet} · ${periodLabel} ${task.period}${phaseSuffix} · D ${deadlineText} · SD ${task.schedulingDeadline}`
-        : `C ${task.wcet} · ${periodLabel} ${task.period}${phaseSuffix} · D ${deadlineText} · P ${task.priority}${
-            task.serverPolicy === 'non_preemptive_fp' ? ' · NP' : ''
-          }`;
+        : `C ${task.wcet} · ${periodLabel} ${task.period}${phaseSuffix} · D ${deadlineText} · ${prioritySuffix}`;
     return `${chainSuffix}${base}${burstSuffix}${jitterSuffix}${processorSuffix}`;
   };
 
@@ -1157,6 +1250,11 @@ export function TimelineEditor({
                               ? renderSlice(slice, index)
                               : null,
                           )}
+                          {(result.overheadSlices ?? []).map((overhead, index) =>
+                            overhead.processorIndex === processor.index
+                              ? renderOverheadSlice(overhead, index)
+                              : null,
+                          )}
                         </div>
                       </div>
                       <div
@@ -1384,6 +1482,7 @@ export function TimelineEditor({
                           <span>Utilization</span>
                           <span>Busy</span>
                           <span>Idle</span>
+                          <span>Overhead</span>
                           <span>Slices</span>
                           <span>Jobs</span>
                           <span>Completed</span>
@@ -1437,6 +1536,16 @@ export function TimelineEditor({
                             </span>
                             <span>{formatTime(processorStats.busy)}</span>
                             <span>{formatTime(processorStats.idle)}</span>
+                            <span
+                              data-testid={processorTestId(
+                                'timeline-proc-overhead',
+                                index,
+                                list.length,
+                              )}
+                              title={`${processorStats.overheadSlices} overhead slice(s)`}
+                            >
+                              {formatTime(processorStats.overhead)}
+                            </span>
                             <span>{processorStats.slices}</span>
                             <span
                               data-testid={processorTestId(

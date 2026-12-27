@@ -817,12 +817,13 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await page.goto(APP_URL);
     await waitForSeededCases(page);
 
-    // Sporadic transactions are outside the simple periodic subset.
+    // Sporadic transactions are outside the simple periodic subset, but the
+    // Timeline supports Interrupt_FP and Sporadic Server policies.
     await openCase(page, 'example_5_3_5_4');
     const simpleTab = page.getByTestId('page-tab-simple');
     const timelineTab = page.getByTestId('page-tab-timeline');
     await expect(simpleTab).toBeDisabled();
-    await expect(timelineTab).toBeDisabled();
+    await expect(timelineTab).toBeEnabled();
     await expect(page.getByTestId('page-tab-visual')).toHaveAttribute(
       'aria-selected',
       'true',
@@ -834,8 +835,9 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(simpleTab).toHaveAttribute('aria-selected', 'true');
     await openCase(page, 'single_processor_example');
     await expect(simpleTab).toHaveAttribute('aria-selected', 'true');
-    await openCase(page, 'example_5_3_5_4');
+    await openCase(page, 'caseva_example');
     await expect(simpleTab).toBeDisabled();
+    await expect(timelineTab).toBeDisabled();
     const simpleUnavailableTitle = await simpleTab.getAttribute('title');
     expect(simpleUnavailableTitle).toContain(
       'Simple editor unavailable for this system:\n• ',

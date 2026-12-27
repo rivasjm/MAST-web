@@ -4,7 +4,10 @@ export type TimelinePolicy = 'fixed_priority' | 'edf';
 export type TimelineServerPolicy =
   | 'fixed_priority'
   | 'non_preemptive_fp'
-  | 'edf';
+  | 'edf'
+  | 'polling'
+  | 'sporadic_server'
+  | 'interrupt_fp';
 export type TimelineEventKind = 'periodic' | 'sporadic' | 'bursty' | 'unbounded';
 export type TimelineHandlerType =
   | 'Activity'
@@ -141,6 +144,14 @@ export interface TimelineTaskSpec {
   schedulingDeadline: string;
   resourceIds: string[];
   resourceNames: string[];
+  pollingPeriod?: number;
+  pollingWorstOverhead?: number;
+  sporadicNormalPriority?: number;
+  sporadicBackgroundPriority?: number;
+  sporadicInitialCapacity?: number;
+  sporadicReplenishmentPeriod?: number;
+  sporadicMaxPendingReplenishments?: number;
+  interruptPriority?: number;
 }
 
 export interface TimelineSystemProjection {
@@ -164,6 +175,14 @@ export interface TimelineTaskMeta {
   schedulingDeadline: string;
   resourceIds: string[];
   resourceNames: string[];
+  pollingPeriod?: number;
+  pollingWorstOverhead?: number;
+  sporadicNormalPriority?: number;
+  sporadicBackgroundPriority?: number;
+  sporadicInitialCapacity?: number;
+  sporadicReplenishmentPeriod?: number;
+  sporadicMaxPendingReplenishments?: number;
+  interruptPriority?: number;
   processorId: string;
   processorIndex: number;
   processorName: string;
@@ -205,6 +224,24 @@ export interface TimelineSlice {
   start: number;
   end: number;
   resources: string[];
+}
+
+export type TimelineOverheadKind =
+  | 'polling'
+  | 'context_switch'
+  | 'isr_switch'
+  | 'system_timer';
+
+export interface TimelineOverheadSlice {
+  id: string;
+  processorIndex: number;
+  kind: TimelineOverheadKind;
+  start: number;
+  end: number;
+  amount: number;
+  label: string;
+  serverName?: string;
+  taskId?: string;
 }
 
 export interface TimelineJob {
@@ -252,6 +289,7 @@ export interface TimelineResult {
   jobs: TimelineJob[];
   transactionJobs?: TimelineTransactionJob[];
   slices: TimelineSlice[];
+  overheadSlices?: TimelineOverheadSlice[];
   truncated: boolean;
   events: number;
   finishCount: number;
@@ -665,6 +703,31 @@ function taskMetaFromSystem(
       schedulingDeadline: task.schedulingDeadline || task.deadline,
       resourceIds: [...task.resourceIds],
       resourceNames: [...task.resourceNames],
+      ...(task.pollingPeriod !== undefined ? { pollingPeriod: task.pollingPeriod } : {}),
+      ...(task.pollingWorstOverhead !== undefined
+        ? { pollingWorstOverhead: task.pollingWorstOverhead }
+        : {}),
+      ...(task.sporadicNormalPriority !== undefined
+        ? { sporadicNormalPriority: task.sporadicNormalPriority }
+        : {}),
+      ...(task.sporadicBackgroundPriority !== undefined
+        ? { sporadicBackgroundPriority: task.sporadicBackgroundPriority }
+        : {}),
+      ...(task.sporadicInitialCapacity !== undefined
+        ? { sporadicInitialCapacity: task.sporadicInitialCapacity }
+        : {}),
+      ...(task.sporadicReplenishmentPeriod !== undefined
+        ? { sporadicReplenishmentPeriod: task.sporadicReplenishmentPeriod }
+        : {}),
+      ...(task.sporadicMaxPendingReplenishments !== undefined
+        ? {
+            sporadicMaxPendingReplenishments:
+              task.sporadicMaxPendingReplenishments,
+          }
+        : {}),
+      ...(task.interruptPriority !== undefined
+        ? { interruptPriority: task.interruptPriority }
+        : {}),
       processorId: task.processorId,
       processorIndex,
       processorName: task.processorName,
@@ -703,6 +766,16 @@ interface SimJob extends TimelineJob {
   transactionJobId: string;
   handlerId: string;
   handlerType: TimelineHandlerType;
+  /** Earliest time this job may run (polling server poll instant). */
+  eligibleAt: number;
+  isInterrupt: boolean;
+  interruptPriorityValue: number;
+  serverKey: string;
+  isOverhead?: boolean;
+  overheadKind?: TimelineOverheadKind;
+  overheadLabel?: string;
+  overheadServerName?: string;
+  overheadTaskId?: string;
 }
 
 interface SimTransactionJob extends TimelineTransactionJob {
@@ -716,13 +789,15 @@ interface SimTransactionJob extends TimelineTransactionJob {
 }
 
 interface EventQueueEntry {
-  kind: 'external' | 'internal';
+  kind: 'external' | 'internal' | 'polling' | 'sporadic_replenishment';
   time: number;
   order: number;
   txIndex?: number;
   txJobId?: string;
   eventName?: string;
   nominalTime?: number;
+  serverKey?: string;
+  entryId?: number;
 }
 
 class EventQueue {
@@ -796,6 +871,36 @@ interface ProcessorState {
   resourceCeiling: Map<string, number>;
   resourceRelativeDeadline: Map<string, number>;
   current: SimJob | null;
+  preemptedNonPreemptive: SimJob | null;
+}
+
+interface PollingServerState {
+  key: string;
+  serverName: string;
+  processorIndex: number;
+  period: number;
+  worstOverhead: number;
+  priorityValue: number;
+}
+
+interface SporadicPendingReplenishment {
+  id: number;
+  time: number;
+  amount: number;
+}
+
+interface SporadicServerState {
+  key: string;
+  serverName: string;
+  processorIndex: number;
+  normalPriority: number;
+  backgroundPriority: number;
+  initialCapacity: number;
+  capacity: number;
+  replenishmentPeriod: number;
+  maxPending: number;
+  pending: SporadicPendingReplenishment[];
+  activeEntry: SporadicPendingReplenishment | null;
 }
 
 /**
@@ -989,6 +1094,7 @@ export function simulateTimelineSystem(
       resourceCeiling,
       resourceRelativeDeadline,
       current: null,
+      preemptedNonPreemptive: null,
     };
   });
   const stateByProcessorId = new Map<string, ProcessorState>(
@@ -1001,8 +1107,70 @@ export function simulateTimelineSystem(
     }
   }
 
+  const serverKeyFor = (
+    processorIndex: number,
+    serverName: string,
+  ): string => `${processorIndex}:${serverName.trim().toLowerCase()}`;
+  const serverKeyForTask = (task: TimelineTaskMeta): string =>
+    serverKeyFor(task.processorIndex, task.serverName || task.name);
+  const pollingStates = new Map<string, PollingServerState>();
+  const sporadicStates = new Map<string, SporadicServerState>();
+  for (const task of tasks) {
+    if (task.serverPolicy === 'polling') {
+      const period = task.pollingPeriod ?? 0;
+      const key = serverKeyForTask(task);
+      if (period > 0 && !pollingStates.has(key)) {
+        pollingStates.set(key, {
+          key,
+          serverName: task.serverName || task.name,
+          processorIndex: task.processorIndex,
+          period,
+          worstOverhead: task.pollingWorstOverhead ?? 0,
+          priorityValue: toNumber(task.priority),
+        });
+      }
+    } else if (task.serverPolicy === 'sporadic_server') {
+      const key = serverKeyForTask(task);
+      if (!sporadicStates.has(key)) {
+        const normalPriority = Number.isFinite(task.sporadicNormalPriority)
+          ? task.sporadicNormalPriority!
+          : toNumber(task.priority);
+        const backgroundPriority = Number.isFinite(
+          task.sporadicBackgroundPriority,
+        )
+          ? task.sporadicBackgroundPriority!
+          : Number.NEGATIVE_INFINITY;
+        const initialCapacity =
+          task.sporadicInitialCapacity !== undefined &&
+          task.sporadicInitialCapacity > 0
+            ? task.sporadicInitialCapacity
+            : 0;
+        sporadicStates.set(key, {
+          key,
+          serverName: task.serverName || task.name,
+          processorIndex: task.processorIndex,
+          normalPriority,
+          backgroundPriority,
+          initialCapacity,
+          capacity: initialCapacity,
+          replenishmentPeriod: task.sporadicReplenishmentPeriod ?? 0,
+          maxPending: Math.max(
+            1,
+            Math.trunc(task.sporadicMaxPendingReplenishments ?? 1),
+          ),
+          pending: [],
+          activeEntry: null,
+        });
+      }
+    }
+  }
+
   const allJobs: SimJob[] = [];
   const allSlices: TimelineSlice[] = [];
+  const allOverheadSlices: TimelineOverheadSlice[] = [];
+  let overheadSeq = 0;
+  let overheadSliceSeq = 0;
+  let replenishmentEntrySeq = 0;
   const txJobs: SimTransactionJob[] = [];
   const txJobById = new Map<string, SimTransactionJob>();
   const rateCounters = new Map<string, number>();
@@ -1051,6 +1219,25 @@ export function simulateTimelineSystem(
       job.sliceStart = null;
       return;
     }
+    if (job.isOverhead) {
+      const overheadSlice: TimelineOverheadSlice = {
+        id: `overhead-slice-${overheadSliceSeq}`,
+        processorIndex: job.processorIndex,
+        kind: job.overheadKind ?? 'polling',
+        start: job.sliceStart,
+        end: endTime,
+        amount: endTime - job.sliceStart,
+        label: job.overheadLabel ?? job.taskName,
+        ...(job.overheadServerName
+          ? { serverName: job.overheadServerName }
+          : {}),
+        ...(job.overheadTaskId ? { taskId: job.overheadTaskId } : {}),
+      };
+      overheadSliceSeq += 1;
+      allOverheadSlices.push(overheadSlice);
+      job.sliceStart = null;
+      return;
+    }
     const slice: TimelineSlice = {
       jobId: job.id,
       taskId: job.taskId,
@@ -1072,6 +1259,31 @@ export function simulateTimelineSystem(
     Number.isFinite(job.priorityValue)
       ? job.priorityValue
       : Number.NEGATIVE_INFINITY;
+
+  const sporadicPriority = (job: SimJob): number => {
+    if (job.isOverhead) return Number.NEGATIVE_INFINITY;
+    if (job.taskMeta.serverPolicy !== 'sporadic_server') {
+      return Number.NEGATIVE_INFINITY;
+    }
+    const state = sporadicStates.get(job.serverKey);
+    if (!state) return Number.NEGATIVE_INFINITY;
+    return state.capacity > 1e-9
+      ? state.normalPriority
+      : state.backgroundPriority;
+  };
+
+  const staticPriority = (job: SimJob): number => {
+    if (job.isInterrupt) {
+      return Number.isFinite(job.interruptPriorityValue)
+        ? job.interruptPriorityValue
+        : Number.NEGATIVE_INFINITY;
+    }
+    if (job.taskMeta.serverPolicy === 'sporadic_server') {
+      const priority = sporadicPriority(job);
+      if (Number.isFinite(priority)) return priority;
+    }
+    return basePriority(job);
+  };
 
   const heldCeilingPriority = (state: ProcessorState, job: SimJob): number => {
     const held = heldResourceIds(state, job);
@@ -1105,7 +1317,7 @@ export function simulateTimelineSystem(
       if (job.finish !== null || job.remaining <= 1e-9) continue;
       map.set(
         job.id,
-        Math.max(basePriority(job), heldCeilingPriority(state, job)),
+        Math.max(staticPriority(job), heldCeilingPriority(state, job)),
       );
     }
     for (let iteration = 0; iteration < state.jobs.length + 1; iteration += 1) {
@@ -1211,6 +1423,8 @@ export function simulateTimelineSystem(
 
   const canRun = (state: ProcessorState, job: SimJob, now: number): boolean => {
     if (job.remaining <= 1e-9) return false;
+    if (job.eligibleAt > now + 1e-9) return false;
+    if (job.isInterrupt) return true;
     const alreadyHolds = heldResourceIds(state, job).length > 0;
     if (!job.started) {
       for (const id of job.resourceIds) {
@@ -1219,10 +1433,13 @@ export function simulateTimelineSystem(
       }
     }
     if (alreadyHolds) return true;
+    if (job.taskMeta.serverPolicy === 'non_preemptive_fp' && job.started) {
+      return true;
+    }
     if (state.policy === 'fixed_priority') {
       const ceiling = systemCeiling(state);
       if (ceiling === null) return true;
-      const base = basePriority(job);
+      const base = staticPriority(job);
       return Number.isFinite(base) ? base > ceiling + 1e-9 : false;
     }
     const ceilingDeadline = systemCeilingDeadline(state);
@@ -1231,35 +1448,103 @@ export function simulateTimelineSystem(
   };
 
   const pickNext = (state: ProcessorState, now: number): SimJob | null => {
+    const ready = (job: SimJob): boolean =>
+      job.finish === null &&
+      job.remaining > 1e-9 &&
+      job.eligibleAt <= now + 1e-9 &&
+      (job === state.current || canRun(state, job, now));
+
+    // Interrupt_FP jobs are scheduled directly by the processor: they cannot be
+    // preempted by application activities but can preempt them (including a
+    // running Non_Preemptible_FP job), and higher-priority interrupts can
+    // preempt lower-priority interrupts.
+    let bestInterrupt: SimJob | null = null;
+    for (const job of state.jobs) {
+      if (!job.isInterrupt || !ready(job)) continue;
+      if (!bestInterrupt) {
+        bestInterrupt = job;
+        continue;
+      }
+      const a = job.interruptPriorityValue;
+      const b = bestInterrupt.interruptPriorityValue;
+      if (a > b + 1e-9) bestInterrupt = job;
+      else if (Math.abs(a - b) <= 1e-9) {
+        if (job === state.current && bestInterrupt !== state.current) {
+          bestInterrupt = job;
+        } else if (
+          job !== state.current &&
+          bestInterrupt !== state.current &&
+          job.order < bestInterrupt.order
+        ) {
+          bestInterrupt = job;
+        }
+      }
+    }
+    if (bestInterrupt) {
+      if (
+        state.current &&
+        state.current !== bestInterrupt &&
+        !state.current.isInterrupt &&
+        !state.current.isOverhead &&
+        state.current.started &&
+        state.current.remaining > 1e-9 &&
+        state.current.finish === null &&
+        state.current.taskMeta.serverPolicy === 'non_preemptive_fp'
+      ) {
+        state.preemptedNonPreemptive = state.current;
+      }
+      return bestInterrupt;
+    }
+
+    // Resume a Non_Preemptible_FP job that was interrupted by an ISR.
     if (
+      state.preemptedNonPreemptive &&
+      state.preemptedNonPreemptive.finish === null &&
+      state.preemptedNonPreemptive.remaining > 1e-9
+    ) {
+      const resumed = state.preemptedNonPreemptive;
+      if (resumed.remaining <= 1e-9 || resumed.finish !== null) {
+        state.preemptedNonPreemptive = null;
+      } else {
+        return resumed;
+      }
+    } else if (state.preemptedNonPreemptive) {
+      state.preemptedNonPreemptive = null;
+    }
+
+    const currentIsNormalNonPreemptive =
       state.current &&
+      !state.current.isInterrupt &&
       state.current.started &&
       state.current.remaining > 1e-9 &&
       state.current.finish === null &&
-      state.current.taskMeta.serverPolicy === 'non_preemptive_fp'
-    ) {
+      state.current.taskMeta.serverPolicy === 'non_preemptive_fp';
+    if (currentIsNormalNonPreemptive && ready(state.current!)) {
       return state.current;
     }
+
     const priorities =
       state.policy === 'fixed_priority' ? effectivePriorities(state) : null;
     const deadlines =
       state.policy === 'edf' ? effectiveDeadlines(state) : null;
     let best: SimJob | null = null;
     for (const job of state.jobs) {
-      if (job.finish !== null || job.remaining <= 1e-9) continue;
+      if (job.isInterrupt) continue;
+      if (!ready(job)) continue;
       const isCurrent = job === state.current;
-      if (!isCurrent && !canRun(state, job, now)) continue;
       if (!best) {
         best = job;
         continue;
       }
       const bestIsCurrent = best === state.current;
       if (state.policy === 'fixed_priority') {
-        const a = priorities?.get(job.id) ?? basePriority(job);
-        const b = priorities?.get(best.id) ?? basePriority(best);
+        const a = priorities?.get(job.id) ?? staticPriority(job);
+        const b = priorities?.get(best.id) ?? staticPriority(best);
         if (a > b + 1e-9) best = job;
         else if (Math.abs(a - b) <= 1e-9) {
-          if (isCurrent && !bestIsCurrent) best = job;
+          if (Boolean(job.isOverhead) !== Boolean(best.isOverhead)) {
+            if (job.isOverhead) best = job;
+          } else if (isCurrent && !bestIsCurrent) best = job;
           else if (isCurrent === bestIsCurrent && job.order < best.order) {
             best = job;
           }
@@ -1269,7 +1554,9 @@ export function simulateTimelineSystem(
         const b = deadlines?.get(best.id) ?? best.schedulingDeadline;
         if (a < b - 1e-9) best = job;
         else if (Math.abs(a - b) <= 1e-9) {
-          if (isCurrent && !bestIsCurrent) best = job;
+          if (Boolean(job.isOverhead) !== Boolean(best.isOverhead)) {
+            if (job.isOverhead) best = job;
+          } else if (isCurrent && !bestIsCurrent) best = job;
           else if (isCurrent === bestIsCurrent && job.order < best.order) {
             best = job;
           }
@@ -1329,6 +1616,21 @@ export function simulateTimelineSystem(
           : Number.isFinite(period) && period > 0
             ? period
             : 1;
+    const serverKey = serverKeyForTask(task);
+    const isInterrupt = task.serverPolicy === 'interrupt_fp';
+    const interruptPriorityValue = isInterrupt
+      ? Number.isFinite(task.interruptPriority)
+        ? task.interruptPriority!
+        : toNumber(task.priority)
+      : Number.NEGATIVE_INFINITY;
+    const polling = pollingStates.get(serverKey);
+    const eligibleAt =
+      task.serverPolicy === 'polling' && polling && polling.period > 0
+        ? Math.max(
+            0,
+            Math.ceil((time - 1e-9) / polling.period) * polling.period,
+          )
+        : 0;
     const job: SimJob = {
       id: `job-${jobSeq}`,
       taskId: task.id,
@@ -1349,16 +1651,88 @@ export function simulateTimelineSystem(
       handlerId: handler.id,
       handlerType: handler.type,
       remaining: execution,
-      priorityValue: toNumber(task.priority),
+      priorityValue: isInterrupt ? interruptPriorityValue : toNumber(task.priority),
       taskMeta: task,
       order: jobSeq,
       sliceStart: null,
+      eligibleAt,
+      isInterrupt,
+      interruptPriorityValue,
+      serverKey,
     };
     jobSeq += 1;
     allJobs.push(job);
     state.jobs.push(job);
     txJob.pendingActivity += 1;
     txJob.handlerJobIds.push(job.id);
+  }
+
+  function createOverheadJob(
+    state: ProcessorState,
+    kind: TimelineOverheadKind,
+    label: string,
+    wallAmount: number,
+    priorityValue: number,
+    schedulingDeadline: number,
+    serverName?: string,
+    taskId?: string,
+  ): void {
+    if (!(wallAmount > 1e-12)) return;
+    const meta: TimelineTaskMeta = {
+      id: `overhead:${kind}:${overheadSeq}`,
+      index: -1,
+      name: label,
+      color: '#64748b',
+      wcet: String(wallAmount),
+      period: '',
+      deadline: '',
+      priority: String(priorityValue),
+      schedulingDeadline: '',
+      resourceIds: [],
+      resourceNames: [],
+      processorId: state.meta.id,
+      processorIndex: state.meta.index,
+      processorName: state.meta.name,
+      policy: state.policy,
+      serverPolicy: 'fixed_priority',
+      eventKind: 'periodic',
+      phase: 0,
+    };
+    const job: SimJob = {
+      id: `overhead-job-${overheadSeq}`,
+      taskId: '',
+      taskIndex: -1,
+      processorIndex: state.meta.index,
+      taskName: label,
+      release: 0,
+      deadline: Number.POSITIVE_INFINITY,
+      schedulingDeadline,
+      finish: null,
+      missed: false,
+      started: false,
+      slices: [],
+      resourceIds: [],
+      resourceNames: [],
+      remaining: wallAmount,
+      priorityValue,
+      taskMeta: meta,
+      order: -overheadSeq - 1,
+      sliceStart: null,
+      transactionJobId: '',
+      handlerId: '',
+      handlerType: 'Activity',
+      eligibleAt: 0,
+      isInterrupt: false,
+      interruptPriorityValue: Number.NEGATIVE_INFINITY,
+      serverKey: '',
+      isOverhead: true,
+      overheadKind: kind,
+      overheadLabel: label,
+      overheadServerName: serverName,
+      overheadTaskId: taskId,
+    };
+    overheadSeq += 1;
+    state.jobs.push(job);
   }
 
   function emitEvent(
@@ -1480,6 +1854,17 @@ export function simulateTimelineSystem(
     job.finish = time;
     job.missed =
       Number.isFinite(job.deadline) && time > job.deadline + 1e-9;
+    if (job.isOverhead) {
+      job.remaining = 0;
+      job.missed = false;
+      if (state.preemptedNonPreemptive === job) {
+        state.preemptedNonPreemptive = null;
+      }
+      return;
+    }
+    if (state.preemptedNonPreemptive === job) {
+      state.preemptedNonPreemptive = null;
+    }
     for (const id of [...state.lockedBy.keys()]) {
       if (state.lockedBy.get(id) === job) state.lockedBy.delete(id);
     }
@@ -1494,6 +1879,54 @@ export function simulateTimelineSystem(
       }
     }
     checkTransactionComplete(txJob, time);
+  }
+
+  /**
+   * Sporadic server budget accounting. Execution at Normal_Priority consumes
+   * capacity in normalized processor time; consumed portions are replenished
+   * one Replenishment_Period later. At most Max_Pending_Replenishments
+   * replenishment entries are tracked; additional consumption is coalesced
+   * into the latest pending entry, and replenished capacity is capped at
+   * Initial_Capacity. When capacity reaches zero the job drops to
+   * Background_Priority until a replenishment restores budget.
+   */
+  function consumeSporadicBudget(
+    state: ProcessorState,
+    job: SimJob,
+    now: number,
+    delta: number,
+  ): void {
+    const server = sporadicStates.get(job.serverKey);
+    if (!server || server.capacity <= 1e-9) return;
+    const normalized = delta * state.meta.speedFactor;
+    const used = Math.min(normalized, server.capacity);
+    if (used <= 1e-12) return;
+    if (!server.activeEntry) {
+      if (server.pending.length < server.maxPending) {
+        const entry: SporadicPendingReplenishment = {
+          id: replenishmentEntrySeq++,
+          time: now + server.replenishmentPeriod,
+          amount: 0,
+        };
+        server.pending.push(entry);
+        server.activeEntry = entry;
+        queue.push({
+          kind: 'sporadic_replenishment',
+          time: entry.time,
+          order: queueOrder++,
+          serverKey: server.key,
+          entryId: entry.id,
+        });
+      } else {
+        server.activeEntry = server.pending[server.pending.length - 1] ?? null;
+      }
+    }
+    if (server.activeEntry) server.activeEntry.amount += used;
+    server.capacity = Math.max(0, server.capacity - used);
+    if (server.capacity <= 1e-9) {
+      server.capacity = 0;
+      server.activeEntry = null;
+    }
   }
 
   function createTransactionJob(
@@ -1565,7 +1998,58 @@ export function simulateTimelineSystem(
       const top = queue.peek()!;
       if (top.time > now + 1e-9) break;
       const item = queue.pop()!;
-      if (item.kind === 'external') {
+      if (item.kind === 'polling') {
+        const polling = item.serverKey
+          ? pollingStates.get(item.serverKey)
+          : undefined;
+        if (polling) {
+          const state = procStates[polling.processorIndex];
+          if (state) {
+            const speed =
+              Number.isFinite(state.meta.speedFactor) &&
+              state.meta.speedFactor > 0
+                ? state.meta.speedFactor
+                : 1;
+            createOverheadJob(
+              state,
+              'polling',
+              `Polling ${polling.serverName}`,
+              polling.worstOverhead / speed,
+              polling.priorityValue,
+              -1e300,
+              polling.serverName,
+            );
+          }
+          const nextPoll = item.time + polling.period;
+          if (polling.period > 0 && nextPoll < horizon - 1e-9) {
+            queue.push({
+              kind: 'polling',
+              time: nextPoll,
+              order: queueOrder++,
+              serverKey: polling.key,
+            });
+          }
+        }
+      } else if (item.kind === 'sporadic_replenishment') {
+        const server = item.serverKey
+          ? sporadicStates.get(item.serverKey)
+          : undefined;
+        if (server) {
+          const index = server.pending.findIndex(
+            (entry) => entry.id === item.entryId,
+          );
+          if (index >= 0) {
+            const [entry] = server.pending.splice(index, 1);
+            server.capacity = Math.min(
+              server.initialCapacity,
+              server.capacity + entry.amount,
+            );
+            if (server.activeEntry?.id === entry.id) {
+              server.activeEntry = null;
+            }
+          }
+        }
+      } else if (item.kind === 'external') {
         if (item.time >= horizon - 1e-9) continue;
         if (truncated) break;
         handleExternalRelease(
@@ -1601,6 +2085,16 @@ export function simulateTimelineSystem(
         : 0;
     scheduleExternal(transaction.index, first);
   }
+  for (const polling of pollingStates.values()) {
+    if (polling.worstOverhead > 1e-12) {
+      queue.push({
+        kind: 'polling',
+        time: 0,
+        order: queueOrder++,
+        serverKey: polling.key,
+      });
+    }
+  }
 
   let now = 0;
   let loopGuard = 0;
@@ -1625,6 +2119,18 @@ export function simulateTimelineSystem(
         state.current.sliceStart = now;
       }
     }
+    for (const [key, server] of sporadicStates) {
+      if (!server.activeEntry) continue;
+      const consuming = procStates.some(
+        (state) =>
+          state.current &&
+          !state.current.isOverhead &&
+          state.current.taskMeta.serverPolicy === 'sporadic_server' &&
+          state.current.serverKey === key &&
+          server.capacity > 1e-9,
+      );
+      if (!consuming) server.activeEntry = null;
+    }
 
     let nextStop = horizon;
     if (queue.size > 0) {
@@ -1639,8 +2145,35 @@ export function simulateTimelineSystem(
       hasRunning = true;
       const finishAt = now + state.current.remaining;
       if (finishAt < nextStop) nextStop = finishAt;
+      if (
+        !state.current.isOverhead &&
+        state.current.taskMeta.serverPolicy === 'sporadic_server'
+      ) {
+        const server = sporadicStates.get(state.current.serverKey);
+        if (server && server.capacity > 1e-9) {
+          const speed =
+            Number.isFinite(state.meta.speedFactor) &&
+            state.meta.speedFactor > 0
+              ? state.meta.speedFactor
+              : 1;
+          const exhaustAt = now + server.capacity / speed;
+          if (exhaustAt > now + 1e-12 && exhaustAt < nextStop) {
+            nextStop = exhaustAt;
+          }
+        }
+      }
     }
-    if (!hasRunning && queue.size === 0) break;
+    let hasFutureEligible = false;
+    for (const state of procStates) {
+      for (const job of state.jobs) {
+        if (job.finish !== null || job.remaining <= 1e-9) continue;
+        if (job.eligibleAt > now + 1e-9) {
+          hasFutureEligible = true;
+          if (job.eligibleAt < nextStop) nextStop = job.eligibleAt;
+        }
+      }
+    }
+    if (!hasRunning && queue.size === 0 && !hasFutureEligible) break;
     const delta = nextStop - now;
     if (!(delta > 1e-9)) {
       let progressed = false;
@@ -1661,6 +2194,12 @@ export function simulateTimelineSystem(
     }
     for (const state of procStates) {
       if (!state.current) continue;
+      if (
+        !state.current.isOverhead &&
+        state.current.taskMeta.serverPolicy === 'sporadic_server'
+      ) {
+        consumeSporadicBudget(state, state.current, now, delta);
+      }
       state.current.remaining -= delta;
       if (Math.abs(state.current.remaining) <= 1e-9) {
         state.current.remaining = 0;
@@ -1747,6 +2286,7 @@ export function simulateTimelineSystem(
     jobs: outJobs,
     transactionJobs: outTransactionJobs,
     slices: allSlices,
+    overheadSlices: allOverheadSlices,
     truncated,
     events,
     finishCount,

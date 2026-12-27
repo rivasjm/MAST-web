@@ -254,6 +254,14 @@ interface GeneralTaskSpec {
   resources?: string[];
   eventType?: ExternalEventType;
   serverPolicy?: ServerPolicy;
+  pollingPeriod?: string;
+  pollingWorstOverhead?: string;
+  normalPriority?: string;
+  backgroundPriority?: string;
+  initialCapacity?: string;
+  replenishmentPeriod?: string;
+  maxPendingReplenishments?: string;
+  interruptPriority?: string;
   operationType?: 'Simple' | 'Composite' | 'Enclosing';
 }
 
@@ -324,9 +332,33 @@ function buildGeneralModel(spec: GeneralModelSpec): VisualModel {
     const server = createVisualServer(scheduler.name, {
       name: serverName,
       policy: serverPolicy,
-      priority: task.priority ?? '1',
+      priority:
+        serverPolicy === 'interrupt_fp'
+          ? task.interruptPriority ?? task.priority ?? '101'
+          : task.priority ?? '1',
       deadline: task.schedulingDeadline ?? task.deadline,
       preassigned: true,
+      ...(task.pollingPeriod !== undefined
+        ? { pollingPeriod: task.pollingPeriod }
+        : {}),
+      ...(task.pollingWorstOverhead !== undefined
+        ? { pollingWorstOverhead: task.pollingWorstOverhead }
+        : {}),
+      ...(task.normalPriority !== undefined
+        ? { normalPriority: task.normalPriority }
+        : {}),
+      ...(task.backgroundPriority !== undefined
+        ? { backgroundPriority: task.backgroundPriority }
+        : {}),
+      ...(task.initialCapacity !== undefined
+        ? { initialCapacity: task.initialCapacity }
+        : {}),
+      ...(task.replenishmentPeriod !== undefined
+        ? { replenishmentPeriod: task.replenishmentPeriod }
+        : {}),
+      ...(task.maxPendingReplenishments !== undefined
+        ? { maxPendingReplenishments: task.maxPendingReplenishments }
+        : {}),
     });
     const handler = createVisualEventHandler({
       type: 'Activity',
@@ -727,6 +759,241 @@ describe('general timeline model and simulator', () => {
     ]);
   });
 
+  it('simulates Polling servers with poll-instant releases', () => {
+    const model = buildGeneralModel({
+      processors: [{ name: 'cpu' }],
+      tasks: [
+        {
+          name: 'polled',
+          processor: 'cpu',
+          wcet: '1',
+          period: '10',
+          deadline: '10',
+          priority: '2',
+          serverPolicy: 'polling',
+          pollingPeriod: '6',
+          pollingWorstOverhead: '0',
+        },
+      ],
+    });
+    const projection = projectTimelineModel(model);
+    expect(projection.eligible).toBe(true);
+    expect(projection.reasons).toEqual([]);
+    expect(projection.tasks[0]).toMatchObject({
+      serverPolicy: 'polling',
+      pollingPeriod: 6,
+      pollingWorstOverhead: 0,
+    });
+    const result = simulateTimelineSystem(projection, 13);
+    // Release at t=0 runs immediately; release at t=10 waits for the poll at t=12.
+    expect(flatSlices(result)).toEqual([
+      ['polled', 0, 1],
+      ['polled', 12, 13],
+    ]);
+    expect(result.jobs.map((job) => [job.release, job.finish])).toEqual([
+      [0, 1],
+      [10, 13],
+    ]);
+  });
+
+  it('only dispatches polling jobs at poll instants and charges worst polling overhead even when idle', () => {
+    const model = buildGeneralModel({
+      processors: [{ name: 'cpu' }],
+      tasks: [
+        {
+          name: 'polled',
+          processor: 'cpu',
+          wcet: '2',
+          period: '10',
+          deadline: '20',
+          priority: '2',
+          serverPolicy: 'polling',
+          pollingPeriod: '4',
+          pollingWorstOverhead: '1',
+        },
+      ],
+    });
+    const projection = projectTimelineModel(model);
+    expect(projection.eligible).toBe(true);
+    const result = simulateTimelineSystem(projection, 13);
+    // Poll instants at t=0,4,8,12 each charge 1 unit of worst overhead, even
+    // though the only polling-server job finishes at t=3.
+    expect(result.overheadSlices?.map((slice) => [slice.kind, slice.start, slice.end])).toEqual([
+      ['polling', 0, 1],
+      ['polling', 4, 5],
+      ['polling', 8, 9],
+      ['polling', 12, 13],
+    ]);
+    expect(result.overheadSlices?.[0]).toMatchObject({
+      label: 'Polling polled_server',
+      serverName: 'polled_server',
+    });
+    expect(flatSlices(result)).toEqual([['polled', 1, 3]]);
+    expect(result.jobs[0]).toMatchObject({
+      release: 0,
+      finish: 3,
+      missed: false,
+    });
+
+    const delayedModel = buildGeneralModel({
+      processors: [{ name: 'cpu' }],
+      tasks: [
+        {
+          name: 'polled',
+          processor: 'cpu',
+          wcet: '1',
+          period: '10',
+          deadline: '20',
+          priority: '2',
+          serverPolicy: 'polling',
+          pollingPeriod: '6',
+          pollingWorstOverhead: '0',
+        },
+      ],
+    });
+    const delayed = simulateTimelineSystem(
+      projectTimelineModel(delayedModel),
+      13,
+    );
+    // Release at 10 waits until the next poll instant at 12.
+    expect(
+      delayed.jobs.map((job) => [job.release, job.finish]),
+    ).toEqual([
+      [0, 1],
+      [10, 13],
+    ]);
+  });
+
+  it('implements Sporadic Server capacity, background priority and replenishment', () => {
+    const model = buildGeneralModel({
+      processors: [{ name: 'cpu' }],
+      tasks: [
+        {
+          name: 'ss',
+          processor: 'cpu',
+          wcet: '4',
+          period: '20',
+          deadline: '20',
+          priority: '3',
+          serverPolicy: 'sporadic_server',
+          normalPriority: '3',
+          backgroundPriority: '1',
+          initialCapacity: '2',
+          replenishmentPeriod: '6',
+          maxPendingReplenishments: '1',
+        },
+        {
+          name: 'peer',
+          processor: 'cpu',
+          wcet: '3',
+          period: '20',
+          phase: '2',
+          deadline: '20',
+          priority: '2',
+        },
+        {
+          name: 'guard',
+          processor: 'cpu',
+          wcet: '1',
+          period: '20',
+          phase: '5',
+          deadline: '20',
+          priority: '2',
+        },
+      ],
+    });
+    const projection = projectTimelineModel(model);
+    expect(projection.eligible).toBe(true);
+    expect(projection.reasons).toEqual([]);
+    expect(projection.tasks[0]).toMatchObject({
+      serverPolicy: 'sporadic_server',
+      sporadicNormalPriority: 3,
+      sporadicBackgroundPriority: 1,
+      sporadicInitialCapacity: 2,
+      sporadicReplenishmentPeriod: 6,
+      sporadicMaxPendingReplenishments: 1,
+    });
+    const result = simulateTimelineSystem(projection, 20);
+    // ss consumes its 2-unit budget at 0..2, drops to background priority 1.
+    // peer (priority 2) runs 2..5, replenishment at t=6 restores budget and
+    // ss resumes at normal priority 3 for its remaining 2 units.
+    expect(flatSlices(result)).toEqual([
+      ['ss', 0, 2],
+      ['peer', 2, 5],
+      ['guard', 5, 6],
+      ['ss', 6, 8],
+    ]);
+    expect(result.jobs.find((job) => job.taskName === 'ss')).toMatchObject({
+      release: 0,
+      finish: 8,
+      missed: false,
+    });
+  });
+
+  it('schedules Interrupt_FP servers above application tasks and preempts non-preemptive jobs', () => {
+    const model = buildGeneralModel({
+      processors: [{ name: 'cpu' }],
+      tasks: [
+        {
+          name: 'low_np',
+          processor: 'cpu',
+          wcet: '6',
+          period: '20',
+          deadline: '20',
+          priority: '1',
+          serverPolicy: 'non_preemptible_fp',
+        },
+        {
+          name: 'high_app',
+          processor: 'cpu',
+          wcet: '1',
+          period: '20',
+          phase: '3',
+          deadline: '20',
+          priority: '2',
+        },
+        {
+          name: 'isr_low',
+          processor: 'cpu',
+          wcet: '2',
+          period: '20',
+          phase: '1',
+          deadline: '20',
+          priority: '101',
+          serverPolicy: 'interrupt_fp',
+          interruptPriority: '101',
+        },
+        {
+          name: 'isr_high',
+          processor: 'cpu',
+          wcet: '2',
+          period: '20',
+          phase: '2',
+          deadline: '20',
+          priority: '105',
+          serverPolicy: 'interrupt_fp',
+          interruptPriority: '105',
+        },
+      ],
+    });
+    const projection = projectTimelineModel(model);
+    expect(projection.eligible).toBe(true);
+    expect(projection.reasons).toEqual([]);
+    expect(projection.tasks[2]).toMatchObject({
+      serverPolicy: 'interrupt_fp',
+      interruptPriority: 101,
+    });
+    const result = simulateTimelineSystem(projection, 20);
+    expect(flatSlices(result)).toEqual([
+      ['low_np', 0, 1],
+      ['isr_low', 1, 2],
+      ['isr_high', 2, 4],
+      ['isr_low', 4, 5],
+      ['low_np', 5, 10],
+      ['high_app', 10, 11],
+    ]);
+  });
+
   it('reports unsupported constructs with failing reasons', () => {
     const invalidBursty = buildGeneralModel({
       processors: [{ name: 'cpu' }],
@@ -823,7 +1090,7 @@ describe('general timeline model and simulator', () => {
       'Composite',
     );
 
-    const polling = buildGeneralModel({
+    const invalidPolling = buildGeneralModel({
       processors: [{ name: 'cpu' }],
       tasks: [
         {
@@ -833,11 +1100,49 @@ describe('general timeline model and simulator', () => {
           period: '5',
           deadline: '5',
           serverPolicy: 'polling',
+          pollingPeriod: '0',
         },
       ],
     });
-    expect(projectTimelineModel(polling).reasons.join(' ')).toContain(
-      'not simulated yet',
+    expect(projectTimelineModel(invalidPolling).reasons.join(' ')).toContain(
+      'Polling_Period',
+    );
+
+    const invalidSporadic = buildGeneralModel({
+      processors: [{ name: 'cpu' }],
+      tasks: [
+        {
+          name: 'task',
+          processor: 'cpu',
+          wcet: '1',
+          period: '5',
+          deadline: '5',
+          serverPolicy: 'sporadic_server',
+          initialCapacity: '6',
+          replenishmentPeriod: '5',
+        },
+      ],
+    });
+    expect(projectTimelineModel(invalidSporadic).reasons.join(' ')).toContain(
+      'Initial_Capacity',
+    );
+
+    const invalidInterrupt = buildGeneralModel({
+      processors: [{ name: 'cpu' }],
+      tasks: [
+        {
+          name: 'task',
+          processor: 'cpu',
+          wcet: '1',
+          period: '5',
+          deadline: '5',
+          serverPolicy: 'interrupt_fp',
+          interruptPriority: '99999',
+        },
+      ],
+    });
+    expect(projectTimelineModel(invalidInterrupt).reasons.join(' ')).toContain(
+      'interrupt priority',
     );
 
     const sharedAcrossProcessors = buildGeneralModel({
@@ -1813,6 +2118,114 @@ describe('general timeline model and simulator', () => {
       missed: false,
     });
     expect(stats.tasks).toHaveLength(8);
+  });
+
+  it('projects and simulates bundled Polling, Sporadic Server, Interrupt_FP and Bursty examples', () => {
+    const examples = [
+      'polling_server_example',
+      'sporadic_server_example',
+      'example_5_1_2_2',
+      'example_5_3_5_1',
+      'example_5_3_5_2',
+      'example_5_3_5_3',
+      'example_5_3_5_4',
+      'bursty-polling-simple',
+      'example_5_3_6_1',
+    ];
+    for (const name of examples) {
+      const text = readFileSync(
+        path.resolve(
+          process.cwd(),
+          '..',
+          'third_party',
+          'mast',
+          'examples',
+          `${name}.txt`,
+        ),
+        'utf8',
+      );
+      const parsed = parseMastToVisual(text);
+      expect(parsed.parsed, name).toBe(true);
+      const projection = projectTimelineModel(parsed.model);
+      expect(
+        projection.eligible,
+        `${name}: ${projection.reasons.join('; ')}`,
+      ).toBe(true);
+      const horizon = Math.min(
+        MAX_TIMELINE_HORIZON,
+        Math.max(200, defaultTimelineHorizon(projection)),
+      );
+      const result = simulateTimelineSystem(projection, horizon);
+      expect(result.jobs.length, name).toBeGreaterThan(0);
+      expect(result.truncated, name).toBe(false);
+    }
+    const polling = parseMastToVisual(
+      readFileSync(
+        path.resolve(
+          process.cwd(),
+          '..',
+          'third_party',
+          'mast',
+          'examples',
+          'polling_server_example.txt',
+        ),
+        'utf8',
+      ),
+    );
+    const pollingProjection = projectTimelineModel(polling.model);
+    expect(
+      pollingProjection.tasks.find((task) => task.serverName === 's4'),
+    ).toMatchObject({
+      serverPolicy: 'polling',
+      pollingPeriod: 6,
+      pollingWorstOverhead: 0,
+    });
+    const sporadic = parseMastToVisual(
+      readFileSync(
+        path.resolve(
+          process.cwd(),
+          '..',
+          'third_party',
+          'mast',
+          'examples',
+          'sporadic_server_example.txt',
+        ),
+        'utf8',
+      ),
+    );
+    expect(
+      projectTimelineModel(sporadic.model).tasks.find(
+        (task) => task.serverName === 't4',
+      ),
+    ).toMatchObject({
+      serverPolicy: 'sporadic_server',
+      sporadicNormalPriority: 5,
+      sporadicBackgroundPriority: 1,
+      sporadicInitialCapacity: 2,
+      sporadicReplenishmentPeriod: 10,
+      sporadicMaxPendingReplenishments: 1,
+    });
+    const interrupts = parseMastToVisual(
+      readFileSync(
+        path.resolve(
+          process.cwd(),
+          '..',
+          'third_party',
+          'mast',
+          'examples',
+          'example_5_1_2_2.txt',
+        ),
+        'utf8',
+      ),
+    );
+    expect(
+      projectTimelineModel(interrupts.model).tasks.find(
+        (task) => task.serverName === 'Int_2',
+      ),
+    ).toMatchObject({
+      serverPolicy: 'interrupt_fp',
+      interruptPriority: 101,
+    });
   });
 
   it('simulates the bundled three-processor fork/join and fork/merge examples', () => {

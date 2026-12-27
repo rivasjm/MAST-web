@@ -53,8 +53,11 @@ function mapServerPolicy(
   if (server.policy === 'fixed_priority') return 'fixed_priority';
   if (server.policy === 'non_preemptible_fp') return 'non_preemptive_fp';
   if (server.policy === 'edf') return 'edf';
+  if (server.policy === 'polling') return 'polling';
+  if (server.policy === 'sporadic_server') return 'sporadic_server';
+  if (server.policy === 'interrupt_fp') return 'interrupt_fp';
   reasons.push(
-    `Transaction "${txLabel}" server "${server.name}" policy "${server.policy}" is not simulated yet (Fixed Priority, Non-preemptible FP and EDF are supported).`,
+    `Transaction "${txLabel}" server "${server.name}" policy "${server.policy}" is not simulated yet.`,
   );
   return null;
 }
@@ -701,6 +704,88 @@ export function projectTimelineModel(
       const serverPolicy = mapServerPolicy(server, reasons, txLabel);
       let effectiveServerPolicy = serverPolicy;
       let processorSpec: TimelineProcessorSpec | undefined;
+      let pollingPeriod: number | undefined;
+      let pollingWorstOverhead: number | undefined;
+      let sporadicNormalPriority: number | undefined;
+      let sporadicBackgroundPriority: number | undefined;
+      let sporadicInitialCapacity: number | undefined;
+      let sporadicReplenishmentPeriod: number | undefined;
+      let sporadicMaxPendingReplenishments: number | undefined;
+      let interruptPriority: number | undefined;
+      if (server && serverPolicy === 'polling') {
+        pollingPeriod = numeric(server.pollingPeriod ?? '');
+        if (!(pollingPeriod > 0)) {
+          reasons.push(
+            `Transaction "${txLabel}" server "${server.name}" Polling_Period must be a positive number.`,
+          );
+        }
+        const overheadText = (server.pollingWorstOverhead ?? '').trim();
+        const overhead = overheadText === '' ? 0 : numeric(overheadText);
+        if (!Number.isFinite(overhead) || overhead < 0) {
+          reasons.push(
+            `Transaction "${txLabel}" server "${server.name}" Polling_Worst_Overhead must be >= 0.`,
+          );
+          pollingWorstOverhead = 0;
+        } else {
+          pollingWorstOverhead = overhead;
+        }
+      } else if (server && serverPolicy === 'sporadic_server') {
+        sporadicNormalPriority = numeric(
+          (server.normalPriority ?? '').trim() !== ''
+            ? server.normalPriority!
+            : server.priority,
+        );
+        sporadicBackgroundPriority = numeric(server.backgroundPriority ?? '');
+        sporadicInitialCapacity = numeric(server.initialCapacity ?? '');
+        sporadicReplenishmentPeriod = numeric(server.replenishmentPeriod ?? '');
+        sporadicMaxPendingReplenishments = numeric(
+          server.maxPendingReplenishments ?? '',
+        );
+        if (!Number.isInteger(sporadicNormalPriority)) {
+          reasons.push(
+            `Transaction "${txLabel}" server "${server.name}" Sporadic Server Normal_Priority must be an integer.`,
+          );
+        }
+        if (!Number.isInteger(sporadicBackgroundPriority)) {
+          reasons.push(
+            `Transaction "${txLabel}" server "${server.name}" Sporadic Server Background_Priority must be an integer.`,
+          );
+        }
+        if (!(sporadicInitialCapacity > 0)) {
+          reasons.push(
+            `Transaction "${txLabel}" server "${server.name}" Sporadic Server Initial_Capacity must be positive.`,
+          );
+        }
+        if (!(sporadicReplenishmentPeriod > 0)) {
+          reasons.push(
+            `Transaction "${txLabel}" server "${server.name}" Sporadic Server Replenishment_Period must be positive.`,
+          );
+        }
+        if (
+          sporadicInitialCapacity! > 0 &&
+          sporadicReplenishmentPeriod! > 0 &&
+          sporadicInitialCapacity! > sporadicReplenishmentPeriod! + 1e-9
+        ) {
+          reasons.push(
+            `Transaction "${txLabel}" server "${server.name}" Sporadic Server Initial_Capacity cannot exceed Replenishment_Period.`,
+          );
+        }
+        if (
+          !Number.isInteger(sporadicMaxPendingReplenishments) ||
+          sporadicMaxPendingReplenishments! < 1
+        ) {
+          reasons.push(
+            `Transaction "${txLabel}" server "${server.name}" Sporadic Server Max_Pending_Replenishments must be a positive integer.`,
+          );
+        }
+      } else if (server && serverPolicy === 'interrupt_fp') {
+        interruptPriority = numeric(server.priority);
+        if (!Number.isInteger(interruptPriority)) {
+          reasons.push(
+            `Transaction "${txLabel}" server "${server.name}" Interrupt_FP priority must be an integer.`,
+          );
+        }
+      }
       if (!server) {
         reasons.push(
           `Transaction "${txLabel}" references missing scheduling server "${serverName || '(none)'}".`,
@@ -729,6 +814,31 @@ export function projectTimelineModel(
             // Network servers always execute as non-preemptive fixed-priority
             // jobs on the network resource lane.
             effectiveServerPolicy = 'non_preemptive_fp';
+          } else {
+            reasons.push(
+              `Transaction "${txLabel}" server "${server.name}" policy "${server.policy}" is not supported on Fixed_Priority_Network "${network.name}".`,
+            );
+          }
+        }
+        if (serverPolicy === 'interrupt_fp' && processorSpec) {
+          const processorSpecName = processorSpec.name;
+          const visualProcessor = model.processors.find((item) =>
+            sameName(item.name, processorSpecName),
+          );
+          if (visualProcessor) {
+            const maxInterrupt = numeric(visualProcessor.maxInterruptPriority);
+            const minInterrupt = numeric(visualProcessor.minInterruptPriority);
+            if (
+              Number.isInteger(interruptPriority) &&
+              Number.isFinite(maxInterrupt) &&
+              Number.isFinite(minInterrupt) &&
+              (interruptPriority! < minInterrupt ||
+                interruptPriority! > maxInterrupt)
+            ) {
+              reasons.push(
+                `Transaction "${txLabel}" server "${server.name}" interrupt priority ${interruptPriority} is outside processor "${visualProcessor.name}" range ${minInterrupt}..${maxInterrupt}.`,
+              );
+            }
           }
         }
         if (!scheduler && !network) {
@@ -753,8 +863,8 @@ export function projectTimelineModel(
           }
         }
         if (
-          (serverPolicy === 'fixed_priority' ||
-            serverPolicy === 'non_preemptive_fp') &&
+          serverPolicy !== 'edf' &&
+          serverPolicy !== 'sporadic_server' &&
           !Number.isFinite(numeric(server.priority))
         ) {
           reasons.push(
@@ -797,6 +907,10 @@ export function projectTimelineModel(
       handlerSpec.serverName = server?.name ?? serverName;
       taskIds.push(taskId);
 
+      const taskPriority =
+        server?.policy === 'sporadic_server'
+          ? server.normalPriority ?? server.priority
+          : server?.priority ?? '';
       tasks.push({
         id: taskId,
         name: taskName,
@@ -818,10 +932,28 @@ export function projectTimelineModel(
         ...(burstCount !== undefined ? { burstCount } : {}),
         deadline: taskDeadlineText,
         wcet: wcetText,
-        priority: server?.priority ?? '',
+        priority: taskPriority,
         schedulingDeadline: schedulingDeadlineText,
         resourceIds: operationResourceIds,
         resourceNames: operationResourceNames,
+        ...(pollingPeriod !== undefined ? { pollingPeriod } : {}),
+        ...(pollingWorstOverhead !== undefined ? { pollingWorstOverhead } : {}),
+        ...(sporadicNormalPriority !== undefined
+          ? { sporadicNormalPriority }
+          : {}),
+        ...(sporadicBackgroundPriority !== undefined
+          ? { sporadicBackgroundPriority }
+          : {}),
+        ...(sporadicInitialCapacity !== undefined
+          ? { sporadicInitialCapacity }
+          : {}),
+        ...(sporadicReplenishmentPeriod !== undefined
+          ? { sporadicReplenishmentPeriod }
+          : {}),
+        ...(sporadicMaxPendingReplenishments !== undefined
+          ? { sporadicMaxPendingReplenishments }
+          : {}),
+        ...(interruptPriority !== undefined ? { interruptPriority } : {}),
       });
     }
 

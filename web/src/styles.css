@@ -8488,6 +8488,29 @@ select:disabled {
   appearance: none;
 }
 
+.timeline-overhead-block,
+.timeline-overhead-block:focus-visible {
+  background: repeating-linear-gradient(
+    -45deg,
+    #64748b,
+    #64748b 4px,
+    #4b5563 4px,
+    #4b5563 8px
+  );
+  color: #f8fafc;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.timeline-overhead-polling {
+  background: repeating-linear-gradient(
+    -45deg,
+    #7c3aed,
+    #7c3aed 4px,
+    #6d28d9 4px,
+    #6d28d9 8px
+  );
+}
+
 .timeline-block:focus-visible {
   outline: 2px solid var(--focus-ring-solid);
   outline-offset: 1px;
@@ -8801,7 +8824,7 @@ select:disabled {
 .timeline-stats-processor-grid .timeline-stats-row {
   display: grid;
   grid-template-columns:
-    minmax(170px, 1.5fr) repeat(8, minmax(58px, 1fr)) minmax(82px, 1.1fr);
+    minmax(170px, 1.5fr) repeat(9, minmax(58px, 1fr)) minmax(82px, 1.1fr);
   align-items: center;
   gap: 6px;
 }

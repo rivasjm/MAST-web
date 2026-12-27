@@ -153,7 +153,7 @@ export function renderTimelineExport({
             transactions.length === 1 ? '' : 's'
           }`
         : ''
-    }`,
+    }${(result.overheadSlices?.length ?? 0) > 0 ? ' · overheads included' : ''}`,
     MARGIN,
     42,
   );
@@ -246,6 +246,49 @@ export function renderTimelineExport({
     }
   };
 
+  const overheadColor: Record<string, string> = {
+    polling: '#7c3aed',
+    context_switch: '#64748b',
+    isr_switch: '#0f766e',
+    system_timer: '#b45309',
+  };
+
+  const drawOverheadBlock = (
+    overhead: NonNullable<TimelineResult['overheadSlices']>[number],
+    y: number,
+    height: number,
+  ) => {
+    const start = Math.max(from, overhead.start);
+    const end = Math.min(to, overhead.end);
+    if (end <= from || start >= to || end <= start) return;
+    const x1 = xFor(start);
+    const x2 = xFor(end);
+    const width = Math.max(1.5, x2 - x1);
+    const positionX = Math.max(xFor(from), x1);
+    const clippedWidth = Math.min(width, xFor(to) - positionX);
+    if (clippedWidth <= 0) return;
+    ctx.save();
+    ctx.fillStyle = overheadColor[overhead.kind] ?? '#64748b';
+    ctx.globalAlpha = 0.78;
+    ctx.fillRect(positionX, y, clippedWidth, height);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(positionX + 0.5, y + 0.5, Math.max(0, clippedWidth - 1), height - 1);
+    if (clippedWidth >= 42) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(positionX + 2, y, clippedWidth - 4, height);
+      ctx.clip();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 8.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(overhead.label, positionX + 4, y + height / 2);
+      ctx.restore();
+    }
+    ctx.restore();
+  };
+
   const drawTaskLane = (task: TimelineTaskMeta, y: number) => {
     const periodLabel =
       task.eventKind === 'sporadic'
@@ -282,11 +325,23 @@ export function renderTimelineExport({
         : '';
     const burstSuffix =
       task.eventKind === 'bursty' ? ` x${task.burstCount ?? 1}` : '';
+    const serverSuffix =
+      task.serverPolicy === 'polling'
+        ? ` POLL=${formatTime(task.pollingPeriod ?? 0)}`
+        : task.serverPolicy === 'sporadic_server'
+          ? ` SS=${formatTime(task.sporadicInitialCapacity ?? 0)}/${formatTime(
+              task.sporadicReplenishmentPeriod ?? 0,
+            )}`
+          : task.serverPolicy === 'interrupt_fp'
+            ? ` ISR=${task.interruptPriority ?? task.priority}`
+            : task.serverPolicy === 'non_preemptive_fp'
+              ? ' NP'
+              : '';
     const extra = `${chainPrefix}${
       task.policy === 'edf'
         ? `C=${task.wcet} ${periodLabel}=${task.period} D=${deadlineLabel} S=${task.schedulingDeadline}`
         : `C=${task.wcet} ${periodLabel}=${task.period} D=${deadlineLabel} P=${task.priority}`
-    }${burstSuffix}${jitterSuffix}${processorSuffix}`;
+    }${serverSuffix}${burstSuffix}${jitterSuffix}${processorSuffix}`;
     drawRowLabel(y, ROW_H, task.name, task.color, extra);
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(LABEL_W, y + 4, TIME_W, ROW_H - 8);
@@ -334,6 +389,10 @@ export function renderTimelineExport({
       for (const slice of result.slices) {
         if (slice.processorIndex !== processor.index) continue;
         drawSliceBlock(slice, y + 7, ROW_H - 14);
+      }
+      for (const overhead of result.overheadSlices ?? []) {
+        if (overhead.processorIndex !== processor.index) continue;
+        drawOverheadBlock(overhead, y + 10, ROW_H - 20);
       }
       if (isProcessorExpanded(processor.id)) {
         const procTasks = result.tasks.filter(

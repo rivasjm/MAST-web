@@ -73,6 +73,8 @@ export interface TimelineProcessorStats {
   busy: number;
   idle: number;
   busyPercent: number;
+  overhead: number;
+  overheadSlices: number;
   slices: number;
   jobs: number;
   completed: number;
@@ -356,13 +358,21 @@ export function computeTimelineStats(result: TimelineResult): TimelineStats {
     const procSlices = result.slices.filter(
       (slice) => slice.processorIndex === processor.index,
     );
+    const procOverheadSlices = (result.overheadSlices ?? []).filter(
+      (slice) => slice.processorIndex === processor.index,
+    );
     const procJobs = result.jobs.filter(
       (job) => job.processorIndex === processor.index,
     );
-    const busy = procSlices.reduce(
+    const taskBusy = procSlices.reduce(
       (sum, slice) => sum + Math.max(0, slice.end - slice.start),
       0,
     );
+    const overhead = procOverheadSlices.reduce(
+      (sum, slice) => sum + Math.max(0, slice.end - slice.start),
+      0,
+    );
+    const busy = taskBusy + overhead;
     const completed = procJobs.filter((job) => job.finish !== null).length;
     const procWorst = procTasks.reduce<{
       response: number | null;
@@ -394,6 +404,8 @@ export function computeTimelineStats(result: TimelineResult): TimelineStats {
       busy,
       idle: Math.max(0, result.horizon - busy),
       busyPercent: (busy / horizon) * 100,
+      overhead,
+      overheadSlices: procOverheadSlices.length,
       slices: procSlices.length,
       jobs: procJobs.length,
       completed,
@@ -406,10 +418,15 @@ export function computeTimelineStats(result: TimelineResult): TimelineStats {
     };
   });
 
-  const busy = result.slices.reduce(
+  const taskBusy = result.slices.reduce(
     (sum, slice) => sum + Math.max(0, slice.end - slice.start),
     0,
   );
+  const overhead = (result.overheadSlices ?? []).reduce(
+    (sum, slice) => sum + Math.max(0, slice.end - slice.start),
+    0,
+  );
+  const busy = taskBusy + overhead;
   const completed = result.jobs.filter((job) => job.finish !== null).length;
   const unfinished = result.jobs.length - completed;
   const missed = result.jobs.filter((job) => job.missed).length;
@@ -424,6 +441,8 @@ export function computeTimelineStats(result: TimelineResult): TimelineStats {
       busy,
       idle: Math.max(0, result.horizon * processorCount - busy),
       busyPercent: (busy / (horizon * processorCount)) * 100,
+      overhead,
+      overheadSlices: (result.overheadSlices ?? []).length,
       slices: result.slices.length,
       jobs: result.jobs.length,
       completed,
