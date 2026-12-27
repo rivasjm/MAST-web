@@ -624,4 +624,134 @@ describe('general timeline model and simulator', () => {
       'multiple processors',
     );
   });
+
+  it('simulates Activity -> Activity handler chains with precedence and end-to-end transaction jobs', () => {
+    const base = buildGeneralModel({
+      processors: [{ name: 'cpu', policy: 'fixed_priority' }],
+      tasks: [],
+    });
+    const scheduler = base.schedulers[0];
+    const external = createVisualExternalEvent('e', {
+      type: 'Periodic',
+      period: '20',
+      phase: '0',
+      maxJitter: '0',
+    });
+    const intermediate = createVisualInternalEvent('i1', {
+      timingType: '',
+      deadline: '',
+    });
+    const output = createVisualInternalEvent('o', {
+      timingType: 'Hard_Global_Deadline',
+      deadline: '10',
+      referencedEvent: 'e',
+    });
+    const op1 = createVisualOperation({ name: 'op1', worstExecution: '4' });
+    const op2 = createVisualOperation({ name: 'op2', worstExecution: '2' });
+    const server1 = createVisualServer(scheduler.name, {
+      name: 's1',
+      priority: '1',
+      deadline: '20',
+    });
+    const server2 = createVisualServer(scheduler.name, {
+      name: 's2',
+      priority: '2',
+      deadline: '20',
+    });
+    const transaction = createVisualTransaction('tr1', {
+      externalEvents: [external],
+      internalEvents: [intermediate, output],
+      handlers: [
+        createVisualEventHandler({
+          type: 'Activity',
+          inputEvent: 'e',
+          outputEvent: 'i1',
+          operation: 'op1',
+          server: 's1',
+        }),
+        createVisualEventHandler({
+          type: 'System_Timed_Activity',
+          inputEvent: 'i1',
+          outputEvent: 'o',
+          operation: 'op2',
+          server: 's2',
+        }),
+      ],
+    });
+    const model: VisualModel = {
+      ...base,
+      servers: [server1, server2],
+      operations: [op1, op2],
+      transactions: [transaction],
+    };
+    const projection = projectTimelineModel(model);
+    expect(projection.eligible).toBe(true);
+    expect(projection.reasons).toEqual([]);
+    expect(projection.tasks.map((task) => task.name)).toEqual([
+      'tr1.op1',
+      'tr1.op2',
+    ]);
+    expect(projection.transactions).toHaveLength(1);
+    expect(projection.transactions?.[0].handlers.map((h) => h.type)).toEqual([
+      'Activity',
+      'System_Timed_Activity',
+    ]);
+    expect(projection.transactions?.[0].deadline).toBe('10');
+
+    const result = simulateTimelineSystem(projection, 20);
+    expect(flatSlices(result)).toEqual([
+      ['tr1.op1', 0, 4],
+      ['tr1.op2', 4, 6],
+    ]);
+    expect(result.tasks.map((task) => task.transactionName)).toEqual([
+      'tr1',
+      'tr1',
+    ]);
+    expect(result.transactions?.[0]).toMatchObject({
+      name: 'tr1',
+      taskNames: ['tr1.op1', 'tr1.op2'],
+      deadline: '10',
+    });
+    expect(result.transactionJobs).toHaveLength(1);
+    expect(result.transactionJobs?.[0]).toMatchObject({
+      transactionName: 'tr1',
+      release: 0,
+      deadline: 10,
+      finish: 6,
+      missed: false,
+    });
+    const secondJob = result.jobs.find(
+      (job) => job.taskName === 'tr1.op2',
+    );
+    expect(secondJob).toMatchObject({ release: 4, finish: 6, missed: false });
+
+    const stats = computeTimelineStats(result);
+    expect(stats.transactions).toHaveLength(1);
+    expect(stats.transactions[0]).toMatchObject({
+      name: 'tr1',
+      taskNames: ['tr1.op1', 'tr1.op2'],
+      handlerCount: 2,
+      handlerTypes: ['Activity', 'System_Timed_Activity'],
+      jobs: 1,
+      completed: 1,
+      missed: 0,
+      worstResponse: 6,
+    });
+    expect(stats.transactions[0].jobStats[0]).toMatchObject({
+      release: 0,
+      deadline: 10,
+      start: 0,
+      finish: 6,
+      response: 6,
+      execution: 6,
+      sliceCount: 2,
+      missed: false,
+      unfinished: false,
+      isWorstResponse: true,
+    });
+    expect(stats.tasks.map((task) => [task.task.name, task.jobs])).toEqual([
+      ['tr1.op1', 1],
+      ['tr1.op2', 1],
+    ]);
+  });
 });

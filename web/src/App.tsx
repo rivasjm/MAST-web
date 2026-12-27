@@ -181,6 +181,7 @@ const EMPTY_TIMELINE_PROJECTION: TimelineSystemProjection = {
   processors: [],
   tasks: [],
   resources: [],
+  transactions: [],
 };
 
 /**
@@ -209,6 +210,7 @@ function projectSavedTimeline(record: SavedSystemRecord): TimelineSystemProjecti
       processors: [],
       tasks: [],
       resources: [],
+      transactions: [],
     };
   }
   return projectTimelineModel(model);

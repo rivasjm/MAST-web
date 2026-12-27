@@ -1,10 +1,12 @@
 import {
   normalizeVisualModel,
+  type VisualEventHandler,
   type VisualModel,
   type VisualServer,
 } from './mastModel';
 import type {
   TimelineEventKind,
+  TimelineHandlerSpec,
   TimelinePolicy,
   TimelineProcessorSpec,
   TimelineResourceProtocol,
@@ -12,6 +14,7 @@ import type {
   TimelineServerPolicy,
   TimelineSystemProjection,
   TimelineTaskSpec,
+  TimelineTransactionSpec,
 } from './timeline';
 
 function numeric(value: string): number {
@@ -83,6 +86,7 @@ export function projectTimelineModel(
       processors: [],
       tasks: [],
       resources,
+      transactions: [],
     };
   }
 
@@ -159,12 +163,19 @@ export function projectTimelineModel(
   }
 
   const tasks: TimelineTaskSpec[] = [];
+  const transactionSpecs: TimelineTransactionSpec[] = [];
   const resourceByName = new Map(
     model.sharedResources.map((resource) => [
       resource.name.trim().toLowerCase(),
       resource,
     ]),
   );
+  const validTimingTypes = new Set([
+    'Hard_Global_Deadline',
+    'Soft_Global_Deadline',
+    'Hard_Local_Deadline',
+    'Soft_Local_Deadline',
+  ]);
 
   for (const tx of model.transactions) {
     const txLabel = tx.name.trim() || '(unnamed transaction)';
@@ -176,20 +187,18 @@ export function projectTimelineModel(
         `Transaction "${txLabel}" must have exactly one external event (found ${tx.externalEvents.length}).`,
       );
     }
-    if (tx.internalEvents.length !== 1) {
+    if (tx.internalEvents.length < 1) {
       reasons.push(
-        `Transaction "${txLabel}" must have exactly one internal event (found ${tx.internalEvents.length}).`,
+        `Transaction "${txLabel}" must have at least one internal event.`,
       );
     }
-    if (tx.handlers.length !== 1) {
+    if (tx.handlers.length < 1) {
       reasons.push(
-        `Transaction "${txLabel}" must have exactly one event handler for the timeline (found ${tx.handlers.length}).`,
+        `Transaction "${txLabel}" must have at least one event handler for the timeline (found ${tx.handlers.length}).`,
       );
     }
 
     const external = tx.externalEvents[0];
-    const internal = tx.internalEvents[0];
-    const handler = tx.handlers[0];
 
     let eventKind: TimelineEventKind = 'periodic';
     let periodText = '';
@@ -236,186 +245,468 @@ export function projectTimelineModel(
       }
     }
 
-    let deadlineText = '';
-    let deadlineValue = Number.NaN;
-    if (internal) {
-      if (
-        internal.timingType !== 'Hard_Global_Deadline' &&
-        internal.timingType !== 'Soft_Global_Deadline' &&
-        internal.timingType !== 'Hard_Local_Deadline' &&
-        internal.timingType !== 'Soft_Local_Deadline'
-      ) {
+    // Canonical event names (MAST identifiers are case-insensitive).
+    const eventNames = new Map<string, string>();
+    for (const event of [...tx.externalEvents, ...tx.internalEvents]) {
+      const name = event.name.trim();
+      if (!name) {
+        reasons.push(`Transaction "${txLabel}" has an unnamed event.`);
+        continue;
+      }
+      const key = name.toLowerCase();
+      if (eventNames.has(key)) {
         reasons.push(
-          `Transaction "${txLabel}" internal event must have a Hard/Soft Global/Local deadline timing requirement.`,
+          `Transaction "${txLabel}" has duplicate event name "${name}".`,
+        );
+      } else {
+        eventNames.set(key, name);
+      }
+    }
+    const internalLower = new Set(
+      tx.internalEvents.map((event) => event.name.trim().toLowerCase()),
+    );
+
+    interface TimedEventInfo {
+      name: string;
+      deadlineText: string;
+      deadlineValue: number;
+    }
+    const timedEvents = new Map<string, TimedEventInfo>();
+    for (const internal of tx.internalEvents) {
+      const canonical =
+        eventNames.get(internal.name.trim().toLowerCase()) ??
+        internal.name.trim();
+      if (internal.timingType === '') continue;
+      if (!validTimingTypes.has(internal.timingType)) {
+        reasons.push(
+          `Transaction "${txLabel}" internal event "${canonical}" has unsupported timing requirement "${internal.timingType}".`,
         );
       }
-      deadlineValue = numeric(internal.deadline);
-      deadlineText = internal.deadline;
-      if (!(deadlineValue > 0)) {
-        reasons.push(`Transaction "${txLabel}" deadline must be a positive number.`);
+      const value = numeric(internal.deadline);
+      if (!(value > 0)) {
+        reasons.push(
+          `Transaction "${txLabel}" deadline must be a positive number.`,
+        );
       }
-      if (external && !sameName(internal.referencedEvent || '', external.name)) {
+      if (
+        external &&
+        !sameName(internal.referencedEvent || '', external.name)
+      ) {
         reasons.push(
           `Transaction "${txLabel}" deadline must reference its external event "${external.name}".`,
         );
       }
+      if (canonical && value > 0) {
+        timedEvents.set(canonical.toLowerCase(), {
+          name: canonical,
+          deadlineText: internal.deadline,
+          deadlineValue: value,
+        });
+      }
     }
 
-    let operationName = '';
-    let serverName = '';
-    if (handler) {
-      if (handler.type !== 'Activity' && handler.type !== 'System_Timed_Activity') {
-        reasons.push(
-          `Transaction "${txLabel}" handler type "${handler.type}" is not simulated yet (Activity and System_Timed_Activity are supported).`,
-        );
-      }
-      if (
-        handler.inputEvents.filter((name) => name.trim() !== '').length > 0 ||
-        handler.outputEvents.filter((name) => name.trim() !== '').length > 0
+    const handlerSpecs: TimelineHandlerSpec[] = [];
+    const activityDrafts: Array<{
+      spec: TimelineHandlerSpec;
+      raw: VisualEventHandler;
+    }> = [];
+    const consumedInputs = new Set<string>();
+    const producedOutputs = new Set<string>();
+    const handlersByInput = new Map<string, TimelineHandlerSpec[]>();
+
+    for (const [handlerIndex, handler] of tx.handlers.entries()) {
+      const type = handler.type || 'Activity';
+      let inputRaw: string[] = [];
+      let outputRaw: string[] = [];
+      let requiresInputs = false;
+      let requiresOutputs = false;
+      if (type === 'Activity' || type === 'System_Timed_Activity') {
+        inputRaw = [handler.inputEvent];
+        outputRaw = [handler.outputEvent];
+      } else if (type === 'Concentrator' || type === 'Barrier') {
+        inputRaw = handler.inputEvents;
+        outputRaw = [handler.outputEvent];
+        requiresInputs = true;
+      } else if (
+        type === 'Delivery_Server' ||
+        type === 'Query_Server' ||
+        type === 'Multicast'
       ) {
+        inputRaw = [handler.inputEvent];
+        outputRaw = handler.outputEvents;
+        requiresOutputs = true;
+      } else if (
+        type === 'Rate_Divisor' ||
+        type === 'Delay' ||
+        type === 'Offset'
+      ) {
+        inputRaw = [handler.inputEvent];
+        outputRaw = [handler.outputEvent];
+      } else {
         reasons.push(
-          `Transaction "${txLabel}" handler cannot use multi-input or multi-output lists yet.`,
+          `Transaction "${txLabel}" handler type "${type}" is not simulated yet.`,
         );
+        continue;
       }
-      if (external && !sameName(handler.inputEvent, external.name)) {
-        reasons.push(
-          `Transaction "${txLabel}" handler must consume the external event "${external.name}".`,
-        );
-      }
-      if (internal && !sameName(handler.outputEvent, internal.name)) {
-        reasons.push(
-          `Transaction "${txLabel}" handler must produce the internal event "${internal.name}".`,
-        );
-      }
-      operationName = handler.operation;
-      serverName = handler.server;
-    }
 
-    const operation = model.operations.find((item) =>
-      sameName(item.name, operationName),
-    );
-    let wcetText = '';
-    let wcetValue = Number.NaN;
-    const operationResourceIds: string[] = [];
-    const operationResourceNames: string[] = [];
-    if (!operation) {
-      reasons.push(
-        `Transaction "${txLabel}" references missing operation "${operationName || '(none)'}".`,
-      );
-    } else {
-      if (operation.type === 'Composite') {
+      if (requiresInputs && inputRaw.filter((name) => name.trim() !== '').length === 0) {
         reasons.push(
-          `Transaction "${txLabel}" operation "${operation.name}" is Composite; composite operation execution is not simulated yet.`,
-        );
-      } else if (operation.type !== 'Simple' && operation.type !== 'Enclosing') {
-        reasons.push(
-          `Transaction "${txLabel}" operation "${operation.name}" type "${operation.type}" is not simulated yet.`,
+          `Transaction "${txLabel}" ${type} requires at least one input event.`,
         );
       }
-      if (operation.compositeOperations.some((name) => name.trim() !== '')) {
+      if (requiresOutputs && outputRaw.filter((name) => name.trim() !== '').length === 0) {
         reasons.push(
-          `Transaction "${txLabel}" operation "${operation.name}" cannot have member operations yet.`,
+          `Transaction "${txLabel}" ${type} requires at least one output event.`,
         );
       }
-      wcetValue = numeric(operation.worstExecution);
-      wcetText = operation.worstExecution;
-      if (!(wcetValue > 0)) {
-        reasons.push(
-          `Transaction "${txLabel}" WCET must be a positive number.`,
-        );
-      }
-      for (const resourceName of operation.sharedResources) {
-        const resource = resourceByName.get(resourceName.trim().toLowerCase());
-        if (!resource) {
+
+      const resolveEvent = (rawName: string): string | null => {
+        const trimmed = rawName.trim();
+        if (!trimmed) return null;
+        return eventNames.get(trimmed.toLowerCase()) ?? null;
+      };
+
+      const inputEvents: string[] = [];
+      for (const rawName of inputRaw) {
+        const resolved = resolveEvent(rawName);
+        if (!resolved) {
           reasons.push(
-            `Operation "${operation.name}" references missing shared resource "${resourceName}".`,
+            `Transaction "${txLabel}" ${type} input event "${rawName || '(none)'}" does not exist.`,
           );
           continue;
         }
-        if (!operationResourceIds.includes(resource.id)) {
-          operationResourceIds.push(resource.id);
-          operationResourceNames.push(resource.name);
-        }
+        if (!inputEvents.includes(resolved)) inputEvents.push(resolved);
+        consumedInputs.add(resolved.toLowerCase());
       }
-    }
-
-    const server = model.servers.find((item) => sameName(item.name, serverName));
-    const serverPolicy = mapServerPolicy(server, reasons, txLabel);
-    let processorSpec: TimelineProcessorSpec | undefined;
-    if (!server) {
-      reasons.push(
-        `Transaction "${txLabel}" references missing scheduling server "${serverName || '(none)'}".`,
-      );
-    } else {
-      const scheduler = model.schedulers.find((item) =>
-        sameName(item.name, server.scheduler),
-      );
-      processorSpec = scheduler
-        ? processorBySchedulerName.get(scheduler.name.trim().toLowerCase())
-        : undefined;
-      if (!scheduler || !processorSpec) {
-        reasons.push(
-          `Transaction "${txLabel}" server "${server.name}" must be attached to a processor's primary scheduler.`,
-        );
-      }
-      if (processorSpec && serverPolicy) {
-        if (processorSpec.policy === 'edf' && serverPolicy !== 'edf') {
+      const outputEvents: string[] = [];
+      for (const rawName of outputRaw) {
+        const resolved = resolveEvent(rawName);
+        if (!resolved) {
           reasons.push(
-            `Transaction "${txLabel}" server "${server.name}" must use an EDF server under an EDF scheduler.`,
+            `Transaction "${txLabel}" ${type} output event "${rawName || '(none)'}" does not exist.`,
+          );
+          continue;
+        }
+        if (!internalLower.has(resolved.toLowerCase())) {
+          reasons.push(
+            `Transaction "${txLabel}" ${type} output event "${rawName}" must be an internal event.`,
+          );
+          continue;
+        }
+        if (!outputEvents.includes(resolved)) outputEvents.push(resolved);
+        producedOutputs.add(resolved.toLowerCase());
+      }
+
+      const spec: TimelineHandlerSpec = {
+        id: handler.id || `${tx.id}:handler-${handlerIndex}`,
+        type,
+        transactionId: tx.id,
+        inputEvents,
+        outputEvents,
+      };
+
+      if (type === 'Activity' || type === 'System_Timed_Activity') {
+        spec.operationName = handler.operation;
+        spec.serverName = handler.server;
+        activityDrafts.push({ spec, raw: handler });
+      } else if (type === 'Rate_Divisor') {
+        const factor = numeric(handler.rateFactor);
+        if (!Number.isInteger(factor) || factor <= 0) {
+          reasons.push(
+            `Transaction "${txLabel}" Rate_Divisor rate factor must be a positive integer.`,
           );
         }
+        spec.rateFactor = Number.isInteger(factor) && factor > 0 ? factor : 1;
+      } else if (type === 'Delay' || type === 'Offset') {
+        const parseInterval = (label: string, text: string) => {
+          const trimmed = text.trim();
+          if (!trimmed) return { value: 0, provided: false, valid: true };
+          const value = numeric(trimmed);
+          if (!Number.isFinite(value) || value < 0) {
+            reasons.push(
+              `Transaction "${txLabel}" ${type} ${label} must be >= 0.`,
+            );
+            return { value: 0, provided: true, valid: false };
+          }
+          return { value, provided: true, valid: true };
+        };
+        const minInfo = parseInterval('minimum delay', handler.delayMinInterval);
+        const maxInfo = parseInterval('maximum delay', handler.delayMaxInterval);
         if (
-          processorSpec.policy === 'fixed_priority' &&
-          serverPolicy === 'edf'
+          minInfo.valid &&
+          maxInfo.valid &&
+          minInfo.provided &&
+          maxInfo.provided &&
+          minInfo.value > maxInfo.value
         ) {
           reasons.push(
-            `Transaction "${txLabel}" server "${server.name}" cannot use EDF under a Fixed Priority scheduler.`,
+            `Transaction "${txLabel}" ${type} minimum delay cannot exceed maximum delay.`,
           );
         }
+        spec.delayMin = minInfo.value;
+        spec.delayMax = maxInfo.provided ? maxInfo.value : minInfo.value;
+        if (type === 'Offset') {
+          const resolved = resolveEvent(handler.referencedEvent);
+          if (!resolved) {
+            reasons.push(
+              `Transaction "${txLabel}" Offset referenced event "${handler.referencedEvent || '(none)'}" does not exist.`,
+            );
+          } else {
+            spec.referencedEvent = resolved;
+          }
+        }
+      } else if (type === 'Delivery_Server' || type === 'Query_Server') {
+        spec.deliveryPolicy = handler.deliveryPolicy;
+        spec.requestPolicy = handler.requestPolicy;
       }
-      if (
-        (serverPolicy === 'fixed_priority' ||
-          serverPolicy === 'non_preemptive_fp') &&
-        !Number.isFinite(numeric(server.priority))
-      ) {
+
+      handlerSpecs.push(spec);
+      for (const input of inputEvents) {
+        const key = input.toLowerCase();
+        const list = handlersByInput.get(key) ?? [];
+        list.push(spec);
+        handlersByInput.set(key, list);
+      }
+    }
+
+    // Final end-to-end deadline: prefer terminal (sink) timed internal events.
+    const timedList = [...timedEvents.values()];
+    const terminalTimed = timedList.filter(
+      (event) => !consumedInputs.has(event.name.toLowerCase()),
+    );
+    const deadlineCandidates = terminalTimed.length > 0 ? terminalTimed : timedList;
+    const deadlineEvent = deadlineCandidates.reduce<
+      (typeof deadlineCandidates)[number] | null
+    >(
+      (best, item) =>
+        best === null || item.deadlineValue < best.deadlineValue ? item : best,
+      null,
+    );
+    const deadlineText = deadlineEvent?.deadlineText ?? '';
+
+    for (const internal of tx.internalEvents) {
+      const name = internal.name.trim();
+      if (!name) continue;
+      if (!producedOutputs.has(name.toLowerCase())) {
         reasons.push(
-          `Transaction "${txLabel}" server "${server.name}" must have a numeric fixed priority.`,
+          `Transaction "${txLabel}" internal event "${name}" is not produced by any event handler.`,
+        );
+      }
+    }
+    if (
+      external &&
+      external.name.trim() !== '' &&
+      !consumedInputs.has(external.name.trim().toLowerCase())
+    ) {
+      reasons.push(
+        `Transaction "${txLabel}" external event "${external.name}" is not consumed by any event handler.`,
+      );
+    }
+
+    const reachableHandlers = new Set<string>();
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+    let hasCycle = false;
+    const visitEvent = (eventKey: string): void => {
+      if (visited.has(eventKey)) return;
+      if (visiting.has(eventKey)) {
+        hasCycle = true;
+        return;
+      }
+      visiting.add(eventKey);
+      for (const spec of handlersByInput.get(eventKey) ?? []) {
+        reachableHandlers.add(spec.id);
+        for (const output of spec.outputEvents) {
+          visitEvent(output.toLowerCase());
+        }
+      }
+      visiting.delete(eventKey);
+      visited.add(eventKey);
+    };
+    if (external && external.name.trim() !== '') {
+      visitEvent(external.name.trim().toLowerCase());
+    }
+    if (hasCycle) {
+      reasons.push(
+        `Transaction "${txLabel}" has a cycle in its event handler chain.`,
+      );
+    }
+    for (const spec of handlerSpecs) {
+      if (!reachableHandlers.has(spec.id)) {
+        reasons.push(
+          `Transaction "${txLabel}" ${spec.type} handler is not reachable from the external event.`,
         );
       }
     }
 
-    const serverScheduling = server ? numeric(server.deadline) : Number.NaN;
-    const useServerDeadline =
-      Number.isFinite(serverScheduling) && serverScheduling > 0;
-    const schedulingDeadlineText = useServerDeadline
-      ? server!.deadline
-      : deadlineText;
+    const taskIds: string[] = [];
+    const usedTaskNames = new Set<string>();
+    for (const draft of activityDrafts) {
+      const { spec: handlerSpec, raw: handler } = draft;
+      const operationName = handler.operation;
+      const serverName = handler.server;
 
-    const effectivePolicy = processorSpec?.policy ??
-      (serverPolicy === 'edf' ? 'edf' : 'fixed_priority');
-    tasks.push({
+      const operation = model.operations.find((item) =>
+        sameName(item.name, operationName),
+      );
+      let wcetText = '';
+      let wcetValue = Number.NaN;
+      const operationResourceIds: string[] = [];
+      const operationResourceNames: string[] = [];
+      if (!operation) {
+        reasons.push(
+          `Transaction "${txLabel}" references missing operation "${operationName || '(none)'}".`,
+        );
+      } else {
+        if (operation.type === 'Composite') {
+          reasons.push(
+            `Transaction "${txLabel}" operation "${operation.name}" is Composite; composite operation execution is not simulated yet.`,
+          );
+        } else if (operation.type !== 'Simple' && operation.type !== 'Enclosing') {
+          reasons.push(
+            `Transaction "${txLabel}" operation "${operation.name}" type "${operation.type}" is not simulated yet.`,
+          );
+        }
+        if (operation.compositeOperations.some((name) => name.trim() !== '')) {
+          reasons.push(
+            `Transaction "${txLabel}" operation "${operation.name}" cannot have member operations yet.`,
+          );
+        }
+        wcetValue = numeric(operation.worstExecution);
+        wcetText = operation.worstExecution;
+        if (!(wcetValue > 0)) {
+          reasons.push(
+            `Transaction "${txLabel}" WCET must be a positive number.`,
+          );
+        }
+        for (const resourceName of operation.sharedResources) {
+          const resource = resourceByName.get(resourceName.trim().toLowerCase());
+          if (!resource) {
+            reasons.push(
+              `Operation "${operation.name}" references missing shared resource "${resourceName}".`,
+            );
+            continue;
+          }
+          if (!operationResourceIds.includes(resource.id)) {
+            operationResourceIds.push(resource.id);
+            operationResourceNames.push(resource.name);
+          }
+        }
+      }
+
+      const server = model.servers.find((item) => sameName(item.name, serverName));
+      const serverPolicy = mapServerPolicy(server, reasons, txLabel);
+      let processorSpec: TimelineProcessorSpec | undefined;
+      if (!server) {
+        reasons.push(
+          `Transaction "${txLabel}" references missing scheduling server "${serverName || '(none)'}".`,
+        );
+      } else {
+        const scheduler = model.schedulers.find((item) =>
+          sameName(item.name, server.scheduler),
+        );
+        processorSpec = scheduler
+          ? processorBySchedulerName.get(scheduler.name.trim().toLowerCase())
+          : undefined;
+        if (!scheduler || !processorSpec) {
+          reasons.push(
+            `Transaction "${txLabel}" server "${server.name}" must be attached to a processor's primary scheduler.`,
+          );
+        }
+        if (processorSpec && serverPolicy) {
+          if (processorSpec.policy === 'edf' && serverPolicy !== 'edf') {
+            reasons.push(
+              `Transaction "${txLabel}" server "${server.name}" must use an EDF server under an EDF scheduler.`,
+            );
+          }
+          if (processorSpec.policy === 'fixed_priority' && serverPolicy === 'edf') {
+            reasons.push(
+              `Transaction "${txLabel}" server "${server.name}" cannot use EDF under a Fixed Priority scheduler.`,
+            );
+          }
+        }
+        if (
+          (serverPolicy === 'fixed_priority' ||
+            serverPolicy === 'non_preemptive_fp') &&
+          !Number.isFinite(numeric(server.priority))
+        ) {
+          reasons.push(
+            `Transaction "${txLabel}" server "${server.name}" must have a numeric fixed priority.`,
+          );
+        }
+      }
+
+      const outputEventInfo = handlerSpec.outputEvents[0]
+        ? timedEvents.get(handlerSpec.outputEvents[0].toLowerCase())
+        : undefined;
+      const taskDeadlineText = outputEventInfo?.deadlineText ?? deadlineText;
+      const serverScheduling = server ? numeric(server.deadline) : Number.NaN;
+      const useServerDeadline =
+        Number.isFinite(serverScheduling) && serverScheduling > 0;
+      const schedulingDeadlineText = useServerDeadline
+        ? server!.deadline
+        : taskDeadlineText || periodText;
+
+      const effectivePolicy = processorSpec?.policy ??
+        (serverPolicy === 'edf' ? 'edf' : 'fixed_priority');
+      const activityCount = activityDrafts.length;
+      let taskId = tx.id;
+      let taskName = tx.name;
+      if (activityCount > 1) {
+        taskId = `${tx.id}:${handlerSpec.id}`;
+        const baseName = `${txLabel}.${
+          operation?.name ?? handlerSpec.outputEvents[0] ?? handlerSpec.type
+        }`;
+        taskName = baseName;
+        let suffix = 2;
+        while (usedTaskNames.has(taskName.toLowerCase())) {
+          taskName = `${baseName}#${suffix}`;
+          suffix += 1;
+        }
+      }
+      usedTaskNames.add(taskName.toLowerCase());
+      handlerSpec.taskId = taskId;
+      handlerSpec.operationName = operation?.name ?? operationName;
+      handlerSpec.serverName = server?.name ?? serverName;
+      taskIds.push(taskId);
+
+      tasks.push({
+        id: taskId,
+        name: taskName,
+        processorId: processorSpec?.id ?? '',
+        processorName: processorSpec?.name ?? '',
+        schedulerName: processorSpec?.schedulerName ?? '',
+        policy: effectivePolicy,
+        serverPolicy: serverPolicy ??
+          (effectivePolicy === 'edf' ? 'edf' : 'fixed_priority'),
+        serverId: server?.id ?? '',
+        serverName: server?.name ?? serverName,
+        operationId: operation?.id ?? '',
+        operationName: operation?.name ?? operationName,
+        eventKind,
+        eventName: external?.name ?? '',
+        period: periodText,
+        phase,
+        deadline: taskDeadlineText,
+        wcet: wcetText,
+        priority: server?.priority ?? '',
+        schedulingDeadline: schedulingDeadlineText,
+        resourceIds: operationResourceIds,
+        resourceNames: operationResourceNames,
+      });
+    }
+
+    transactionSpecs.push({
       id: tx.id,
       name: tx.name,
-      processorId: processorSpec?.id ?? '',
-      processorName: processorSpec?.name ?? '',
-      schedulerName: processorSpec?.schedulerName ?? '',
-      policy: effectivePolicy,
-      serverPolicy: serverPolicy ??
-        (effectivePolicy === 'edf' ? 'edf' : 'fixed_priority'),
-      serverId: server?.id ?? '',
-      serverName: server?.name ?? serverName,
-      operationId: operation?.id ?? '',
-      operationName: operation?.name ?? operationName,
       eventKind,
       eventName: external?.name ?? '',
       period: periodText,
       phase,
       deadline: deadlineText,
-      wcet: wcetText,
-      priority: server?.priority ?? '',
-      schedulingDeadline: schedulingDeadlineText,
-      resourceIds: operationResourceIds,
-      resourceNames: operationResourceNames,
+      deadlineEvent: deadlineEvent?.name ?? '',
+      handlers: handlerSpecs,
+      taskIds,
     });
   }
 
@@ -437,5 +728,6 @@ export function projectTimelineModel(
     processors,
     tasks,
     resources,
+    transactions: transactionSpecs,
   };
 }

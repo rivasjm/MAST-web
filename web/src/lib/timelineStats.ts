@@ -4,6 +4,8 @@ import type {
   TimelineJob,
   TimelineResult,
   TimelineTaskMeta,
+  TimelineTransactionJob,
+  TimelineTransactionMeta,
 } from './timeline';
 
 export interface TimelineJobStat {
@@ -37,13 +39,14 @@ export interface TimelineTransactionStats extends TimelineAggregateStats {
   id: string;
   name: string;
   color: string;
-  /** Tasks currently grouped in this transaction (one in the Simple subset). */
+  /** Activity tasks (handlers) grouped in this transaction. */
   taskIds: string[];
   taskNames: string[];
+  handlerCount: number;
+  handlerTypes: string[];
   /**
-   * Jobs for the transaction. In the current uniprocessor Simple subset each
-   * transaction has one task, so these match that task's jobs; future
-   * multi-task/end-to-end transactions can aggregate their flow here.
+   * End-to-end transaction jobs released by the external event. Their
+   * execution/start/slice totals aggregate every handler job in the chain.
    */
   jobStats: TimelineJobStat[];
 }
@@ -183,6 +186,91 @@ function aggregateTaskJobs(
   };
 }
 
+function aggregateTransactionJobs(
+  txMeta: TimelineTransactionMeta,
+  txJobs: TimelineTransactionJob[],
+  handlerJobsById: Map<string, TimelineJob>,
+  allHandlerJobs: TimelineJob[],
+  horizon: number,
+): TimelineTransactionStats {
+  const ordered = [...txJobs].sort(
+    (a, b) => a.release - b.release || a.id.localeCompare(b.id),
+  );
+  let worstResponse: number | null = null;
+  let worstJobId: string | null = null;
+  let worstJobNumber: number | null = null;
+  const jobStats: TimelineJobStat[] = ordered.map((txJob, index) => {
+    const jobNumber = index + 1;
+    const linked = txJob.handlerJobIds
+      .map((id) => handlerJobsById.get(id))
+      .filter((job): job is TimelineJob => Boolean(job));
+    const handlerJobs =
+      linked.length > 0
+        ? linked
+        : allHandlerJobs.filter((job) => job.transactionJobId === txJob.id);
+    const slices = handlerJobs.flatMap((job) => job.slices);
+    const start = slices.length
+      ? Math.min(...slices.map((slice) => slice.start))
+      : null;
+    const execution = slices.reduce(
+      (sum, slice) => sum + Math.max(0, slice.end - slice.start),
+      0,
+    );
+    const response =
+      txJob.finish !== null ? Math.max(0, txJob.finish - txJob.release) : null;
+    if (response !== null && (worstResponse === null || response > worstResponse)) {
+      worstResponse = response;
+      worstJobId = txJob.id;
+      worstJobNumber = jobNumber;
+    }
+    return {
+      id: txJob.id,
+      jobNumber,
+      release: txJob.release,
+      deadline: txJob.deadline,
+      start,
+      finish: txJob.finish,
+      response,
+      execution,
+      sliceCount: slices.length,
+      missed: txJob.missed,
+      unfinished: txJob.finish === null,
+      isWorstResponse: false,
+    };
+  });
+
+  let executionTotal = 0;
+  let completed = 0;
+  let missed = 0;
+  let unfinished = 0;
+  for (const job of jobStats) {
+    executionTotal += job.execution;
+    if (job.unfinished) unfinished += 1;
+    else completed += 1;
+    if (job.missed) missed += 1;
+    if (job.id === worstJobId) job.isWorstResponse = true;
+  }
+  return {
+    id: txMeta.id,
+    name: txMeta.name,
+    color: txMeta.color,
+    taskIds: [...txMeta.taskIds],
+    taskNames: [...txMeta.taskNames],
+    handlerCount: txMeta.handlers.length,
+    handlerTypes: txMeta.handlers.map((handler) => handler.type),
+    jobStats,
+    jobs: jobStats.length,
+    completed,
+    missed,
+    unfinished,
+    execution: executionTotal,
+    busyPercent: horizon > 0 ? (executionTotal / horizon) * 100 : 0,
+    worstResponse,
+    worstJobNumber,
+    worstJobId,
+  };
+}
+
 export function computeTimelineStats(result: TimelineResult): TimelineStats {
   const horizon = result.horizon > 0 ? result.horizon : 1;
   const jobsByTask = new Map<number, TimelineJob[]>();
@@ -191,6 +279,7 @@ export function computeTimelineStats(result: TimelineResult): TimelineStats {
     list.push(job);
     jobsByTask.set(job.taskIndex, list);
   }
+  const handlerJobsById = new Map(result.jobs.map((job) => [job.id, job]));
 
   const tasks: TimelineTaskStats[] = [];
   const transactions: TimelineTransactionStats[] = [];
@@ -202,28 +291,55 @@ export function computeTimelineStats(result: TimelineResult): TimelineStats {
       horizon,
     );
     tasks.push(stats);
-    transactions.push({
-      id: task.id,
-      name: task.name,
-      color: task.color,
-      taskIds: [task.id],
-      taskNames: [task.name],
-      jobStats: stats.jobStats,
-      jobs: stats.jobs,
-      completed: stats.completed,
-      missed: stats.missed,
-      unfinished: stats.unfinished,
-      execution: stats.execution,
-      busyPercent: stats.busyPercent,
-      worstResponse: stats.worstResponse,
-      worstJobNumber: stats.worstJobNumber,
-      worstJobId: stats.worstJobId,
-    });
     if (
       worst &&
       (globalWorst === null || worst.response > globalWorst.response)
     ) {
       globalWorst = worst;
+    }
+  }
+  const transactionMetas = result.transactions ?? [];
+  if (transactionMetas.length > 0) {
+    const transactionJobs = result.transactionJobs ?? [];
+    for (const txMeta of transactionMetas) {
+      const txJobs = transactionJobs.filter(
+        (job) => job.transactionId === txMeta.id,
+      );
+      transactions.push(
+        aggregateTransactionJobs(
+          txMeta,
+          txJobs,
+          handlerJobsById,
+          result.jobs,
+          horizon,
+        ),
+      );
+    }
+  } else {
+    for (const taskStats of tasks) {
+      const transaction = transactions.find(
+        (item) => item.id === taskStats.task.id,
+      );
+      if (transaction) continue;
+      transactions.push({
+        id: taskStats.task.id,
+        name: taskStats.task.name,
+        color: taskStats.task.color,
+        taskIds: [taskStats.task.id],
+        taskNames: [taskStats.task.name],
+        handlerCount: 1,
+        handlerTypes: ['Activity'],
+        jobStats: taskStats.jobStats,
+        jobs: taskStats.jobs,
+        completed: taskStats.completed,
+        missed: taskStats.missed,
+        unfinished: taskStats.unfinished,
+        execution: taskStats.execution,
+        busyPercent: taskStats.busyPercent,
+        worstResponse: taskStats.worstResponse,
+        worstJobNumber: taskStats.worstJobNumber,
+        worstJobId: taskStats.worstJobId,
+      });
     }
   }
 
