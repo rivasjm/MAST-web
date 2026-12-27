@@ -341,6 +341,14 @@ export function TimelineEditor({
             task.operationName ? ` · operation ${task.operationName}` : ''
           }${task.serverName ? ` · server ${task.serverName}` : ''}`
         : '',
+      task?.operationMembers && task.operationMembers.length > 0
+        ? `Operation members: ${task.operationMembers
+            .map(
+              (member) =>
+                `${member.name} (${member.type}, C=${formatTime(member.wcet)})`,
+            )
+            .join(', ')}`
+        : '',
       events,
       processorMeta?.kind === 'network'
         ? `Resource: ${processorMeta.name} · Fixed_Priority_Network · non-preemptive FP`

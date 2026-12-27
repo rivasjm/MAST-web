@@ -1345,6 +1345,113 @@ describe('general timeline model and simulator', () => {
     });
   });
 
+  it('expands Composite and Enclosing operations recursively and merges member resources', () => {
+    const base = buildGeneralModel({
+      processors: [{ name: 'cpu' }],
+      resources: [{ name: 'bus', type: 'Immediate_Ceiling_Resource' }],
+      tasks: [
+        {
+          name: 'task',
+          processor: 'cpu',
+          wcet: '99',
+          period: '10',
+          deadline: '10',
+        },
+      ],
+    });
+    const taskOp = base.operations[0];
+    const compositeModel: VisualModel = {
+      ...base,
+      operations: [
+        { ...taskOp, type: 'Composite', compositeOperations: ['a', 'nested'] },
+        createVisualOperation({
+          name: 'a',
+          worstExecution: '1.5',
+          sharedResources: ['bus'],
+        }),
+        createVisualOperation({
+          name: 'nested',
+          type: 'Composite',
+          compositeOperations: ['b', 'c'],
+        }),
+        createVisualOperation({ name: 'b', worstExecution: '2' }),
+        createVisualOperation({ name: 'c', worstExecution: '0.5' }),
+      ],
+    };
+    const projection = projectTimelineModel(compositeModel);
+    expect(projection.reasons).toEqual([]);
+    expect(projection.eligible).toBe(true);
+    expect(projection.tasks[0].wcet).toBe('4');
+    expect(projection.tasks[0].lockResourceIds).toEqual([
+      projection.resources[0].id,
+    ]);
+    expect(projection.tasks[0].operationMembers?.map((m) => m.name)).toEqual([
+      'a',
+      'nested',
+      'b',
+      'c',
+    ]);
+    const result = simulateTimelineSystem(projection, 10);
+    expect(flatSlices(result)).toEqual([['task', 0, 4]]);
+    expect(result.tasks[0].operationMembers?.map((m) => m.name)).toEqual([
+      'a',
+      'nested',
+      'b',
+      'c',
+    ]);
+    expect(result.jobs[0].resourceNames).toEqual(['bus']);
+
+    const enclosingModel: VisualModel = {
+      ...base,
+      operations: [
+        {
+          ...taskOp,
+          type: 'Enclosing',
+          worstExecution: '3',
+          compositeOperations: ['a'],
+        },
+        createVisualOperation({
+          name: 'a',
+          worstExecution: '1.5',
+          sharedResources: ['bus'],
+        }),
+      ],
+    };
+    const enclosingProjection = projectTimelineModel(enclosingModel);
+    expect(enclosingProjection.eligible).toBe(true);
+    // Enclosing uses its own execution time (MAST semantics), while member
+    // resources still contribute to ceilings/locking metadata.
+    expect(enclosingProjection.tasks[0].wcet).toBe('3');
+    expect(enclosingProjection.tasks[0].operationMembers?.map((m) => m.name)).toEqual([
+      'a',
+    ]);
+    const enclosingResult = simulateTimelineSystem(enclosingProjection, 10);
+    expect(flatSlices(enclosingResult)).toEqual([['task', 0, 3]]);
+
+    const missingMember: VisualModel = {
+      ...base,
+      operations: [
+        {
+          ...taskOp,
+          type: 'Composite',
+          compositeOperations: ['does_not_exist'],
+        },
+      ],
+    };
+    expect(projectTimelineModel(missingMember).reasons.join(' ')).toContain(
+      'missing member operation',
+    );
+
+    const cyclic: VisualModel = {
+      ...base,
+      operations: [
+        { ...taskOp, type: 'Composite', compositeOperations: ['b'] },
+        { ...taskOp, id: 'op-b', name: 'b', type: 'Composite', compositeOperations: ['task_op'] },
+      ],
+    };
+    expect(projectTimelineModel(cyclic).reasons.join(' ')).toContain('cycle');
+  });
+
   it('reports unsupported constructs with failing reasons', () => {
     const invalidBursty = buildGeneralModel({
       processors: [{ name: 'cpu' }],

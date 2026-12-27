@@ -450,7 +450,14 @@ export function renderTimelineExport({
   ctx.font = '9.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
   ctx.textAlign = 'left';
   const taskLegend = result.tasks
-    .map((task) => `${task.name}${task.resourceNames.length ? ` [${task.resourceNames.join(', ')}]` : ''}`)
+    .map(
+      (task) =>
+        `${task.name}${
+          task.operationMembers && task.operationMembers.length > 0
+            ? ` {${task.operationMembers.map((member) => member.name).join('+')}}`
+            : ''
+        }${task.resourceNames.length ? ` [${task.resourceNames.join(', ')}]` : ''}`,
+    )
     .join('   ·   ');
   const chainLegend = hasHandlerChains
     ? transactions

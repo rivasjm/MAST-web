@@ -122,6 +122,12 @@ export interface TimelineProcessorSpec {
   network?: TimelineNetworkSpec;
 }
 
+export interface TimelineOperationMemberInfo {
+  name: string;
+  type: string;
+  wcet: number;
+}
+
 export interface TimelineTaskSpec {
   id: string;
   name: string;
@@ -134,6 +140,8 @@ export interface TimelineTaskSpec {
   serverName: string;
   operationId: string;
   operationName: string;
+  /** Flattened Composite/Enclosing member operations with their effective WCET. */
+  operationMembers?: TimelineOperationMemberInfo[];
   eventKind: TimelineEventKind;
   eventName: string;
   period: string;
@@ -210,6 +218,7 @@ export interface TimelineTaskMeta {
   outputEvents?: string[];
   transactionHandlerCount?: number;
   operationName?: string;
+  operationMembers?: TimelineOperationMemberInfo[];
   serverName?: string;
 }
 
@@ -773,6 +782,9 @@ function taskMetaFromSystem(
       outputEvents: info ? [...info.handler.outputEvents] : [],
       transactionHandlerCount: info?.count ?? 1,
       operationName: task.operationName,
+      ...(task.operationMembers
+        ? { operationMembers: task.operationMembers.map((member) => ({ ...member })) }
+        : {}),
       serverName: task.serverName,
     };
   });

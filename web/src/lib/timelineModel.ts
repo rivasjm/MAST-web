@@ -9,6 +9,7 @@ import {
 import type {
   TimelineEventKind,
   TimelineHandlerSpec,
+  TimelineOperationMemberInfo,
   TimelinePolicy,
   TimelineProcessorSpec,
   TimelineResourceProtocol,
@@ -700,39 +701,184 @@ export function projectTimelineModel(
         sameName(item.name, operationName),
       );
       let wcetText = '';
-      let wcetValue = Number.NaN;
       const operationResourceIds: string[] = [];
       const operationResourceNames: string[] = [];
       const lockResourceIds: string[] = [];
       const unlockResourceIds: string[] = [];
       const lockResourceNames: string[] = [];
       const unlockResourceNames: string[] = [];
+      let operationMembers: TimelineOperationMemberInfo[] = [];
       if (!operation) {
         reasons.push(
           `Transaction "${txLabel}" references missing operation "${operationName || '(none)'}".`,
         );
       } else {
-        if (operation.type === 'Composite') {
-          reasons.push(
-            `Transaction "${txLabel}" operation "${operation.name}" is Composite; composite operation execution is not simulated yet.`,
-          );
-        } else if (operation.type !== 'Simple' && operation.type !== 'Enclosing') {
-          reasons.push(
-            `Transaction "${txLabel}" operation "${operation.name}" type "${operation.type}" is not simulated yet.`,
-          );
+        interface ResolvedOperation {
+          valid: boolean;
+          wcet: number;
+          wcetText: string;
+          resourceNames: string[];
+          lockNames: string[];
+          unlockNames: string[];
+          members: TimelineOperationMemberInfo[];
         }
-        if (operation.compositeOperations.some((name) => name.trim() !== '')) {
-          reasons.push(
-            `Transaction "${txLabel}" operation "${operation.name}" cannot have member operations yet.`,
-          );
-        }
-        wcetValue = numeric(operation.worstExecution);
-        wcetText = operation.worstExecution;
-        if (!(wcetValue > 0)) {
-          reasons.push(
-            `Transaction "${txLabel}" WCET must be a positive number.`,
-          );
-        }
+        const resolveOperation = (
+          current: typeof operation,
+          stack: string[],
+        ): ResolvedOperation => {
+          const key = current.name.trim().toLowerCase();
+          const label = current.name;
+          if (stack.includes(key)) {
+            reasons.push(
+              `Operation "${label}" is part of a Composite/Enclosing operation cycle (${[
+                ...stack,
+                key,
+              ].join(' -> ')}).`,
+            );
+            return {
+              valid: false,
+              wcet: Number.NaN,
+              wcetText: '',
+              resourceNames: [],
+              lockNames: [],
+              unlockNames: [],
+              members: [],
+            };
+          }
+          const nextStack = [...stack, key];
+          const members: TimelineOperationMemberInfo[] = [];
+          const resourceNames: string[] = [];
+          const lockNames: string[] = [];
+          const unlockNames: string[] = [];
+          const addUnique = (target: string[], values: string[]) => {
+            for (const value of values) {
+              if (value.trim() !== '' && !target.includes(value)) target.push(value);
+            }
+          };
+          if (current.type === 'Simple') {
+            const value = numeric(current.worstExecution);
+            if (!(value > 0)) {
+              reasons.push(`Operation "${label}" WCET must be a positive number.`);
+              return {
+                valid: false,
+                wcet: Number.NaN,
+                wcetText: current.worstExecution,
+                resourceNames: [],
+                lockNames: [],
+                unlockNames: [],
+                members: [],
+              };
+            }
+            const locks = operationLockResources(current);
+            const unlocks = operationUnlockResources(current);
+            addUnique(lockNames, locks);
+            addUnique(unlockNames, unlocks);
+            addUnique(resourceNames, [...locks, ...unlocks]);
+            return {
+              valid: true,
+              wcet: value,
+              wcetText: current.worstExecution,
+              resourceNames,
+              lockNames,
+              unlockNames,
+              members,
+            };
+          }
+          if (current.type !== 'Composite' && current.type !== 'Enclosing') {
+            reasons.push(
+              `Operation "${label}" type "${current.type}" is not simulated yet.`,
+            );
+            return {
+              valid: false,
+              wcet: Number.NaN,
+              wcetText: '',
+              resourceNames: [],
+              lockNames: [],
+              unlockNames: [],
+              members: [],
+            };
+          }
+          let valid = true;
+          let directSum = 0;
+          let directCount = 0;
+          let compositeMembersValid = true;
+          for (const memberName of current.compositeOperations) {
+            const trimmed = memberName.trim();
+            if (!trimmed) continue;
+            directCount += 1;
+            const member = model.operations.find((item) =>
+              sameName(item.name, trimmed),
+            );
+            if (!member) {
+              reasons.push(
+                `${current.type} operation "${label}" references missing member operation "${trimmed}".`,
+              );
+              valid = false;
+              compositeMembersValid = false;
+              continue;
+            }
+            const resolved = resolveOperation(member, nextStack);
+            if (!resolved.valid) {
+              valid = false;
+              compositeMembersValid = false;
+            }
+            if (Number.isFinite(resolved.wcet) && resolved.valid) {
+              directSum += resolved.wcet;
+            }
+            members.push(
+              {
+                name: member.name,
+                type: member.type,
+                wcet: resolved.wcet,
+              },
+              ...resolved.members,
+            );
+            addUnique(lockNames, resolved.lockNames);
+            addUnique(unlockNames, resolved.unlockNames);
+            addUnique(resourceNames, resolved.resourceNames);
+          }
+          if (current.type === 'Composite') {
+            if (directCount === 0) {
+              reasons.push(
+                `Composite operation "${label}" must contain at least one member operation.`,
+              );
+              valid = false;
+            }
+            const total = compositeMembersValid ? directSum : Number.NaN;
+            if (compositeMembersValid && !(total > 0)) {
+              reasons.push(`Operation "${label}" WCET must be a positive number.`);
+              valid = false;
+            }
+            return {
+              valid: valid && compositeMembersValid && total > 0,
+              wcet: total,
+              wcetText: Number.isFinite(total)
+                ? String(Number(total.toFixed(6)))
+                : '',
+              resourceNames,
+              lockNames,
+              unlockNames,
+              members,
+            };
+          }
+          const own = numeric(current.worstExecution);
+          if (!(own > 0)) {
+            reasons.push(`Operation "${label}" WCET must be a positive number.`);
+            valid = false;
+          }
+          return {
+            valid: valid && own > 0,
+            wcet: own,
+            wcetText: current.worstExecution,
+            resourceNames,
+            lockNames,
+            unlockNames,
+            members,
+          };
+        };
+        const resolved = resolveOperation(operation, []);
+        wcetText = resolved.wcetText;
+        operationMembers = resolved.members;
         const resolveResourceList = (
           resourceNames: string[],
           targetIds: string[],
@@ -759,12 +905,12 @@ export function projectTimelineModel(
           }
         };
         resolveResourceList(
-          operationLockResources(operation),
+          resolved.lockNames,
           lockResourceIds,
           lockResourceNames,
         );
         resolveResourceList(
-          operationUnlockResources(operation),
+          resolved.unlockNames,
           unlockResourceIds,
           unlockResourceNames,
         );
@@ -994,6 +1140,7 @@ export function projectTimelineModel(
         serverName: server?.name ?? serverName,
         operationId: operation?.id ?? '',
         operationName: operation?.name ?? operationName,
+        ...(operationMembers.length > 0 ? { operationMembers } : {}),
         eventKind,
         eventName: external?.name ?? '',
         period: periodText,
