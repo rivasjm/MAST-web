@@ -300,6 +300,8 @@ export interface TimelineJob {
   finish: number | null;
   missed: boolean;
   started: boolean;
+  /** True when the job was aborted because its transaction was part of a deadlock cycle. */
+  deadlocked?: boolean;
   slices: TimelineSlice[];
   resourceIds: string[];
   resourceNames: string[];
@@ -319,7 +321,18 @@ export interface TimelineTransactionJob {
   finish: number | null;
   missed: boolean;
   started: boolean;
+  deadlocked?: boolean;
   handlerJobIds: string[];
+}
+
+export interface TimelineDeadlock {
+  time: number;
+  transactionJobIds: string[];
+  transactionNames: string[];
+  taskNames: string[];
+  resourceIds: string[];
+  resourceNames: string[];
+  message: string;
 }
 
 export interface TimelineResult {
@@ -333,6 +346,7 @@ export interface TimelineResult {
   transactions?: TimelineTransactionMeta[];
   jobs: TimelineJob[];
   transactionJobs?: TimelineTransactionJob[];
+  deadlocks?: TimelineDeadlock[];
   slices: TimelineSlice[];
   overheadSlices?: TimelineOverheadSlice[];
   truncated: boolean;
@@ -854,6 +868,7 @@ interface SimJob extends TimelineJob {
   overheadLabel?: string;
   overheadServerName?: string;
   overheadTaskId?: string;
+  aborted?: boolean;
 }
 
 interface SimTransactionJob extends TimelineTransactionJob {
@@ -951,9 +966,8 @@ interface ProcessorState {
   meta: TimelineProcessorMeta;
   policy: TimelinePolicy;
   jobs: SimJob[];
-  lockedBy: Map<string, SimJob>;
-  resourceCeiling: Map<string, number>;
-  resourceRelativeDeadline: Map<string, number>;
+  /** Resource ids used by at least one task on this processor. */
+  resourceIdsUsed: Set<string>;
   current: SimJob | null;
   preemptedNonPreemptive: SimJob | null;
   lastNormalJob: SimJob | null;
@@ -1144,46 +1158,58 @@ export function simulateTimelineSystem(
     }
   }
 
+  // Resource ceilings are computed globally across all processors. For
+  // Immediate Ceiling / SRP on fixed-priority processors the ceiling is the
+  // maximum fixed priority among all tasks using the resource; on EDF
+  // processors it is the minimum relative scheduling/task deadline among all
+  // users. Cross-processor contention and inheritance use these global maps.
+  const globalResourceCeiling = new Map<string, number>();
+  const globalResourceRelativeDeadline = new Map<string, number>();
+  for (const resource of resources) {
+    if (resource.protocol === 'Priority_Inheritance') continue;
+    const users = tasks.filter((task) => task.resourceIds.includes(resource.id));
+    if (users.length === 0) continue;
+    const priorityUsers = users.filter(
+      (task) => task.policy === 'fixed_priority',
+    );
+    const priorityCeiling = priorityUsers.reduce((max, task) => {
+      const priority = toNumber(task.priority);
+      return Number.isFinite(priority) ? Math.max(max, priority) : max;
+    }, Number.NEGATIVE_INFINITY);
+    if (Number.isFinite(priorityCeiling)) {
+      globalResourceCeiling.set(resource.id, priorityCeiling);
+    }
+    const edfUsers = users.filter((task) => task.policy === 'edf');
+    const relativeDeadlineCeiling = edfUsers.reduce((min, task) => {
+      const scheduling = toNumber(task.schedulingDeadline);
+      const taskDeadline = toNumber(task.deadline);
+      const relative =
+        Number.isFinite(scheduling) && scheduling > 0
+          ? scheduling
+          : taskDeadline;
+      return Number.isFinite(relative) ? Math.min(min, relative) : min;
+    }, Number.POSITIVE_INFINITY);
+    if (Number.isFinite(relativeDeadlineCeiling)) {
+      globalResourceRelativeDeadline.set(
+        resource.id,
+        relativeDeadlineCeiling,
+      );
+    }
+  }
+
   const procStates: ProcessorState[] = processors.map((meta) => {
     const processorTasks = meta.taskIndexes
       .map((index) => tasks[index])
       .filter((task): task is TimelineTaskMeta => Boolean(task));
-    const resourceCeiling = new Map<string, number>();
-    const resourceRelativeDeadline = new Map<string, number>();
-    for (const resource of resources) {
-      if (resource.protocol === 'Priority_Inheritance') continue;
-      const users = processorTasks.filter((task) =>
-        task.resourceIds.includes(resource.id),
-      );
-      if (users.length === 0) continue;
-      if (meta.policy === 'fixed_priority') {
-        const ceiling = users.reduce((max, task) => {
-          const priority = toNumber(task.priority);
-          return Number.isFinite(priority) ? Math.max(max, priority) : max;
-        }, Number.NEGATIVE_INFINITY);
-        if (Number.isFinite(ceiling)) resourceCeiling.set(resource.id, ceiling);
-      } else {
-        const ceiling = users.reduce((min, task) => {
-          const scheduling = toNumber(task.schedulingDeadline);
-          const taskDeadline = toNumber(task.deadline);
-          const relative =
-            Number.isFinite(scheduling) && scheduling > 0
-              ? scheduling
-              : taskDeadline;
-          return Number.isFinite(relative) ? Math.min(min, relative) : min;
-        }, Number.POSITIVE_INFINITY);
-        if (Number.isFinite(ceiling)) {
-          resourceRelativeDeadline.set(resource.id, ceiling);
-        }
-      }
+    const resourceIdsUsed = new Set<string>();
+    for (const task of processorTasks) {
+      for (const id of task.resourceIds) resourceIdsUsed.add(id);
     }
     return {
       meta,
       policy: meta.policy,
       jobs: [],
-      lockedBy: new Map(),
-      resourceCeiling,
-      resourceRelativeDeadline,
+      resourceIdsUsed,
       current: null,
       preemptedNonPreemptive: null,
       lastNormalJob: null,
@@ -1258,6 +1284,8 @@ export function simulateTimelineSystem(
   }
 
   const allJobs: SimJob[] = [];
+  const globalLockedBy = new Map<string, SimJob>();
+  const allDeadlocks: TimelineDeadlock[] = [];
   const allSlices: TimelineSlice[] = [];
   const allOverheadSlices: TimelineOverheadSlice[] = [];
   let overheadSeq = 0;
@@ -1374,10 +1402,26 @@ export function simulateTimelineSystem(
             owner.transactionJobId === job.transactionJobId)),
     );
 
-  const heldResourceIds = (state: ProcessorState, job: SimJob): string[] =>
-    [...state.lockedBy.entries()]
+  const heldResourceIds = (job: SimJob): string[] =>
+    [...globalLockedBy.entries()]
       .filter(([, owner]) => sameResourceOwner(owner, job))
       .map(([id]) => id);
+
+  const activeScheduleJobs = (): SimJob[] => {
+    const result: SimJob[] = [];
+    for (const state of procStates) {
+      for (const job of state.jobs) {
+        if (
+          job.finish === null &&
+          !job.aborted &&
+          job.remaining > 1e-9
+        ) {
+          result.push(job);
+        }
+      }
+    }
+    return result;
+  };
 
   const basePriority = (job: SimJob): number =>
     Number.isFinite(job.priorityValue)
@@ -1409,58 +1453,51 @@ export function simulateTimelineSystem(
     return basePriority(job);
   };
 
-  const heldCeilingPriority = (state: ProcessorState, job: SimJob): number => {
-    const held = heldResourceIds(state, job);
+  const heldCeilingPriority = (job: SimJob): number => {
+    const held = heldResourceIds(job);
     if (held.length === 0) return Number.NEGATIVE_INFINITY;
     return held.reduce(
       (max, id) =>
-        Math.max(max, state.resourceCeiling.get(id) ?? Number.NEGATIVE_INFINITY),
+        Math.max(
+          max,
+          globalResourceCeiling.get(id) ?? Number.NEGATIVE_INFINITY,
+        ),
       Number.NEGATIVE_INFINITY,
     );
   };
 
-  const heldCeilingRelativeDeadline = (
-    state: ProcessorState,
-    job: SimJob,
-  ): number => {
-    const held = heldResourceIds(state, job);
+  const heldCeilingRelativeDeadline = (job: SimJob): number => {
+    const held = heldResourceIds(job);
     if (held.length === 0) return Number.POSITIVE_INFINITY;
     return held.reduce(
       (min, id) =>
         Math.min(
           min,
-          state.resourceRelativeDeadline.get(id) ?? Number.POSITIVE_INFINITY,
+          globalResourceRelativeDeadline.get(id) ?? Number.POSITIVE_INFINITY,
         ),
       Number.POSITIVE_INFINITY,
     );
   };
 
-  const effectivePriorities = (state: ProcessorState): Map<string, number> => {
+  const effectivePriorities = (): Map<string, number> => {
+    const jobs = activeScheduleJobs();
     const map = new Map<string, number>();
-    for (const job of state.jobs) {
-      if (job.finish !== null || job.remaining <= 1e-9) continue;
+    for (const job of jobs) {
       map.set(
         job.id,
-        Math.max(staticPriority(job), heldCeilingPriority(state, job)),
+        Math.max(staticPriority(job), heldCeilingPriority(job)),
       );
     }
-    for (let iteration = 0; iteration < state.jobs.length + 1; iteration += 1) {
+    for (let iteration = 0; iteration < jobs.length + 1; iteration += 1) {
       let changed = false;
-      for (const holder of state.jobs) {
-        if (holder.finish !== null || holder.remaining <= 1e-9) continue;
-        for (const waiter of state.jobs) {
-          if (
-            waiter === holder ||
-            waiter.finish !== null ||
-            waiter.remaining <= 1e-9
-          ) {
-            continue;
-          }
+      for (const holder of jobs) {
+        for (const waiter of jobs) {
+          if (waiter === holder) continue;
           if (waiter.started) continue;
           const waitsForHolder = waiter.lockResourceIds.some(
             (id) =>
               resourceById.get(id)?.protocol === 'Priority_Inheritance' &&
-              state.lockedBy.get(id) === holder,
+              globalLockedBy.get(id) === holder,
           );
           if (!waitsForHolder) continue;
           const waiterPriority = map.get(waiter.id);
@@ -1479,34 +1516,27 @@ export function simulateTimelineSystem(
     return map;
   };
 
-  const effectiveDeadlines = (state: ProcessorState): Map<string, number> => {
+  const effectiveDeadlines = (): Map<string, number> => {
+    const jobs = activeScheduleJobs();
     const map = new Map<string, number>();
-    for (const job of state.jobs) {
-      if (job.finish !== null || job.remaining <= 1e-9) continue;
+    for (const job of jobs) {
       let value = job.schedulingDeadline;
-      const ceiling = heldCeilingRelativeDeadline(state, job);
+      const ceiling = heldCeilingRelativeDeadline(job);
       if (Number.isFinite(ceiling)) {
         value = Math.min(value, job.release + ceiling);
       }
       map.set(job.id, value);
     }
-    for (let iteration = 0; iteration < state.jobs.length + 1; iteration += 1) {
+    for (let iteration = 0; iteration < jobs.length + 1; iteration += 1) {
       let changed = false;
-      for (const holder of state.jobs) {
-        if (holder.finish !== null || holder.remaining <= 1e-9) continue;
-        for (const waiter of state.jobs) {
-          if (
-            waiter === holder ||
-            waiter.finish !== null ||
-            waiter.remaining <= 1e-9
-          ) {
-            continue;
-          }
+      for (const holder of jobs) {
+        for (const waiter of jobs) {
+          if (waiter === holder) continue;
           if (waiter.started) continue;
           const waitsForHolder = waiter.lockResourceIds.some(
             (id) =>
               resourceById.get(id)?.protocol === 'Priority_Inheritance' &&
-              state.lockedBy.get(id) === holder,
+              globalLockedBy.get(id) === holder,
           );
           if (!waitsForHolder) continue;
           const waiterDeadline = map.get(waiter.id);
@@ -1527,9 +1557,9 @@ export function simulateTimelineSystem(
 
   const systemCeiling = (state: ProcessorState): number | null => {
     let max = Number.NEGATIVE_INFINITY;
-    for (const [resourceId, owner] of state.lockedBy) {
-      if (!owner) continue;
-      const ceiling = state.resourceCeiling.get(resourceId);
+    for (const [resourceId, owner] of globalLockedBy) {
+      if (!owner || !state.resourceIdsUsed.has(resourceId)) continue;
+      const ceiling = globalResourceCeiling.get(resourceId);
       if (ceiling !== undefined) max = Math.max(max, ceiling);
     }
     return Number.isFinite(max) ? max : null;
@@ -1537,22 +1567,22 @@ export function simulateTimelineSystem(
 
   const systemCeilingDeadline = (state: ProcessorState): number | null => {
     let min = Number.POSITIVE_INFINITY;
-    for (const [resourceId, owner] of state.lockedBy) {
-      if (!owner) continue;
-      const ceiling = state.resourceRelativeDeadline.get(resourceId);
+    for (const [resourceId, owner] of globalLockedBy) {
+      if (!owner || !state.resourceIdsUsed.has(resourceId)) continue;
+      const ceiling = globalResourceRelativeDeadline.get(resourceId);
       if (ceiling !== undefined) min = Math.min(min, ceiling);
     }
     return Number.isFinite(min) ? min : null;
   };
 
   const canRun = (state: ProcessorState, job: SimJob, now: number): boolean => {
-    if (job.remaining <= 1e-9) return false;
+    if (job.remaining <= 1e-9 || job.aborted) return false;
     if (job.eligibleAt > now + 1e-9) return false;
     if (job.isInterrupt) return true;
-    const alreadyHolds = heldResourceIds(state, job).length > 0;
+    const alreadyHolds = heldResourceIds(job).length > 0;
     if (!job.started) {
       for (const id of job.lockResourceIds) {
-        const owner = state.lockedBy.get(id);
+        const owner = globalLockedBy.get(id);
         if (owner && !sameResourceOwner(owner, job)) return false;
       }
     }
@@ -1609,6 +1639,7 @@ export function simulateTimelineSystem(
   const pickNext = (state: ProcessorState, now: number): SimJob | null => {
     const ready = (job: SimJob): boolean =>
       job.finish === null &&
+      !job.aborted &&
       job.remaining > 1e-9 &&
       job.eligibleAt <= now + 1e-9 &&
       (job === state.current || canRun(state, job, now));
@@ -1683,9 +1714,8 @@ export function simulateTimelineSystem(
     }
 
     const priorities =
-      state.policy === 'fixed_priority' ? effectivePriorities(state) : null;
-    const deadlines =
-      state.policy === 'edf' ? effectiveDeadlines(state) : null;
+      state.policy === 'fixed_priority' ? effectivePriorities() : null;
+    const deadlines = state.policy === 'edf' ? effectiveDeadlines() : null;
     let best: SimJob | null = null;
     for (const job of state.jobs) {
       if (job.isInterrupt) continue;
@@ -1746,10 +1776,8 @@ export function simulateTimelineSystem(
       txJob.finish = time;
       txJob.missed =
         Number.isFinite(txJob.deadline) && time > txJob.deadline + 1e-9;
-      for (const state of procStates) {
-        for (const [id, owner] of [...state.lockedBy]) {
-          if (owner.transactionJobId === txJob.id) state.lockedBy.delete(id);
-        }
+      for (const [id, owner] of [...globalLockedBy]) {
+        if (owner.transactionJobId === txJob.id) globalLockedBy.delete(id);
       }
     }
   }
@@ -2044,8 +2072,8 @@ export function simulateTimelineSystem(
       state.preemptedNonPreemptive = null;
     }
     for (const id of job.unlockResourceIds) {
-      const owner = state.lockedBy.get(id);
-      if (sameResourceOwner(owner, job)) state.lockedBy.delete(id);
+      const owner = globalLockedBy.get(id);
+      if (sameResourceOwner(owner, job)) globalLockedBy.delete(id);
     }
     finishCount += 1;
     const txJob = txJobById.get(job.transactionJobId);
@@ -2286,6 +2314,147 @@ export function simulateTimelineSystem(
     }
   }
 
+  /**
+   * Deterministic deadlock detection over the global resource lock table.
+   * A cycle in the transaction wait-for graph is reported and broken by
+   * aborting the transactions in the cycle and releasing all their locks, so
+   * the remaining simulation continues deterministically.
+   */
+  function detectDeadlocks(time: number): boolean {
+    let foundAny = false;
+    for (let guard = 0; guard < MAX_TIMELINE_EVENTS; guard += 1) {
+      const edges = new Map<string, Set<string>>();
+      const edgeResource = new Map<string, string>();
+      const waitingTaskNames = new Map<string, string[]>();
+      for (const state of procStates) {
+        for (const job of state.jobs) {
+          if (
+            job.isOverhead ||
+            job.started ||
+            job.finish !== null ||
+            job.aborted ||
+            job.remaining <= 1e-9
+          ) {
+            continue;
+          }
+          const txId = job.transactionJobId;
+          if (!txId || !txJobById.has(txId)) continue;
+          for (const resourceId of job.lockResourceIds) {
+            const owner = globalLockedBy.get(resourceId);
+            if (
+              !owner ||
+              sameResourceOwner(owner, job) ||
+              !owner.transactionJobId ||
+              owner.transactionJobId === txId ||
+              !txJobById.has(owner.transactionJobId)
+            ) {
+              continue;
+            }
+            const list = edges.get(txId) ?? new Set<string>();
+            list.add(owner.transactionJobId);
+            edges.set(txId, list);
+            edgeResource.set(`${txId}->${owner.transactionJobId}`, resourceId);
+            const tasks = waitingTaskNames.get(txId) ?? [];
+            if (!tasks.includes(job.taskName)) tasks.push(job.taskName);
+            waitingTaskNames.set(txId, tasks);
+          }
+        }
+      }
+      const colors = new Map<string, number>();
+      const stack: string[] = [];
+      let cycle: string[] | null = null;
+      const visit = (node: string): string[] | null => {
+        colors.set(node, 1);
+        stack.push(node);
+        const neighbors = [...(edges.get(node) ?? [])].sort();
+        for (const next of neighbors) {
+          if (colors.get(next) === 1) {
+            const start = stack.indexOf(next);
+            return stack.slice(start);
+          }
+          if (!colors.get(next)) {
+            const found = visit(next);
+            if (found) return found;
+          }
+        }
+        stack.pop();
+        colors.set(node, 2);
+        return null;
+      };
+      for (const node of [...edges.keys()].sort()) {
+        if (!colors.get(node)) {
+          cycle = visit(node);
+          if (cycle) break;
+        }
+      }
+      if (!cycle || cycle.length === 0) break;
+      const cycleSet = new Set(cycle);
+      const resourceIds: string[] = [];
+      for (const from of cycle) {
+        for (const to of edges.get(from) ?? []) {
+          if (!cycleSet.has(to)) continue;
+          const resourceId = edgeResource.get(`${from}->${to}`);
+          if (resourceId && !resourceIds.includes(resourceId)) {
+            resourceIds.push(resourceId);
+          }
+        }
+      }
+      const transactionNames = cycle.map(
+        (id) => txJobById.get(id)?.transactionName ?? id,
+      );
+      const taskNames: string[] = [];
+      for (const id of cycle) {
+        for (const taskName of waitingTaskNames.get(id) ?? []) {
+          if (!taskNames.includes(taskName)) taskNames.push(taskName);
+        }
+      }
+      const resourceNames = resourceIds.map(
+        (id) => resourceById.get(id)?.name ?? id,
+      );
+      allDeadlocks.push({
+        time,
+        transactionJobIds: [...cycle],
+        transactionNames,
+        taskNames,
+        resourceIds,
+        resourceNames,
+        message: `Deadlock at t=${time}: transactions ${transactionNames.join(
+          ', ',
+        )} wait on resources ${resourceNames.join(', ')}`,
+      });
+      for (const txId of cycle) {
+        const txJob = txJobById.get(txId);
+        if (txJob) {
+          txJob.completed = true;
+          txJob.deadlocked = true;
+          txJob.missed = true;
+          txJob.pendingActivity = 0;
+          txJob.pendingEvents = 0;
+        }
+        for (const [id, owner] of [...globalLockedBy]) {
+          if (owner.transactionJobId === txId) globalLockedBy.delete(id);
+        }
+        for (const state of procStates) {
+          if (state.current?.transactionJobId === txId) {
+            state.current = null;
+          }
+          if (state.preemptedNonPreemptive?.transactionJobId === txId) {
+            state.preemptedNonPreemptive = null;
+          }
+          for (const job of state.jobs) {
+            if (job.transactionJobId !== txId || job.finish !== null) continue;
+            job.aborted = true;
+            job.deadlocked = true;
+            job.missed = true;
+            job.remaining = 0;
+          }
+        }
+      }
+      foundAny = true;
+    }
+    return foundAny;
+  }
+
   for (const transaction of transactions) {
     const first =
       transaction.eventKind === 'periodic' && transaction.phase > 0
@@ -2357,9 +2526,9 @@ export function simulateTimelineSystem(
         if (next && !next.started) {
           next.started = true;
           for (const id of next.lockResourceIds) {
-            const owner = state.lockedBy.get(id);
+            const owner = globalLockedBy.get(id);
             if (!owner || sameResourceOwner(owner, next)) {
-              state.lockedBy.set(id, next);
+              globalLockedBy.set(id, next);
             }
           }
           if (next.pendingOverhead <= 1e-12) next.sliceStart = now;
@@ -2430,12 +2599,15 @@ export function simulateTimelineSystem(
     let hasFutureEligible = false;
     for (const state of procStates) {
       for (const job of state.jobs) {
-        if (job.finish !== null || job.remaining <= 1e-9) continue;
+        if (job.finish !== null || job.aborted || job.remaining <= 1e-9) continue;
         if (job.eligibleAt > now + 1e-9) {
           hasFutureEligible = true;
           if (job.eligibleAt < nextStop) nextStop = job.eligibleAt;
         }
       }
+    }
+    if (!hasRunning && detectDeadlocks(now)) {
+      continue;
     }
     if (!hasRunning && queue.size === 0 && !hasFutureEligible) break;
     const delta = nextStop - now;
@@ -2536,8 +2708,9 @@ export function simulateTimelineSystem(
       release: job.release,
       deadline: job.deadline,
       finish: job.finish,
-      missed: job.missed || unfinishedAndLate,
+      missed: job.missed || job.deadlocked === true || unfinishedAndLate,
       started: job.started,
+      ...(job.deadlocked ? { deadlocked: true } : {}),
       slices: job.slices,
       resourceIds: job.resourceIds,
       resourceNames: job.resourceNames,
@@ -2560,8 +2733,9 @@ export function simulateTimelineSystem(
       release: txJob.release,
       deadline: txJob.deadline,
       finish: txJob.finish,
-      missed: txJob.missed || unfinishedAndLate,
+      missed: txJob.missed || txJob.deadlocked === true || unfinishedAndLate,
       started: txJob.started,
+      ...(txJob.deadlocked ? { deadlocked: true } : {}),
       handlerJobIds: txJob.handlerJobIds,
     };
   });
@@ -2576,6 +2750,7 @@ export function simulateTimelineSystem(
     transactions,
     jobs: outJobs,
     transactionJobs: outTransactionJobs,
+    ...(allDeadlocks.length > 0 ? { deadlocks: allDeadlocks } : {}),
     slices: allSlices,
     overheadSlices: allOverheadSlices,
     truncated,

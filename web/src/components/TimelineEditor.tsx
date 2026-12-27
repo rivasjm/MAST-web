@@ -415,7 +415,11 @@ export function TimelineEditor({
                 }`;
           })()
         : 'No shared resources',
-      job?.missed ? 'Deadline missed' : '',
+      job?.deadlocked
+        ? 'Deadlock detected: transaction aborted deterministically and locks released'
+        : job?.missed
+          ? 'Deadline missed'
+          : '',
     ];
     return lines.filter(Boolean);
   };
@@ -1161,6 +1165,21 @@ export function TimelineEditor({
           <span>
             The saved system has changed since this timeline was computed. Press{' '}
             <strong>Simulate</strong> to recalculate and update it.
+          </span>
+        </div>
+      )}
+
+      {hasSimulation && (result.deadlocks?.length ?? 0) > 0 && (
+        <div
+          className="timeline-outdated"
+          role="alert"
+          data-testid="timeline-deadlock-banner"
+        >
+          <Icon name="alertTriangle" size={14} />
+          <span>
+            Deadlock detected and broken deterministically ({result.deadlocks!.length}{' '}
+            cycle{result.deadlocks!.length === 1 ? '' : 's'}):{' '}
+            {result.deadlocks!.map((deadlock) => deadlock.message).join(' · ')}
           </span>
         </div>
       )}

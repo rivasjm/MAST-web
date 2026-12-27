@@ -1440,18 +1440,6 @@ export function projectTimelineModel(
     });
   }
 
-  for (const resource of model.sharedResources) {
-    const users = tasks.filter((task) => task.resourceIds.includes(resource.id));
-    const processorIds = new Set(
-      users.map((task) => task.processorId).filter((id) => id !== ''),
-    );
-    if (processorIds.size > 1) {
-      reasons.push(
-        `Shared resource "${resource.name}" is used by tasks on multiple processors; cross-processor resource sharing is not simulated yet.`,
-      );
-    }
-  }
-
   return {
     eligible: reasons.length === 0,
     reasons: [...new Set(reasons)],

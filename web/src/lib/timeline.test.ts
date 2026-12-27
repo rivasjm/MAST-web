@@ -1750,9 +1750,212 @@ describe('general timeline model and simulator', () => {
         },
       ],
     });
-    expect(projectTimelineModel(sharedAcrossProcessors).reasons.join(' ')).toContain(
-      'multiple processors',
-    );
+    const sharedProjection = projectTimelineModel(sharedAcrossProcessors);
+    expect(sharedProjection.reasons).toEqual([]);
+    expect(sharedProjection.eligible).toBe(true);
+  });
+
+  it('propagates Priority Inheritance for shared resources across processors', () => {
+    const model = buildGeneralModel({
+      processors: [{ name: 'cpu_1' }, { name: 'cpu_2' }],
+      resources: [{ name: 'bus', type: 'Priority_Inheritance_Resource' }],
+      tasks: [
+        {
+          name: 'low',
+          processor: 'cpu_1',
+          wcet: '5',
+          period: '20',
+          deadline: '20',
+          priority: '1',
+          phase: '0',
+          resources: ['bus'],
+        },
+        {
+          name: 'medium',
+          processor: 'cpu_1',
+          wcet: '3',
+          period: '20',
+          deadline: '20',
+          priority: '2',
+          phase: '1',
+        },
+        {
+          name: 'high',
+          processor: 'cpu_2',
+          wcet: '1',
+          period: '20',
+          deadline: '20',
+          priority: '5',
+          phase: '1',
+          resources: ['bus'],
+        },
+      ],
+    });
+    const projection = projectTimelineModel(model);
+    expect(projection.reasons).toEqual([]);
+    const result = simulateTimelineSystem(projection, 20);
+    const low = result.jobs.find((job) => job.taskName === 'low')!;
+    const medium = result.jobs.find((job) => job.taskName === 'medium')!;
+    const high = result.jobs.find((job) => job.taskName === 'high')!;
+    expect(low.finish).toBeCloseTo(5, 6);
+    expect(high.slices[0]?.start).toBeCloseTo(5, 6);
+    expect(high.finish).toBeCloseTo(6, 6);
+    // Priority inheritance keeps medium from preempting low while high waits
+    // for the cross-processor resource held by low.
+    expect(medium.slices[0]?.start).toBeGreaterThanOrEqual(5 - 1e-6);
+    expect(medium.finish).toBeCloseTo(8, 6);
+  });
+
+  it('applies global Immediate Ceiling ceilings to cross-processor contention', () => {
+    const model = buildGeneralModel({
+      processors: [{ name: 'cpu_1' }, { name: 'cpu_2' }],
+      resources: [{ name: 'bus', type: 'Immediate_Ceiling_Resource' }],
+      tasks: [
+        {
+          name: 'low',
+          processor: 'cpu_1',
+          wcet: '3',
+          period: '20',
+          deadline: '20',
+          priority: '1',
+          phase: '0',
+          resources: ['bus'],
+        },
+        {
+          name: 'medium',
+          processor: 'cpu_1',
+          wcet: '1',
+          period: '20',
+          deadline: '20',
+          priority: '3',
+          phase: '1',
+        },
+        {
+          name: 'high',
+          processor: 'cpu_2',
+          wcet: '1',
+          period: '20',
+          deadline: '20',
+          priority: '5',
+          phase: '0',
+          resources: ['bus'],
+        },
+      ],
+    });
+    const projection = projectTimelineModel(model);
+    expect(projection.reasons).toEqual([]);
+    const result = simulateTimelineSystem(projection, 20);
+    const low = result.jobs.find((job) => job.taskName === 'low')!;
+    const medium = result.jobs.find((job) => job.taskName === 'medium')!;
+    const high = result.jobs.find((job) => job.taskName === 'high')!;
+    expect(low.finish).toBeCloseTo(3, 6);
+    expect(high.slices[0]?.start).toBeCloseTo(3, 6);
+    // The global ceiling (max priority 5) blocks medium while low holds the
+    // resource, and high waits for the cross-processor lock.
+    expect(medium.slices[0]?.start).toBeGreaterThanOrEqual(3 - 1e-6);
+  });
+
+  it('detects and reports deterministic cross-processor lock deadlocks', () => {
+    const base = buildGeneralModel({
+      processors: [{ name: 'cpu_1' }, { name: 'cpu_2' }],
+      resources: [
+        { name: 'r1', type: 'Priority_Inheritance_Resource' },
+        { name: 'r2', type: 'Priority_Inheritance_Resource' },
+      ],
+      tasks: [],
+    });
+    const sched1 = base.schedulers.find((s) => s.hostProcessor === 'cpu_1')!;
+    const sched2 = base.schedulers.find((s) => s.hostProcessor === 'cpu_2')!;
+    const op = (
+      name: string,
+      lock: string[],
+      unlock: string[] = [],
+    ) =>
+      createVisualOperation({
+        name,
+        worstExecution: '1',
+        sharedResourcesToLock: lock,
+        sharedResourcesToUnlock: unlock,
+      });
+    const operations = [
+      op('a1', ['r1']),
+      op('a2', ['r2']),
+      op('b1', ['r2']),
+      op('b2', ['r1']),
+    ];
+    const sa = createVisualServer(sched1.name, {
+      name: 'sa',
+      priority: '2',
+    });
+    const sb = createVisualServer(sched2.name, {
+      name: 'sb',
+      priority: '2',
+    });
+    const tx = (
+      name: string,
+      server: string,
+      first: string,
+      second: string,
+    ) => {
+      const external = createVisualExternalEvent(`e_${name}`, {
+        period: '100',
+        phase: '0',
+      });
+      return createVisualTransaction(name, {
+        externalEvents: [external],
+        internalEvents: [
+          createVisualInternalEvent(`i_${name}`, {
+            timingType: '',
+          }),
+          createVisualInternalEvent(`o_${name}`, {
+            deadline: '100',
+            timingType: 'Hard_Global_Deadline',
+            referencedEvent: external.name,
+          }),
+        ],
+        handlers: [
+          createVisualEventHandler({
+            type: 'Activity',
+            inputEvent: external.name,
+            outputEvent: `i_${name}`,
+            operation: first,
+            server,
+          }),
+          createVisualEventHandler({
+            type: 'Activity',
+            inputEvent: `i_${name}`,
+            outputEvent: `o_${name}`,
+            operation: second,
+            server,
+          }),
+        ],
+      });
+    };
+    const model: VisualModel = {
+      ...base,
+      servers: [sa, sb],
+      operations,
+      transactions: [
+        tx('A', sa.name, 'a1', 'a2'),
+        tx('B', sb.name, 'b1', 'b2'),
+      ],
+    };
+    const projection = projectTimelineModel(model);
+    expect(projection.reasons).toEqual([]);
+    const result = simulateTimelineSystem(projection, 10);
+    expect(result.deadlocks).toHaveLength(1);
+    expect(result.deadlocks?.[0].transactionNames.slice().sort()).toEqual([
+      'A',
+      'B',
+    ]);
+    expect(result.deadlocks?.[0].resourceNames.slice().sort()).toEqual([
+      'r1',
+      'r2',
+    ]);
+    expect(result.jobs.filter((job) => job.deadlocked)).toHaveLength(2);
+    expect(
+      result.transactionJobs?.filter((job) => job.deadlocked),
+    ).toHaveLength(2);
   });
 
   it('simulates Activity -> Activity handler chains with precedence and end-to-end transaction jobs', () => {
