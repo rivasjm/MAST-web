@@ -26,6 +26,12 @@ export type TimingRequirementType =
   | 'Hard_Local_Deadline'
   | 'Soft_Local_Deadline';
 
+export interface VisualSystemTimer {
+  type: string;
+  worstOverhead: string;
+  period: string;
+}
+
 export interface VisualProcessor {
   id: string;
   name: string;
@@ -38,6 +44,21 @@ export interface VisualProcessor {
   worstIsrSwitch: string;
   avgIsrSwitch: string;
   bestIsrSwitch: string;
+  /** Optional MAST System_Timer block (for example a Ticker on Fixed_Priority_Processor). */
+  systemTimer?: VisualSystemTimer;
+}
+
+export interface VisualNetwork {
+  id: string;
+  name: string;
+  type: 'Fixed_Priority_Network';
+  maxPriority: string;
+  minPriority: string;
+  packetWorstOverhead: string;
+  packetAvgOverhead: string;
+  packetBestOverhead: string;
+  maxPacketTransmissionTime: string;
+  minPacketTransmissionTime: string;
 }
 
 export interface VisualScheduler {
@@ -178,6 +199,7 @@ export interface VisualLayoutPosition {
 
 export interface VisualModel {
   processors: VisualProcessor[];
+  networks: VisualNetwork[];
   schedulers: VisualScheduler[];
   servers: VisualServer[];
   sharedResources: VisualSharedResource[];
@@ -227,6 +249,24 @@ export function createVisualProcessor(
     worstIsrSwitch: '0.00',
     avgIsrSwitch: '0.00',
     bestIsrSwitch: '0.00',
+    ...overrides,
+  };
+}
+
+export function createVisualNetwork(
+  overrides: Partial<VisualNetwork> = {},
+): VisualNetwork {
+  return {
+    id: makeId('net'),
+    name: 'network_1',
+    type: 'Fixed_Priority_Network',
+    maxPriority: '512',
+    minPriority: '1',
+    packetWorstOverhead: '0.00',
+    packetAvgOverhead: '0.00',
+    packetBestOverhead: '0.00',
+    maxPacketTransmissionTime: '1.00',
+    minPacketTransmissionTime: '1.00',
     ...overrides,
   };
 }
@@ -409,6 +449,7 @@ export function createVisualTransaction(
 export function createEmptyVisualModel(): VisualModel {
   return {
     processors: [],
+    networks: [],
     schedulers: [],
     servers: [],
     sharedResources: [],
@@ -430,6 +471,7 @@ export function createDefaultVisualModel(): VisualModel {
   ];
   const model: VisualModel = {
     processors: [processor],
+    networks: [],
     schedulers: [scheduler],
     servers: [],
     sharedResources: [],
@@ -534,7 +576,32 @@ export function normalizeVisualModel(input: unknown): VisualModel {
     Array.isArray(raw.transactions)
   ) {
     return {
-      processors: raw.processors,
+      processors: raw.processors.map((processor) => ({
+        ...processor,
+        systemTimer: processor.systemTimer
+          ? {
+              type: processor.systemTimer.type || 'Ticker',
+              worstOverhead: processor.systemTimer.worstOverhead ?? '0.00',
+              period: processor.systemTimer.period ?? '0.00',
+            }
+          : undefined,
+      })),
+      networks: Array.isArray(raw.networks)
+        ? raw.networks.map((network) => ({
+            id: network.id ?? makeId('net'),
+            name: network.name ?? 'network_1',
+            type: 'Fixed_Priority_Network',
+            maxPriority: network.maxPriority ?? '512',
+            minPriority: network.minPriority ?? '1',
+            packetWorstOverhead: network.packetWorstOverhead ?? '0.00',
+            packetAvgOverhead: network.packetAvgOverhead ?? '0.00',
+            packetBestOverhead: network.packetBestOverhead ?? '0.00',
+            maxPacketTransmissionTime:
+              network.maxPacketTransmissionTime ?? '1.00',
+            minPacketTransmissionTime:
+              network.minPacketTransmissionTime ?? '1.00',
+          }))
+        : [],
       schedulers: raw.schedulers,
       servers: raw.servers,
       sharedResources: raw.sharedResources,
@@ -563,6 +630,7 @@ export function normalizeVisualModel(input: unknown): VisualModel {
     });
     const model: VisualModel = {
       processors: [processor],
+      networks: [],
       schedulers: [scheduler],
       servers: [],
       sharedResources: [],
@@ -793,6 +861,7 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
   }
 
   checkUnique(model.processors.map((item) => item.name), 'Processing resources');
+  checkUnique(model.networks.map((item) => item.name), 'Network resources');
   checkUnique(model.schedulers.map((item) => item.name), 'Schedulers');
   checkUnique(model.servers.map((item) => item.name), 'Scheduling servers');
   checkUnique(
@@ -807,6 +876,9 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
   );
   const schedulerByName = new Map(
     model.schedulers.map((item) => [item.name.trim().toLowerCase(), item]),
+  );
+  const networkByName = new Map(
+    model.networks.map((item) => [item.name.trim().toLowerCase(), item]),
   );
   const sharedNames = new Set(
     model.sharedResources.map((item) => item.name.trim().toLowerCase()),
@@ -846,6 +918,74 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
       if (!Number.isFinite(num) || num < 0) {
         errors.push(`Processor "${processor.name}": ${field} must be >= 0.`);
       }
+    }
+    if (processor.systemTimer) {
+      const timer = processor.systemTimer;
+      if (!timer.type.trim()) {
+        errors.push(
+          `Processor "${processor.name}": system timer type must not be empty.`,
+        );
+      }
+      const overhead = parseNumber(timer.worstOverhead);
+      if (!Number.isFinite(overhead) || overhead < 0) {
+        errors.push(
+          `Processor "${processor.name}": system timer worst overhead must be >= 0.`,
+        );
+      }
+      const period = parseNumber(timer.period);
+      if (!Number.isFinite(period) || period <= 0) {
+        errors.push(
+          `Processor "${processor.name}": system timer period must be positive.`,
+        );
+      }
+    }
+  }
+
+  for (const network of model.networks) {
+    checkIdentifier(network.name, 'Network resource');
+    const maxP = parseNumber(network.maxPriority);
+    const minP = parseNumber(network.minPriority);
+    if (
+      !Number.isFinite(maxP) ||
+      !Number.isFinite(minP) ||
+      !Number.isInteger(maxP) ||
+      !Number.isInteger(minP) ||
+      maxP < minP
+    ) {
+      errors.push(
+        `Network "${network.name}": priority range must be integers with max >= min.`,
+      );
+    }
+    for (const [field, value] of [
+      ['packet worst overhead', network.packetWorstOverhead],
+      ['packet avg overhead', network.packetAvgOverhead],
+      ['packet best overhead', network.packetBestOverhead],
+    ] as const) {
+      const num = parseNumber(value);
+      if (!Number.isFinite(num) || num < 0) {
+        errors.push(`Network "${network.name}": ${field} must be >= 0.`);
+      }
+    }
+    const maxTx = parseNumber(network.maxPacketTransmissionTime);
+    const minTx = parseNumber(network.minPacketTransmissionTime);
+    if (!Number.isFinite(maxTx) || maxTx <= 0) {
+      errors.push(
+        `Network "${network.name}": max packet transmission time must be positive.`,
+      );
+    }
+    if (!Number.isFinite(minTx) || minTx <= 0) {
+      errors.push(
+        `Network "${network.name}": min packet transmission time must be positive.`,
+      );
+    }
+    if (
+      Number.isFinite(maxTx) &&
+      Number.isFinite(minTx) &&
+      maxTx < minTx
+    ) {
+      errors.push(
+        `Network "${network.name}": max packet transmission time must be >= min packet transmission time.`,
+      );
     }
   }
 
@@ -981,9 +1121,19 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
   for (const server of model.servers) {
     checkIdentifier(server.name, 'Scheduling server');
     const scheduler = schedulerByName.get(server.scheduler.trim().toLowerCase());
-    if (!scheduler) {
+    const network = networkByName.get(server.scheduler.trim().toLowerCase());
+    if (!scheduler && !network) {
       errors.push(
-        `Server "${server.name}": scheduler "${server.scheduler || '(none)'}" does not exist.`,
+        `Server "${server.name}": scheduler or processing resource "${server.scheduler || '(none)'}" does not exist.`,
+      );
+    }
+    if (
+      network &&
+      server.policy !== 'fixed_priority' &&
+      server.policy !== 'non_preemptible_fp'
+    ) {
+      errors.push(
+        `Server "${server.name}": Fixed_Priority_Network servers must use Non_Preemptible_FP or Fixed Priority policy.`,
       );
     }
     if (server.policy === 'edf') {
@@ -1007,6 +1157,18 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
         ) {
           errors.push(
             `Server "${server.name}": priority ${priority} is outside the scheduler range ${minP}..${maxP}.`,
+          );
+        }
+      } else if (network && server.policy !== 'interrupt_fp') {
+        const maxP = parseNumber(network.maxPriority);
+        const minP = parseNumber(network.minPriority);
+        if (
+          Number.isFinite(maxP) &&
+          Number.isFinite(minP) &&
+          (priority < minP || priority > maxP)
+        ) {
+          errors.push(
+            `Server "${server.name}": priority ${priority} is outside the network range ${minP}..${maxP}.`,
           );
         }
       }
@@ -1426,19 +1588,49 @@ Model (
 
   for (const processor of model.processors) {
     const procType = processor.type || 'Regular_Processor';
-    const fixedLines =
-      procType === 'Fixed_Priority_Processor'
-        ? `\n   Max_Priority           => ${fmtInt(processor.maxPriority, 1000)},\n   Min_Priority           => ${fmtInt(processor.minPriority, 1)},`
-        : '';
+    const lines: string[] = [
+      'Processing_Resource (',
+      `   Type                   => ${procType},`,
+      `   Name                   => ${processor.name.trim() || 'cpu_1'},`,
+    ];
+    if (procType === 'Fixed_Priority_Processor') {
+      lines.push(
+        `   Max_Priority           => ${fmtInt(processor.maxPriority, 1000)},`,
+        `   Min_Priority           => ${fmtInt(processor.minPriority, 1)},`,
+      );
+    }
+    lines.push(
+      `   Max_Interrupt_Priority => ${fmtInt(processor.maxInterruptPriority, 32767)},`,
+      `   Min_Interrupt_Priority => ${fmtInt(processor.minInterruptPriority, 1)},`,
+      `   Worst_ISR_Switch       => ${fmtField(processor.worstIsrSwitch, 0)},`,
+      `   Avg_ISR_Switch         => ${fmtField(processor.avgIsrSwitch, 0)},`,
+      `   Best_ISR_Switch        => ${fmtField(processor.bestIsrSwitch, 0)},`,
+      `   Speed_Factor           => ${fmtField(processor.speedFactor, 1)}${
+        processor.systemTimer ? ',' : ');'
+      }`,
+    );
+    if (processor.systemTimer) {
+      lines.push(
+        '   System_Timer           =>',
+        `      ( Type               => ${processor.systemTimer.type.trim() || 'Ticker'},`,
+        `        Worst_Overhead     => ${fmtField(processor.systemTimer.worstOverhead, 0)},`,
+        `        Period             => ${fmtField(processor.systemTimer.period, 1)} ));`,
+      );
+    }
+    blocks.push(lines.join('\n'));
+  }
+
+  for (const network of model.networks) {
     blocks.push(`Processing_Resource (
-   Type                   => ${procType},
-   Name                   => ${processor.name.trim() || 'cpu_1'},${fixedLines}
-   Max_Interrupt_Priority => ${fmtInt(processor.maxInterruptPriority, 32767)},
-   Min_Interrupt_Priority => ${fmtInt(processor.minInterruptPriority, 1)},
-   Worst_ISR_Switch       => ${fmtField(processor.worstIsrSwitch, 0)},
-   Avg_ISR_Switch         => ${fmtField(processor.avgIsrSwitch, 0)},
-   Best_ISR_Switch        => ${fmtField(processor.bestIsrSwitch, 0)},
-   Speed_Factor           => ${fmtField(processor.speedFactor, 1)});`);
+   Type                          => Fixed_Priority_Network,
+   Name                          => ${network.name.trim() || 'network_1'},
+   Max_Priority                  => ${fmtInt(network.maxPriority, 512)},
+   Min_Priority                  => ${fmtInt(network.minPriority, 1)},
+   Packet_Worst_Overhead         => ${fmtField(network.packetWorstOverhead, 0)},
+   Packet_Avg_Overhead           => ${fmtField(network.packetAvgOverhead, 0)},
+   Packet_Best_Overhead          => ${fmtField(network.packetBestOverhead, 0)},
+   Max_Packet_Transmission_Time  => ${fmtField(network.maxPacketTransmissionTime, 1)},
+   Min_Packet_Transmission_Time  => ${fmtField(network.minPacketTransmissionTime, 1)});`);
   }
 
   for (const scheduler of model.schedulers) {
@@ -1541,8 +1733,12 @@ Model (
     const scheduler = model.schedulers.find(
       (item) => item.name.toLowerCase() === server.scheduler.trim().toLowerCase(),
     );
+    const network = model.networks.find(
+      (item) => item.name.toLowerCase() === server.scheduler.trim().toLowerCase(),
+    );
     if (
       scheduler?.implicit ||
+      network ||
       (server.type || 'Regular').toLowerCase() === 'fixed_priority'
     ) {
       lines.push(`   Server_Processing_Resource => ${server.scheduler});`);

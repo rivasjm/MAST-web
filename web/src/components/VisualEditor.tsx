@@ -6,6 +6,7 @@ import {
   createVisualEventHandler,
   createVisualExternalEvent,
   createVisualInternalEvent,
+  createVisualNetwork,
   createVisualOperation,
   createVisualProcessor,
   createVisualScheduler,
@@ -25,6 +26,7 @@ import {
   type VisualExternalEvent,
   type VisualInternalEvent,
   type VisualModel,
+  type VisualNetwork,
   type VisualOperation,
   type VisualProcessor,
   type VisualScheduler,
@@ -67,6 +69,7 @@ export type VisualPage =
   | 'transactions';
 type SelectionKind =
   | 'processor'
+  | 'network'
   | 'scheduler'
   | 'server'
   | 'shared'
@@ -146,8 +149,16 @@ function positionOf(
 
 const VISUAL_FIELD_HELP: Record<string, string> = {
   'Name': 'Identifier used by other MAST objects to reference this resource. Must be a unique MAST identifier (letter/underscore start, no spaces).',
-  'Type': 'Processing resource class: Regular_Processor (standard processor) or Fixed_Priority_Processor (legacy fixed-priority processor).',
+  'Type': 'Processing resource class: Regular_Processor (standard processor), Fixed_Priority_Processor (legacy fixed-priority processor) or Fixed_Priority_Network (packet-based fixed-priority network resource).',
   'Speed factor': 'Relative processor speed (Speed_Factor). Execution demands on this processor are divided by this factor; 1.00 is the reference processor.',
+  'System timer type': 'Class of the processor System_Timer (Type); Ticker generates periodic timer interrupt activations.',
+  'System timer worst overhead': 'Worst-case overhead of one system-timer activation (System_Timer Worst_Overhead), in model time units.',
+  'System timer period': 'Period between system-timer activations (System_Timer Period), in model time units.',
+  'Packet worst overhead': 'Worst-case per-packet network transmission overhead (Packet_Worst_Overhead), in model time units.',
+  'Packet avg overhead': 'Average-case per-packet network transmission overhead (Packet_Avg_Overhead), in model time units.',
+  'Packet best overhead': 'Best-case per-packet network transmission overhead (Packet_Best_Overhead), in model time units.',
+  'Max packet transmission time': 'Maximum time to transmit one packet on this network (Max_Packet_Transmission_Time), in model time units.',
+  'Min packet transmission time': 'Minimum time to transmit one packet on this network (Min_Packet_Transmission_Time), in model time units.',
   'Max interrupt priority': 'Highest interrupt priority level available to ISRs on this processor; used when checking interrupt blocking and overheads.',
   'Min interrupt priority': 'Lowest interrupt priority level available to ISRs on this processor; interrupt priorities must lie within Min/Max_Interrupt_Priority.',
   'ISR switch worst': 'Worst-case context-switch overhead for an interrupt service routine (Worst_Case_ISR_Switch), in model time units.',
@@ -162,7 +173,7 @@ const VISUAL_FIELD_HELP: Record<string, string> = {
   'Min priority': 'Lowest fixed priority number available to servers on this scheduler (higher number means higher priority in MAST).',
   'Server name': 'Identifier of this Scheduling_Server, referenced by transaction Event_Handlers as Activity_Server.',
   'Server type': 'MAST Scheduling_Server type (Regular, Interrupt, etc.) derived from its scheduling parameters; shown read-only here.',
-  'Scheduler': 'Primary scheduler this server is attached to; jobs served here are scheduled on that scheduler host processor.',
+  'Scheduler': 'Primary scheduler or Fixed_Priority_Network resource this server is attached to. Network servers reference the resource directly via Server_Processing_Resource and execute non-preemptively.',
   'Policy type': 'Scheduling policy served by this server: Fixed Priority, Non-Preemptible FP, EDF, Interrupt FP, Polling, or Sporadic Server.',
   'Deadline': 'Relative deadline of the timing requirement or EDF server (Deadline), used for dynamic priority/eligibility and schedulability checks (T <= D).',
   'Priority': 'Fixed priority assigned to this server jobs or interrupt thread (The_Priority); larger value means higher priority on fixed-priority processors.',
@@ -1276,6 +1287,20 @@ export function VisualEditor({
     select('processor', processor.id);
   };
 
+  const addNetwork = () => {
+    const network = createVisualNetwork({
+      name: nextNumberedName(
+        model.networks.map((item) => item.name),
+        'network',
+      ),
+    });
+    updateModel((current) => ({
+      ...current,
+      networks: [...current.networks, network],
+    }));
+    select('network', network.id);
+  };
+
   const addScheduler = () => {
     const host = model.processors.find(
       (processor) => (processor.type || 'Regular_Processor') !== 'Fixed_Priority_Processor',
@@ -1389,6 +1414,9 @@ export function VisualEditor({
       if (kind === 'processor') {
         return { ...current, processors: current.processors.filter((item) => item.id !== id) };
       }
+      if (kind === 'network') {
+        return { ...current, networks: current.networks.filter((item) => item.id !== id) };
+      }
       if (kind === 'scheduler') {
         return { ...current, schedulers: current.schedulers.filter((item) => item.id !== id) };
       }
@@ -1483,6 +1511,27 @@ export function VisualEditor({
             : state.servers,
       };
     });
+  };
+
+  const updateNetwork = (id: string, patch: Partial<VisualNetwork>) => {
+    const current = model.networks.find((item) => item.id === id);
+    if (!current) return;
+    const oldName = current.name;
+    const newName = patch.name !== undefined ? patch.name : oldName;
+    updateModel((state) => ({
+      ...state,
+      networks: state.networks.map((item) =>
+        item.id === id ? { ...item, ...patch } : item,
+      ),
+      servers:
+        oldName !== newName
+          ? state.servers.map((server) =>
+              server.scheduler === oldName
+                ? { ...server, scheduler: newName }
+                : server,
+            )
+          : state.servers,
+    }));
   };
 
   const updateScheduler = (id: string, patch: Partial<VisualScheduler>) => {
@@ -1808,6 +1857,31 @@ export function VisualEditor({
       ),
     });
   });
+  model.networks.forEach((network) => {
+    const key = `resources:network:${network.id}`;
+    const pos = positionOf(model, key, 24, resourceCursorY);
+    resourceCursorY += 118;
+    resourceNodes.push({
+      key,
+      kind: 'network',
+      name: network.name,
+      title: network.name,
+      subtitle: network.type || 'Fixed_Priority_Network',
+      meta: [
+        `Priority ${network.minPriority}..${network.maxPriority}`,
+        `Packet overhead ${network.packetBestOverhead}/${network.packetAvgOverhead}/${network.packetWorstOverhead}`,
+        `Transmission ${network.minPacketTransmissionTime}..${network.maxPacketTransmissionTime}`,
+      ],
+      icon: 'diagram',
+      accent: 'amber',
+      width: NODE_W + 28,
+      height: 104,
+      ...pos,
+      selected: isSelected('network', network.id),
+      testId: `visual-node-network-${network.name}`,
+      onSelect: () => select('network', network.id),
+    });
+  });
   let orphanSchedulerY = 26;
   model.schedulers.forEach((scheduler) => {
     if (attachedSchedulerIds.has(scheduler.id)) return;
@@ -1840,18 +1914,70 @@ export function VisualEditor({
   const serverNodes: CanvasNode[] = [];
   const serverLinks: CanvasLink[] = [];
   const schedulerServers = new Map<string, VisualServer[]>();
+  const networkServers = new Map<string, VisualServer[]>();
   const attachedServerIds = new Set<string>();
   for (const server of model.servers) {
     const scheduler = model.schedulers.find(
       (item) =>
         item.name.trim().toLowerCase() === server.scheduler.trim().toLowerCase(),
     );
-    if (!scheduler) continue;
-    attachedServerIds.add(server.id);
-    const list = schedulerServers.get(scheduler.id) ?? [];
-    list.push(server);
-    schedulerServers.set(scheduler.id, list);
+    if (scheduler) {
+      attachedServerIds.add(server.id);
+      const list = schedulerServers.get(scheduler.id) ?? [];
+      list.push(server);
+      schedulerServers.set(scheduler.id, list);
+      continue;
+    }
+    const network = model.networks.find(
+      (item) =>
+        item.name.trim().toLowerCase() === server.scheduler.trim().toLowerCase(),
+    );
+    if (network) {
+      attachedServerIds.add(server.id);
+      const list = networkServers.get(network.id) ?? [];
+      list.push(server);
+      networkServers.set(network.id, list);
+    }
   }
+  const renderServerMember = (server: VisualServer) => {
+    const serverSelected = isSelected('server', server.id);
+    const policyLabel = serverPolicyLabel(server);
+    const preassignedLabel =
+      server.policy === 'interrupt_fp'
+        ? ''
+        : server.preassigned
+          ? 'Preassigned YES'
+          : 'MAST assigns';
+    return (
+      <button
+        type="button"
+        key={server.id}
+        className={`op-member-box server-member-box${
+          serverSelected ? ' selected' : ''
+        }`}
+        data-testid={`visual-node-server-${server.name}`}
+        data-node-kind="server"
+        data-node-name={server.name}
+        data-member-server={server.name}
+        title={`${server.name}: Scheduling_Server · ${
+          server.type || 'Regular'
+        } · ${policyLabel}${
+          preassignedLabel ? ` · ${preassignedLabel}` : ''
+        }`}
+        onClick={(event) => {
+          event.stopPropagation();
+          select('server', server.id);
+        }}
+      >
+        <span className="op-member-name">{server.name}</span>
+        <span className="op-member-meta">{policyLabel}</span>
+        <span className="op-member-meta">
+          {server.type || 'Regular'}
+          {preassignedLabel ? ` · ${preassignedLabel}` : ''}
+        </span>
+      </button>
+    );
+  };
   const schedulerBoxSize = (servers: VisualServer[]) => {
     const cols = Math.max(1, Math.min(2, servers.length));
     const rows = Math.max(1, Math.ceil(servers.length / cols));
@@ -1907,45 +2033,58 @@ export function VisualEditor({
                 gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
               }}
             >
-              {servers.map((server) => {
-                const serverSelected = isSelected('server', server.id);
-                const policyLabel = serverPolicyLabel(server);
-                const preassignedLabel =
-                  server.policy === 'interrupt_fp'
-                    ? ''
-                    : server.preassigned
-                      ? 'Preassigned YES'
-                      : 'MAST assigns';
-                return (
-                  <button
-                    type="button"
-                    key={server.id}
-                    className={`op-member-box server-member-box${
-                      serverSelected ? ' selected' : ''
-                    }`}
-                    data-testid={`visual-node-server-${server.name}`}
-                    data-node-kind="server"
-                    data-node-name={server.name}
-                    data-member-server={server.name}
-                    title={`${server.name}: Scheduling_Server · ${
-                      server.type || 'Regular'
-                    } · ${policyLabel}${
-                      preassignedLabel ? ` · ${preassignedLabel}` : ''
-                    }`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      select('server', server.id);
-                    }}
-                  >
-                    <span className="op-member-name">{server.name}</span>
-                    <span className="op-member-meta">{policyLabel}</span>
-                    <span className="op-member-meta">
-                      {server.type || 'Regular'}
-                      {preassignedLabel ? ` · ${preassignedLabel}` : ''}
-                    </span>
-                  </button>
-                );
-              })}
+              {servers.map((server) => renderServerMember(server))}
+            </div>
+          )}
+        </div>
+      ),
+    });
+  });
+  model.networks.forEach((network) => {
+    const key = `servers:network:${network.id}`;
+    const servers = networkServers.get(network.id) ?? [];
+    const size = schedulerBoxSize(servers);
+    const pos = positionOf(model, key, 22, serverCursorY);
+    serverCursorY += size.height + 16;
+    const cols = Math.max(1, Math.min(2, servers.length));
+    serverNodes.push({
+      key,
+      kind: 'context-network',
+      name: network.name,
+      title: network.name,
+      subtitle: 'Fixed_Priority_Network · non-preemptive FP',
+      icon: 'diagram',
+      accent: 'amber',
+      className: 'visual-node-op-container visual-node-server-container',
+      width: size.width,
+      height: size.height,
+      ...pos,
+      selected: isSelected('network', network.id),
+      testId: `visual-node-server-network-${network.name}`,
+      onSelect: () => select('network', network.id),
+      draggable: false,
+      customBody: (
+        <div className="op-enclosure-body server-container-body">
+          <div className="op-enclosure-summary">
+            <span>Fixed_Priority_Network</span>
+            <span>non-preemptive FP</span>
+            <span>
+              P {network.minPriority}..{network.maxPriority}
+            </span>
+            <span>
+              {servers.length} server{servers.length === 1 ? '' : 's'}
+            </span>
+          </div>
+          {servers.length === 0 ? (
+            <p className="op-enclosure-empty">No scheduling servers.</p>
+          ) : (
+            <div
+              className="op-enclosure-members server-members-grid"
+              style={{
+                gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+              }}
+            >
+              {servers.map((server) => renderServerMember(server))}
             </div>
           )}
         </div>
@@ -2368,6 +2507,10 @@ export function VisualEditor({
     selection?.kind === 'processor'
       ? model.processors.find((item) => item.id === selection.id)
       : undefined;
+  const selectedNetwork =
+    selection?.kind === 'network'
+      ? model.networks.find((item) => item.id === selection.id)
+      : undefined;
   const selectedScheduler =
     selection?.kind === 'scheduler'
       ? model.schedulers.find((item) => item.id === selection.id)
@@ -2425,6 +2568,7 @@ export function VisualEditor({
     : selectedTransactionHandler
       ? selectedTransactionHandler.handler.operation || '(unnamed handler)'
       : selectedProcessor?.name ??
+      selectedNetwork?.name ??
       selectedScheduler?.name ??
       selectedServer?.name ??
       selectedShared?.name ??
@@ -3097,6 +3241,197 @@ export function VisualEditor({
               />
             </Field>
           </div>
+          {selectedProcessor.systemTimer && (
+            <div className="visual-subsection">
+              <div className="visual-subsection-head">
+                <h4>System timer</h4>
+              </div>
+              <div className="visual-field-grid visual-field-grid-3">
+                <Field label="System timer type">
+                  <select
+                    value={selectedProcessor.systemTimer.type}
+                    onChange={(event) =>
+                      updateProcessor(selectedProcessor.id, {
+                        systemTimer: {
+                          ...selectedProcessor.systemTimer!,
+                          type: event.target.value,
+                        },
+                      })
+                    }
+                    data-testid="prop-system-timer-type"
+                  >
+                    {withCurrent(
+                      ['Ticker'],
+                      selectedProcessor.systemTimer.type,
+                    ).map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="System timer worst overhead">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={selectedProcessor.systemTimer.worstOverhead}
+                    onChange={(event) =>
+                      updateProcessor(selectedProcessor.id, {
+                        systemTimer: {
+                          ...selectedProcessor.systemTimer!,
+                          worstOverhead: event.target.value,
+                        },
+                      })
+                    }
+                    data-testid="prop-system-timer-worst-overhead"
+                  />
+                </Field>
+                <Field label="System timer period">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={selectedProcessor.systemTimer.period}
+                    onChange={(event) =>
+                      updateProcessor(selectedProcessor.id, {
+                        systemTimer: {
+                          ...selectedProcessor.systemTimer!,
+                          period: event.target.value,
+                        },
+                      })
+                    }
+                    data-testid="prop-system-timer-period"
+                  />
+                </Field>
+              </div>
+            </div>
+          )}
+        </>
+      );
+    } else if (selectedNetwork) {
+      body = (
+        <>
+          <Field label="Name">
+            <input
+              type="text"
+              value={selectedNetwork.name}
+              onChange={(event) =>
+                updateNetwork(selectedNetwork.id, { name: event.target.value })
+              }
+              data-testid="prop-network-name"
+              spellCheck={false}
+            />
+          </Field>
+          <Field label="Type">
+            <input
+              type="text"
+              value={selectedNetwork.type || 'Fixed_Priority_Network'}
+              readOnly
+            />
+          </Field>
+          <div className="visual-field-grid">
+            <Field label="Max priority">
+              <input
+                type="number"
+                step="1"
+                value={selectedNetwork.maxPriority}
+                onChange={(event) =>
+                  updateNetwork(selectedNetwork.id, {
+                    maxPriority: event.target.value,
+                  })
+                }
+                data-testid="prop-network-max-priority"
+              />
+            </Field>
+            <Field label="Min priority">
+              <input
+                type="number"
+                step="1"
+                value={selectedNetwork.minPriority}
+                onChange={(event) =>
+                  updateNetwork(selectedNetwork.id, {
+                    minPriority: event.target.value,
+                  })
+                }
+                data-testid="prop-network-min-priority"
+              />
+            </Field>
+          </div>
+          <div className="visual-field-grid visual-field-grid-3">
+            <Field label="Packet worst overhead">
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={selectedNetwork.packetWorstOverhead}
+                onChange={(event) =>
+                  updateNetwork(selectedNetwork.id, {
+                    packetWorstOverhead: event.target.value,
+                  })
+                }
+                data-testid="prop-network-packet-worst-overhead"
+              />
+            </Field>
+            <Field label="Packet avg overhead">
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={selectedNetwork.packetAvgOverhead}
+                onChange={(event) =>
+                  updateNetwork(selectedNetwork.id, {
+                    packetAvgOverhead: event.target.value,
+                  })
+                }
+                data-testid="prop-network-packet-avg-overhead"
+              />
+            </Field>
+            <Field label="Packet best overhead">
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={selectedNetwork.packetBestOverhead}
+                onChange={(event) =>
+                  updateNetwork(selectedNetwork.id, {
+                    packetBestOverhead: event.target.value,
+                  })
+                }
+                data-testid="prop-network-packet-best-overhead"
+              />
+            </Field>
+          </div>
+          <div className="visual-field-grid">
+            <Field label="Max packet transmission time">
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={selectedNetwork.maxPacketTransmissionTime}
+                onChange={(event) =>
+                  updateNetwork(selectedNetwork.id, {
+                    maxPacketTransmissionTime: event.target.value,
+                  })
+                }
+                data-testid="prop-network-max-packet-transmission-time"
+              />
+            </Field>
+            <Field label="Min packet transmission time">
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={selectedNetwork.minPacketTransmissionTime}
+                onChange={(event) =>
+                  updateNetwork(selectedNetwork.id, {
+                    minPacketTransmissionTime: event.target.value,
+                  })
+                }
+                data-testid="prop-network-min-packet-transmission-time"
+              />
+            </Field>
+          </div>
         </>
       );
     } else if (selectedScheduler) {
@@ -3317,7 +3652,10 @@ export function VisualEditor({
               data-testid="prop-server-scheduler"
             >
               {withCurrent(
-                model.schedulers.map((item) => item.name),
+                [
+                  ...model.schedulers.map((item) => item.name),
+                  ...model.networks.map((item) => item.name),
+                ],
                 selectedServer.scheduler,
               ).map((name) => (
                 <option key={name} value={name}>
@@ -4219,7 +4557,8 @@ export function VisualEditor({
       id: 'resources' as const,
       label: 'Resources',
       icon: <Icon name="cpu" size={14} />,
-      count: model.processors.length + model.schedulers.length,
+      count:
+        model.processors.length + model.networks.length + model.schedulers.length,
       testId: 'visual-tab-resources',
     },
     {
@@ -4314,6 +4653,12 @@ export function VisualEditor({
     };
     if (canvasMenu.page === 'resources') {
       addCanvasItem('New Processor', 'canvas-menu-new-processor', addProcessor, readOnly);
+      addCanvasItem(
+        'New Fixed Priority Network',
+        'canvas-menu-new-network',
+        addNetwork,
+        readOnly,
+      );
       addCanvasItem(
         'New Primary Scheduler',
         'canvas-menu-new-scheduler',
@@ -4476,6 +4821,12 @@ export function VisualEditor({
               <Icon name="cpu" size={12} />
               {model.processors.length} processor{model.processors.length === 1 ? '' : 's'}
             </span>
+            {model.networks.length > 0 && (
+              <span className="visual-summary-chip" data-testid="visual-network-count">
+                <Icon name="diagram" size={12} />
+                {model.networks.length} network{model.networks.length === 1 ? '' : 's'}
+              </span>
+            )}
             <span className="visual-summary-chip" data-testid="visual-utilization">
               Utilization <strong className={`utilization-value tone-${utilTone}`}>{Number.isFinite(utilization) ? `${utilization.toFixed(2)} %` : '—'}</strong>
             </span>
@@ -4502,6 +4853,16 @@ export function VisualEditor({
                   >
                     <Icon name="plus" size={13} />
                     New Processor
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-small"
+                    onClick={addNetwork}
+                    disabled={readOnly}
+                    data-testid="add-network-button"
+                  >
+                    <Icon name="plus" size={13} />
+                    New Network
                   </button>
                   <button
                     type="button"

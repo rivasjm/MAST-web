@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   assignRateMonotonicPriorities,
@@ -5,6 +7,7 @@ import {
   createDefaultVisualModel,
   createVisualExternalEvent,
   createVisualInternalEvent,
+  createVisualNetwork,
   createVisualOperation,
   createVisualProcessor,
   createVisualScheduler,
@@ -17,6 +20,7 @@ import {
   validateVisualModel,
   type VisualModel,
 } from './mastModel';
+import { parseMastToVisual } from './mastToVisual';
 
 describe('graphical visual editor: MAST model generation', () => {
   it('generates a valid default Fixed_Priority model with all GTK object blocks', () => {
@@ -160,6 +164,7 @@ describe('graphical visual editor: MAST model generation', () => {
   it('detects invalid names, duplicates, missing references and out-of-range numbers', () => {
     const model: VisualModel = {
       processors: [createVisualProcessor({ name: '1cpu', speedFactor: '-1', maxInterruptPriority: '1', minInterruptPriority: '10' })],
+      networks: [],
       schedulers: [createVisualScheduler('missing_cpu', { name: '1sched', policy: 'fixed_priority', maxPriority: '1', minPriority: '10' })],
       servers: [createVisualServer('missing_sched', { name: '1server', policy: 'fixed_priority', priority: '2' })],
       sharedResources: [createVisualSharedResource({ name: 'resource' }), createVisualSharedResource({ name: 'resource' })],
@@ -252,6 +257,101 @@ describe('graphical visual editor: MAST model generation', () => {
     );
     // sensor now executes 2+4=6 every 10; control 4/20; logging 5/50 => (0.6+0.2+0.1)*100 = 90
     expect(computeUtilization(model)).toBeCloseTo(90, 5);
+  });
+
+  it('serializes edited System_Timer and Fixed_Priority_Network fields', () => {
+    const text = readFileSync(
+      path.resolve(
+        process.cwd(),
+        '..',
+        'third_party',
+        'mast',
+        'examples',
+        'linear_transactions_only.txt',
+      ),
+      'utf8',
+    );
+    const model = parseMastToVisual(text).model;
+    expect(validateVisualModel(model).errors).toEqual([]);
+    const edited: VisualModel = {
+      ...model,
+      processors: model.processors.map((processor) =>
+        processor.name === 'CPU_1'
+          ? {
+              ...processor,
+              systemTimer: {
+                type: 'Ticker',
+                worstOverhead: '250',
+                period: '3000',
+              },
+            }
+          : processor,
+      ),
+      networks: model.networks.map((network) => ({
+        ...network,
+        maxPriority: '600',
+        minPriority: '2',
+        packetWorstOverhead: '30',
+        packetAvgOverhead: '25',
+        packetBestOverhead: '15',
+        maxPacketTransmissionTime: '400',
+        minPacketTransmissionTime: '100',
+      })),
+    };
+    expect(validateVisualModel(edited).errors).toEqual([]);
+    const generated = generateMastModel(edited, 'linear_edited', '2026-12-25');
+    expect(generated.validation.errors).toEqual([]);
+    expect(generated.text).toContain('Worst_Overhead     => 250.00');
+    expect(generated.text).toContain('Period             => 3000.00');
+    expect(generated.text).toContain('Max_Priority                  => 600');
+    expect(generated.text).toContain('Min_Priority                  => 2');
+    expect(generated.text).toContain('Packet_Worst_Overhead         => 30.00');
+    expect(generated.text).toContain('Packet_Avg_Overhead           => 25.00');
+    expect(generated.text).toContain('Packet_Best_Overhead          => 15.00');
+    expect(generated.text).toContain('Max_Packet_Transmission_Time  => 400.00');
+    expect(generated.text).toContain('Min_Packet_Transmission_Time  => 100.00');
+    const reparsed = parseMastToVisual(generated.text);
+    expect(reparsed.unsupported).toEqual([]);
+    expect(reparsed.model.processors.find((item) => item.name === 'CPU_1')?.systemTimer).toEqual({
+      type: 'Ticker',
+      worstOverhead: '250.00',
+      period: '3000.00',
+    });
+    expect(reparsed.model.networks[0]).toMatchObject({
+      maxPriority: '600',
+      minPriority: '2',
+      packetWorstOverhead: '30.00',
+      packetAvgOverhead: '25.00',
+      packetBestOverhead: '15.00',
+      maxPacketTransmissionTime: '400.00',
+      minPacketTransmissionTime: '100.00',
+    });
+  });
+
+  it('creates default Fixed_Priority_Network resources and validates their fields', () => {
+    const network = createVisualNetwork();
+    expect(network).toMatchObject({
+      type: 'Fixed_Priority_Network',
+      maxPriority: '512',
+      minPriority: '1',
+    });
+    const model = createDefaultVisualModel();
+    model.networks = [
+      createVisualNetwork({
+        name: 'net_1',
+        maxPriority: '1',
+        minPriority: '10',
+        packetWorstOverhead: '-1',
+        maxPacketTransmissionTime: '1',
+        minPacketTransmissionTime: '2',
+      }),
+    ];
+    const validation = validateVisualModel(model);
+    expect(validation.valid).toBe(false);
+    const errors = validation.errors.join('\n');
+    expect(errors).toMatch(/Network "net_1": priority range/);
+    expect(errors).toMatch(/packet worst overhead must be >= 0/);
+    expect(errors).toMatch(/max packet transmission time must be >= min/);
   });
 
   it('migrates the legacy single-processor task model to the graphical object model', () => {

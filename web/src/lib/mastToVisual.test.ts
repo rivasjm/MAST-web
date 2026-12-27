@@ -46,9 +46,10 @@ const EXAMPLES = [
   'simple_fork_join',
   'example_8_3_1',
   'example_9_3_4',
+  'linear_transactions_only',
 ];
 
-const READ_ONLY_EXAMPLES = ['simple_message', 'linear_transactions_only', 'scada_dist'];
+const READ_ONLY_EXAMPLES = ['simple_message', 'scada_dist'];
 
 describe('MAST text to visual model parser', () => {
   it.each(EXAMPLES)('parses bundled example %s into a valid graphical model', (example) => {
@@ -87,6 +88,125 @@ describe('MAST text to visual model parser', () => {
       expect(result.model.transactions.length).toBeGreaterThan(0);
     },
   );
+
+  it('round-trips the linear_transactions_only network, system timers, servers and jitter', () => {
+    const text = readFileSync(
+      path.resolve(
+        process.cwd(),
+        '..',
+        'third_party',
+        'mast',
+        'examples',
+        'linear_transactions_only.txt',
+      ),
+      'utf8',
+    );
+    const parsed = parseMastToVisual(text);
+    expect(parsed.parsed).toBe(true);
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.unsupported).toEqual([]);
+    expect(parsed.model.processors.map((processor) => processor.name)).toEqual([
+      'CPU_1',
+      'CPU_2',
+    ]);
+    expect(parsed.model.processors[0].systemTimer).toMatchObject({
+      type: 'Ticker',
+      worstOverhead: '200',
+      period: '2000',
+    });
+    expect(parsed.model.processors[1].systemTimer).toMatchObject({
+      type: 'Ticker',
+      worstOverhead: '200',
+      period: '2000',
+    });
+    expect(parsed.model.networks).toHaveLength(1);
+    expect(parsed.model.networks[0]).toMatchObject({
+      name: 'RED_1',
+      type: 'Fixed_Priority_Network',
+      maxPriority: '512',
+      minPriority: '1',
+      packetWorstOverhead: '20',
+      packetAvgOverhead: '15',
+      packetBestOverhead: '10',
+      maxPacketTransmissionTime: '200',
+      minPacketTransmissionTime: '200',
+    });
+    const networkServers = parsed.model.servers
+      .filter((server) => server.scheduler === 'RED_1')
+      .map((server) => [server.name, server.policy]);
+    expect(networkServers).toEqual([
+      ['Mensaje_11', 'non_preemptible_fp'],
+      ['Mensaje_21', 'non_preemptible_fp'],
+      ['Mensaje_22', 'non_preemptible_fp'],
+    ]);
+    expect(
+      parsed.model.transactions.find((tx) => tx.name === 'Trans_1')
+        ?.externalEvents[0].maxJitter,
+    ).toBe('50');
+    const validation = validateVisualModel(parsed.model);
+    expect(validation.errors).toEqual([]);
+
+    const generated = generateMastModel(
+      parsed.model,
+      'linear_transactions_only',
+      '2026-12-25',
+    );
+    expect(generated.validation.errors).toEqual([]);
+    expect(generated.text).toContain('Type                          => Fixed_Priority_Network');
+    expect(generated.text).toContain('Name                          => RED_1');
+    expect(generated.text).toContain('Packet_Worst_Overhead         => 20.00');
+    expect(generated.text).toContain('Max_Packet_Transmission_Time  => 200.00');
+    expect(generated.text).toContain('System_Timer');
+    expect(generated.text).toContain('Worst_Overhead     => 200.00');
+    expect(generated.text).toContain('Period             => 2000.00');
+    expect(generated.text).toContain('Server_Processing_Resource => RED_1');
+    expect(generated.text).toContain('Max_Jitter => 50.00');
+
+    const reparsed = parseMastToVisual(generated.text);
+    expect(reparsed.parsed).toBe(true);
+    expect(reparsed.unsupported).toEqual([]);
+    expect(reparsed.model.networks).toHaveLength(1);
+    expect(reparsed.model.networks[0]).toMatchObject({
+      name: 'RED_1',
+      type: 'Fixed_Priority_Network',
+      packetWorstOverhead: '20.00',
+      packetAvgOverhead: '15.00',
+      packetBestOverhead: '10.00',
+      maxPacketTransmissionTime: '200.00',
+      minPacketTransmissionTime: '200.00',
+    });
+    expect(reparsed.model.processors[0].systemTimer).toMatchObject({
+      type: 'Ticker',
+      worstOverhead: '200.00',
+      period: '2000.00',
+    });
+    expect(
+      reparsed.model.servers
+        .filter((server) => server.scheduler === 'RED_1')
+        .map((server) => server.name),
+    ).toEqual(['Mensaje_11', 'Mensaje_21', 'Mensaje_22']);
+    expect(
+      reparsed.model.transactions.find((tx) => tx.name === 'Trans_1')
+        ?.externalEvents[0].maxJitter,
+    ).toBe('50.00');
+    expect(validateVisualModel(reparsed.model).errors).toEqual([]);
+
+    if (existsSync(WASM)) {
+      const dir = mkdtempSync(path.join(tmpdir(), 'mast-linear-'));
+      try {
+        writeFileSync(path.join(dir, 'model.txt'), generated.text);
+        const run = spawnSync(
+          process.execPath,
+          ['--no-warnings', RUN_WASI, WASM, 'parse', 'model.txt'],
+          { cwd: dir, encoding: 'utf8', timeout: 30_000 },
+        );
+        expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+        expect(run.stdout).toContain('Final analysis status: DONE');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
 
   it.skipIf(!existsSync(WASM))(
     'generates text that the real MAST parser accepts for every bundled example',

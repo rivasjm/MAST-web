@@ -14,6 +14,7 @@ import {
   createVisualExternalEvent,
   createVisualInternalEvent,
   createVisualOperation,
+  createVisualNetwork,
   createVisualProcessor,
   createVisualScheduler,
   createVisualServer,
@@ -400,6 +401,7 @@ export function parseMastToVisual(text: string): MastToVisualResult {
 
   const model: VisualModel = {
     processors: [],
+    networks: [],
     schedulers: [],
     servers: [],
     sharedResources: [],
@@ -425,9 +427,34 @@ export function parseMastToVisual(text: string): MastToVisualResult {
     if (element.kind === 'processing_resource') {
       const type = strField(record, 'type', 'Regular_Processor');
       const name = strField(record, 'name', 'processor');
+      if (type.toLowerCase() === 'fixed_priority_network') {
+        model.networks.push(
+          createVisualNetwork({
+            name,
+            type: 'Fixed_Priority_Network',
+            maxPriority: numField(record, 'max_priority', '512'),
+            minPriority: numField(record, 'min_priority', '1'),
+            packetWorstOverhead: numField(record, 'packet_worst_overhead', '0.00'),
+            packetAvgOverhead: numField(record, 'packet_avg_overhead', '0.00'),
+            packetBestOverhead: numField(record, 'packet_best_overhead', '0.00'),
+            maxPacketTransmissionTime: numField(
+              record,
+              'max_packet_transmission_time',
+              '1.00',
+            ),
+            minPacketTransmissionTime: numField(
+              record,
+              'min_packet_transmission_time',
+              '1.00',
+            ),
+          }),
+        );
+        continue;
+      }
       if (!['Regular_Processor', 'Fixed_Priority_Processor'].includes(type)) {
         unsupported.push(`Processing_Resource "${name}": unsupported type "${type}"`);
       }
+      const timerRecord = asRecord(field(record, 'system_timer'));
       model.processors.push(
         createVisualProcessor({
           name,
@@ -440,6 +467,13 @@ export function parseMastToVisual(text: string): MastToVisualResult {
           worstIsrSwitch: numField(record, 'worst_isr_switch', '0.00'),
           avgIsrSwitch: numField(record, 'avg_isr_switch', '0.00'),
           bestIsrSwitch: numField(record, 'best_isr_switch', '0.00'),
+          systemTimer: timerRecord
+            ? {
+                type: strField(timerRecord, 'type', 'Ticker'),
+                worstOverhead: numField(timerRecord, 'worst_overhead', '0.00'),
+                period: numField(timerRecord, 'period', '0.00'),
+              }
+            : undefined,
         }),
       );
     } else if (element.kind === 'scheduler') {
@@ -694,6 +728,13 @@ export function parseMastToVisual(text: string): MastToVisualResult {
     );
     if (existingScheduler) {
       server.scheduler = existingScheduler.name;
+      continue;
+    }
+    const network = model.networks.find(
+      (item) => item.name.toLowerCase() === ref.toLowerCase(),
+    );
+    if (network) {
+      server.scheduler = network.name;
       continue;
     }
     const processor = model.processors.find(

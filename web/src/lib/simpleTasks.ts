@@ -73,6 +73,7 @@ function sameName(a: string, b: string): boolean {
 function isEmptyVisual(model: VisualModel): boolean {
   return (
     model.processors.length === 0 &&
+    model.networks.length === 0 &&
     model.schedulers.length === 0 &&
     model.servers.length === 0 &&
     model.sharedResources.length === 0 &&
@@ -102,6 +103,11 @@ export function projectSimpleTasks(input: VisualModel): SimpleTaskProjection {
   if (model.processors.length !== 1) {
     reasons.push(
       `Simple editor requires exactly one processor (found ${model.processors.length}).`,
+    );
+  }
+  if (model.networks.length > 0) {
+    reasons.push(
+      `Simple editor does not support network resources (found ${model.networks.length}).`,
     );
   }
   if (model.schedulers.length !== 1) {
