@@ -8557,6 +8557,16 @@ select:disabled {
   font-size: 9px;
 }
 
+.timeline-legend-chain {
+  color: var(--text);
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+
+.timeline-chain-summary {
+  margin: 6px 8px 2px;
+}
+
 .timeline-legend-event {
   display: inline-flex;
   align-items: center;

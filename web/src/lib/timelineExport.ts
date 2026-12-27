@@ -122,6 +122,16 @@ export function renderTimelineExport({
   const xFor = (time: number) => LABEL_W + ((time - from) / range) * TIME_W;
   const taskColor = (index: number) =>
     result.tasks[index]?.color ?? '#2563eb';
+  const transactions = result.transactions ?? [];
+  const hasHandlerChains = transactions.some(
+    (tx) =>
+      tx.handlers.length > 1 ||
+      tx.handlers.some(
+        (handler) =>
+          handler.type !== 'Activity' &&
+          handler.type !== 'System_Timed_Activity',
+      ),
+  );
 
   // Header
   ctx.fillStyle = '#16202b';
@@ -137,7 +147,13 @@ export function renderTimelineExport({
   ctx.fillText(
     `${policyLabel} · ${
       view === 'processor' ? 'Processor view' : 'Task view'
-    } · time ${formatTime(from)}..${formatTime(to)} · WCET execution`,
+    } · time ${formatTime(from)}..${formatTime(to)} · WCET execution${
+      hasHandlerChains
+        ? ` · ${transactions.length} transaction chain${
+            transactions.length === 1 ? '' : 's'
+          }`
+        : ''
+    }`,
     MARGIN,
     42,
   );
@@ -232,10 +248,22 @@ export function renderTimelineExport({
 
   const drawTaskLane = (task: TimelineTaskMeta, y: number) => {
     const periodLabel = task.eventKind === 'sporadic' ? 'Tmin' : 'T';
-    const extra =
+    const handlerType = task.handlerType ?? 'Activity';
+    const multiHandler =
+      (task.transactionHandlerCount ?? 1) > 1 || handlerType !== 'Activity';
+    const chainPrefix = multiHandler
+      ? `${
+          task.transactionName && task.transactionName !== task.name
+            ? `${task.transactionName} · `
+            : ''
+        }${handlerType} · `
+      : '';
+    const deadlineLabel = task.deadline.trim() || '—';
+    const extra = `${chainPrefix}${
       task.policy === 'edf'
-        ? `C=${task.wcet} ${periodLabel}=${task.period} D=${task.deadline} S=${task.schedulingDeadline}`
-        : `C=${task.wcet} ${periodLabel}=${task.period} D=${task.deadline} P=${task.priority}`;
+        ? `C=${task.wcet} ${periodLabel}=${task.period} D=${deadlineLabel} S=${task.schedulingDeadline}`
+        : `C=${task.wcet} ${periodLabel}=${task.period} D=${deadlineLabel} P=${task.priority}`
+    }`;
     drawRowLabel(y, ROW_H, task.name, task.color, extra);
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(LABEL_W, y + 4, TIME_W, ROW_H - 8);
@@ -313,9 +341,20 @@ export function renderTimelineExport({
   ctx.fillStyle = '#5c6878';
   ctx.font = '9.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
   ctx.textAlign = 'left';
-  const legend = result.tasks
+  const taskLegend = result.tasks
     .map((task) => `${task.name}${task.resourceNames.length ? ` [${task.resourceNames.join(', ')}]` : ''}`)
     .join('   ·   ');
+  const chainLegend = hasHandlerChains
+    ? transactions
+        .map(
+          (tx) =>
+            `${tx.name}: ${tx.handlers
+              .map((handler) => handler.type)
+              .join(' → ')}`,
+        )
+        .join('   ·   ')
+    : '';
+  const legend = [chainLegend, taskLegend].filter(Boolean).join('   |   ');
   ctx.fillText(
     legend || 'No simulatable tasks',
     MARGIN,

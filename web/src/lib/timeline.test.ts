@@ -1231,4 +1231,183 @@ describe('general timeline model and simulator', () => {
       expect(result.transactionJobs?.length, name).toBeGreaterThan(0);
     }
   });
+
+  it('simulates cross-processor fork/join chains in one global event queue', () => {
+    const base = buildGeneralModel({
+      processors: [
+        { name: 'cpu_1', policy: 'fixed_priority' },
+        { name: 'cpu_2', policy: 'fixed_priority' },
+      ],
+      tasks: [],
+    });
+    const external = createVisualExternalEvent('e', {
+      type: 'Periodic',
+      period: '20',
+      phase: '0',
+      maxJitter: '0',
+    });
+    const internalEvents = [
+      createVisualInternalEvent('f1', { timingType: '', deadline: '' }),
+      createVisualInternalEvent('f2', { timingType: '', deadline: '' }),
+      createVisualInternalEvent('g1', { timingType: '', deadline: '' }),
+      createVisualInternalEvent('g2', { timingType: '', deadline: '' }),
+      createVisualInternalEvent('joined', { timingType: '', deadline: '' }),
+      createVisualInternalEvent('o', {
+        timingType: 'Hard_Global_Deadline',
+        deadline: '20',
+        referencedEvent: 'e',
+      }),
+    ];
+    const operations = [
+      createVisualOperation({ name: 'a', worstExecution: '2' }),
+      createVisualOperation({ name: 'b', worstExecution: '4' }),
+      createVisualOperation({ name: 'j', worstExecution: '1' }),
+    ];
+    const sched1 = base.schedulers.find(
+      (scheduler) => scheduler.hostProcessor === 'cpu_1',
+    )!;
+    const sched2 = base.schedulers.find(
+      (scheduler) => scheduler.hostProcessor === 'cpu_2',
+    )!;
+    const servers = [
+      createVisualServer(sched1.name, { name: 's1', priority: '1' }),
+      createVisualServer(sched2.name, { name: 's2', priority: '1' }),
+      createVisualServer(sched1.name, { name: 's3', priority: '1' }),
+    ];
+    const transaction = createVisualTransaction('tr', {
+      externalEvents: [external],
+      internalEvents,
+      handlers: [
+        createVisualEventHandler({
+          type: 'Multicast',
+          inputEvent: 'e',
+          outputEvents: ['f1', 'f2'],
+        }),
+        createVisualEventHandler({
+          type: 'Activity',
+          inputEvent: 'f1',
+          outputEvent: 'g1',
+          operation: 'a',
+          server: 's1',
+        }),
+        createVisualEventHandler({
+          type: 'Activity',
+          inputEvent: 'f2',
+          outputEvent: 'g2',
+          operation: 'b',
+          server: 's2',
+        }),
+        createVisualEventHandler({
+          type: 'Barrier',
+          inputEvents: ['g1', 'g2'],
+          outputEvent: 'joined',
+        }),
+        createVisualEventHandler({
+          type: 'Activity',
+          inputEvent: 'joined',
+          outputEvent: 'o',
+          operation: 'j',
+          server: 's3',
+        }),
+      ],
+    });
+    const model: VisualModel = {
+      ...base,
+      servers,
+      operations,
+      transactions: [transaction],
+    };
+    const projection = projectTimelineModel(model);
+    expect(projection.eligible).toBe(true);
+    expect(projection.reasons).toEqual([]);
+    const result = simulateTimelineSystem(projection, 20);
+    expect(result.slices.map((slice) => slice.processorIndex)).toEqual([0, 1, 0]);
+    expect(flatSlices(result)).toEqual([
+      ['tr.a', 0, 2],
+      ['tr.b', 0, 4],
+      ['tr.j', 4, 5],
+    ]);
+    const jobsByHandler = Object.fromEntries(
+      result.tasks.map((task) => [
+        task.name,
+        result.jobs.find((job) => job.taskIndex === task.index),
+      ]),
+    );
+    expect(jobsByHandler['tr.a']).toMatchObject({
+      processorIndex: 0,
+      release: 0,
+      finish: 2,
+    });
+    expect(jobsByHandler['tr.b']).toMatchObject({
+      processorIndex: 1,
+      release: 0,
+      finish: 4,
+    });
+    expect(jobsByHandler['tr.j']).toMatchObject({
+      processorIndex: 0,
+      release: 4,
+      finish: 5,
+    });
+    expect(result.transactionJobs?.[0]).toMatchObject({
+      release: 0,
+      deadline: 20,
+      finish: 5,
+      missed: false,
+    });
+    const stats = computeTimelineStats(result);
+    expect(stats.processors.map((processor) => [processor.name, processor.busy])).toEqual([
+      ['cpu_1', 3],
+      ['cpu_2', 4],
+    ]);
+    expect(stats.processor.busy).toBe(7);
+    expect(stats.transactions[0]).toMatchObject({
+      name: 'tr',
+      taskNames: ['tr.a', 'tr.b', 'tr.j'],
+      handlerCount: 5,
+      handlerTypes: ['Multicast', 'Activity', 'Activity', 'Barrier', 'Activity'],
+      jobs: 1,
+      completed: 1,
+      worstResponse: 5,
+    });
+    expect(stats.transactions[0].jobStats[0]).toMatchObject({
+      release: 0,
+      deadline: 20,
+      start: 0,
+      finish: 5,
+      response: 5,
+      execution: 7,
+      sliceCount: 3,
+      missed: false,
+    });
+  });
+
+  it('simulates the bundled three-processor fork/join and fork/merge examples', () => {
+    for (const name of ['simple_fork_join_3proc', 'simple_fork_merge_3proc']) {
+      const text = readFileSync(
+        path.resolve(
+          process.cwd(),
+          '..',
+          'third_party',
+          'mast',
+          'examples',
+          `${name}.txt`,
+        ),
+        'utf8',
+      );
+      const parsed = parseMastToVisual(text);
+      expect(parsed.parsed, name).toBe(true);
+      const projection = projectTimelineModel(parsed.model);
+      expect(
+        projection.eligible,
+        `${name}: ${projection.reasons.join('; ')}`,
+      ).toBe(true);
+      expect(projection.processors, name).toHaveLength(3);
+      const result = simulateTimelineSystem(projection, 200);
+      expect(result.transactions?.[0].taskNames, name).toHaveLength(4);
+      expect(result.transactions?.[0].handlers.length, name).toBeGreaterThan(4);
+      expect(result.transactionJobs?.length, name).toBeGreaterThan(0);
+      const completed = result.transactionJobs?.find((job) => job.finish !== null);
+      expect(completed, name).toBeTruthy();
+    }
+  });
 });

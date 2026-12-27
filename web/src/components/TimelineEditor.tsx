@@ -226,8 +226,23 @@ export function TimelineEditor({
   const sliceTooltip = (slice: TimelineSlice): string[] => {
     const task = result.tasks[slice.taskIndex];
     const job = jobById.get(slice.jobId);
+    const events =
+      task &&
+      ((task.inputEvents?.length ?? 0) > 0 ||
+        (task.outputEvents?.length ?? 0) > 0)
+        ? `Events: ${(task.inputEvents ?? []).join(', ') || '—'} → ${
+            (task.outputEvents ?? []).join(', ') || '—'
+          }`
+        : '';
     const lines = [
       `Task: ${task?.name ?? slice.taskId}`,
+      task?.transactionName ? `Transaction: ${task.transactionName}` : '',
+      task
+        ? `Handler: ${task.handlerType ?? 'Activity'}${
+            task.operationName ? ` · operation ${task.operationName}` : ''
+          }${task.serverName ? ` · server ${task.serverName}` : ''}`
+        : '',
+      events,
       `Execution: ${formatTime(slice.start)} → ${formatTime(slice.end)} (Δ ${formatTime(slice.end - slice.start)})`,
       job
         ? `Job release: ${formatTime(job.release)} · deadline: ${formatTime(job.deadline)}`
@@ -240,14 +255,14 @@ export function TimelineEditor({
               task.eventKind === 'periodic' && task.phase > 0
                 ? ` · Phase ${task.phase}`
                 : ''
-            } · Task deadline ${task.deadline} · Scheduling deadline ${task.schedulingDeadline}`
+            } · Task deadline ${task.deadline.trim() || '—'} · Scheduling deadline ${task.schedulingDeadline}`
           : `WCET ${task.wcet} · ${
               task.eventKind === 'sporadic' ? 'Min interarrival' : 'Period'
             } ${task.period}${
               task.eventKind === 'periodic' && task.phase > 0
                 ? ` · Phase ${task.phase}`
                 : ''
-            } · Task deadline ${task.deadline} · Priority ${task.priority}${
+            } · Task deadline ${task.deadline.trim() || '—'} · Priority ${task.priority}${
               task.serverPolicy === 'non_preemptive_fp' ? ' (non-preemptive)' : ''
             }`
         : '',
@@ -310,13 +325,21 @@ export function TimelineEditor({
           data-testid={`timeline-release-${job.id}`}
           data-event-kind="release"
           aria-label={`${job.taskName} release at ${formatTime(job.release)}`}
-          onMouseEnter={(event) =>
-            showTooltip(event, [
-              `Task: ${job.taskName}`,
-              `Release at t=${formatTime(job.release)}`,
-              `Deadline at t=${formatTime(job.deadline)}`,
-            ])
-          }
+          onMouseEnter={(event) => {
+            const task = result.tasks[job.taskIndex];
+            showTooltip(
+              event,
+              [
+                `Task: ${job.taskName}`,
+                task?.transactionName
+                  ? `Transaction: ${task.transactionName}`
+                  : '',
+                `Handler: ${task?.handlerType ?? 'Activity'}`,
+                `Release at t=${formatTime(job.release)}`,
+                `Deadline at t=${formatTime(job.deadline)}`,
+              ].filter(Boolean),
+            );
+          }}
           onMouseLeave={() => setTooltip(null)}
         />,
       );
@@ -330,13 +353,21 @@ export function TimelineEditor({
           data-testid={`timeline-deadline-${job.id}`}
           data-event-kind="deadline"
           aria-label={`${job.taskName} deadline at ${formatTime(job.deadline)}`}
-          onMouseEnter={(event) =>
-            showTooltip(event, [
-              `Task: ${job.taskName}`,
-              `Deadline at t=${formatTime(job.deadline)}`,
-              `Release at t=${formatTime(job.release)}`,
-            ])
-          }
+          onMouseEnter={(event) => {
+            const task = result.tasks[job.taskIndex];
+            showTooltip(
+              event,
+              [
+                `Task: ${job.taskName}`,
+                task?.transactionName
+                  ? `Transaction: ${task.transactionName}`
+                  : '',
+                `Handler: ${task?.handlerType ?? 'Activity'}`,
+                `Deadline at t=${formatTime(job.deadline)}`,
+                `Release at t=${formatTime(job.release)}`,
+              ].filter(Boolean),
+            );
+          }}
           onMouseLeave={() => setTooltip(null)}
         />,
       );
@@ -507,13 +538,23 @@ export function TimelineEditor({
       task.eventKind === 'periodic' && task.phase > 0 ? ` · Ph ${task.phase}` : '';
     const processorSuffix =
       result.processors.length > 1 ? ` · ${task.processorName}` : '';
+    const deadlineText = task.deadline.trim() || '—';
+    const handlerType = task.handlerType ?? 'Activity';
+    const chainSuffix =
+      (task.transactionHandlerCount ?? 1) > 1 || handlerType !== 'Activity'
+        ? `${
+            task.transactionName && task.transactionName !== task.name
+              ? `${task.transactionName} · `
+              : ''
+          }${handlerType} · `
+        : '';
     const base =
       task.policy === 'edf'
-        ? `C ${task.wcet} · ${periodLabel} ${task.period}${phaseSuffix} · D ${task.deadline} · SD ${task.schedulingDeadline}`
-        : `C ${task.wcet} · ${periodLabel} ${task.period}${phaseSuffix} · D ${task.deadline} · P ${task.priority}${
+        ? `C ${task.wcet} · ${periodLabel} ${task.period}${phaseSuffix} · D ${deadlineText} · SD ${task.schedulingDeadline}`
+        : `C ${task.wcet} · ${periodLabel} ${task.period}${phaseSuffix} · D ${deadlineText} · P ${task.priority}${
             task.serverPolicy === 'non_preemptive_fp' ? ' · NP' : ''
           }`;
-    return `${base}${processorSuffix}`;
+    return `${chainSuffix}${base}${processorSuffix}`;
   };
 
   const toggleProcessor = (processorId: string) => {
@@ -644,6 +685,16 @@ export function TimelineEditor({
   };
 
   const taskLanes = result.tasks;
+  const transactionMetas = result.transactions ?? [];
+  const hasHandlerChains = transactionMetas.some(
+    (transaction) =>
+      transaction.handlers.length > 1 ||
+      transaction.handlers.some(
+        (handler) =>
+          handler.type !== 'Activity' &&
+          handler.type !== 'System_Timed_Activity',
+      ),
+  );
   const resourcesById = new Map(result.resources.map((resource) => [resource.id, resource.name]));
   const policyLabel = result.mixedPolicies
     ? 'Per-processor'
@@ -843,8 +894,8 @@ export function TimelineEditor({
         <div className="timeline-empty" data-testid="timeline-empty">
           <Icon name="timeline" size={26} />
           <p>
-            The saved model has no simulatable tasks. Add periodic or sporadic tasks and save
-            the model to simulate it.
+            The saved model has no simulatable tasks or handlers. Add periodic or sporadic
+            transactions with activity handlers and save the model to simulate it.
           </p>
         </div>
       ) : (
@@ -976,6 +1027,9 @@ export function TimelineEditor({
                   style={{ backgroundColor: task.color }}
                 />
                 {task.name}
+                {(task.transactionHandlerCount ?? 1) > 1 && (
+                  <small>{task.handlerType ?? 'Activity'}</small>
+                )}
                 {task.resourceNames.length > 0 && (
                   <small>
                     [{task.resourceNames.map((name) => resourcesById.get(name) ?? name).join(', ')}]
@@ -983,6 +1037,28 @@ export function TimelineEditor({
                 )}
               </span>
             ))}
+            {hasHandlerChains &&
+              transactionMetas.map((transaction) => (
+                <span
+                  className="timeline-legend-item timeline-legend-chain"
+                  key={`chain:${transaction.id}`}
+                  data-testid={`timeline-legend-chain-${transaction.index}`}
+                  title={`Handlers: ${transaction.handlers
+                    .map((handler) => handler.type)
+                    .join(' → ')}`}
+                >
+                  <span
+                    className="timeline-color-dot"
+                    style={{ backgroundColor: transaction.color }}
+                  />
+                  <strong>{transaction.name}</strong>
+                  <small>
+                    {transaction.handlers
+                      .map((handler) => handler.type)
+                      .join(' → ')}
+                  </small>
+                </span>
+              ))}
             <span className="timeline-legend-event">
               <span className="timeline-arrow-sample timeline-arrow-down" /> release
               <span className="timeline-arrow-sample timeline-arrow-up" /> deadline
@@ -1239,6 +1315,17 @@ export function TimelineEditor({
                             analysis.byTask,
                             transaction.name,
                           );
+                          const simpleSingle =
+                            transaction.taskNames.length === 1 &&
+                            transaction.handlerCount === 1 &&
+                            transaction.handlerTypes[0] === 'Activity';
+                          const taskCountLabel = `${transaction.taskNames.length} task${
+                            transaction.taskNames.length === 1 ? '' : 's'
+                          }`;
+                          const handlerCountLabel = `${transaction.handlerCount} handler${
+                            transaction.handlerCount === 1 ? '' : 's'
+                          }`;
+                          const chainLabel = `${taskCountLabel} · ${handlerCountLabel} · end-to-end`;
                           return (
                             <div className="timeline-stats-tree-item" key={transaction.id}>
                               <button
@@ -1260,9 +1347,9 @@ export function TimelineEditor({
                                   <span className="timeline-stats-task-name">
                                     <strong>{transaction.name}</strong>
                                     <small>
-                                      {transaction.taskNames.length} task
-                                      {transaction.taskNames.length === 1 ? '' : 's'} ·
-                                      end-to-end
+                                      {simpleSingle
+                                        ? '1 task · end-to-end'
+                                        : chainLabel}
                                     </small>
                                   </span>
                                 </span>
@@ -1315,6 +1402,16 @@ export function TimelineEditor({
                                   className="timeline-stats-jobs"
                                   data-testid={`timeline-transaction-stats-jobs-${index}`}
                                 >
+                                  {!simpleSingle && (
+                                    <p
+                                      className="field-hint timeline-chain-summary"
+                                      data-testid={`timeline-transaction-chain-${index}`}
+                                    >
+                                      Handlers:{' '}
+                                      {transaction.handlerTypes.join(' → ')} ·
+                                      Tasks: {transaction.taskNames.join(', ')}
+                                    </p>
+                                  )}
                                   {renderJobStatsTable(
                                     transaction.jobStats,
                                     `timeline-transaction-job-row-${index}`,

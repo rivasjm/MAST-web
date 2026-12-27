@@ -1337,6 +1337,130 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     expect(errors).toEqual([]);
   });
 
+  test('timeline simulates handler chains across processors with handler-aware UI, stats and export', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openCase(page, 'simple_fork_join_3proc');
+    const timelineTab = page.getByTestId('page-tab-timeline');
+    await expect(timelineTab).toBeEnabled();
+    await timelineTab.click();
+    await expect(page.getByTestId('timeline-not-simulated')).toBeVisible();
+    await page.getByTestId('timeline-simulate-button').click();
+    await expect(page.getByTestId('timeline-scroll')).toBeVisible();
+    await expect(page.getByTestId('timeline-toolbar-hint')).toContainText(
+      '4 jobs',
+    );
+
+    // Processor view starts collapsed and shows one lane per processor.
+    await expect(page.locator('.timeline-processor-row')).toHaveCount(3);
+    await expect(page.locator('.timeline-processor-row').nth(0)).toContainText('cpu');
+    await expect(page.locator('.timeline-processor-row').nth(1)).toContainText('server1');
+    await expect(page.locator('.timeline-processor-row').nth(2)).toContainText('server2');
+    await expect(page.locator('.timeline-task-row')).toHaveCount(0);
+    // Tooltip reflects transaction, handler and event-chain details.
+    await page.locator('.timeline-processor-row .timeline-block').first().hover();
+    const tooltip = page.getByTestId('timeline-tooltip');
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText('Task: tr1.t1');
+    await expect(tooltip).toContainText('Transaction: tr1');
+    await expect(tooltip).toContainText('Handler: Activity');
+    await expect(tooltip).toContainText('Events: e1 → e2');
+    await page.mouse.move(4, 4);
+
+    // Expanding each processor reveals its activity/handler task lanes.
+    await page.locator('[data-testid="timeline-processor-toggle"]').click();
+    await page.locator('[data-testid="timeline-processor-toggle-1"]').click();
+    await page.locator('[data-testid="timeline-processor-toggle-2"]').click();
+    const taskRows = page.locator('.timeline-processor-children .timeline-task-row');
+    await expect(taskRows).toHaveCount(4);
+    await expect(taskRows.nth(0)).toContainText('tr1.t1');
+    await expect(taskRows.nth(1)).toContainText('tr1.t2');
+    await expect(taskRows.nth(2)).toContainText('tr1.t3');
+    await expect(taskRows.nth(3)).toContainText('tr1.t4');
+    await expect(taskRows.nth(1)).toContainText('Activity');
+
+    // The legend includes the handler chain summary for multi-handler transactions.
+    const chainLegend = page.getByTestId('timeline-legend-chain-0');
+    await expect(chainLegend).toContainText('tr1');
+    await expect(chainLegend).toContainText('Multicast');
+    await expect(chainLegend).toContainText('Barrier');
+
+    // Task view shows one lane per activity handler.
+    await page.getByTestId('timeline-view-task').click();
+    await expect(page.locator('.timeline-task-row')).toHaveCount(4);
+    await expect(page.locator('.timeline-task-row').nth(0)).toContainText('tr1.t1');
+    await expect(page.locator('.timeline-task-row').nth(3)).toContainText('tr1.t4');
+
+    // Statistics show end-to-end transaction jobs and per-handler task detail.
+    await page.getByTestId('timeline-stats-toggle').click();
+    await expect(page.getByTestId('timeline-stats-body')).toBeVisible();
+    await expect(
+      page.locator('[data-testid^="timeline-processor-stats-row"]'),
+    ).toHaveCount(3);
+    const transactionSection = page.getByTestId('timeline-stats-transactions');
+    const transactionRows = transactionSection.locator('.timeline-stats-tree-item');
+    await expect(transactionRows).toHaveCount(1);
+    await expect(transactionRows.first()).toContainText('tr1');
+    await expect(transactionRows.first()).toContainText(
+      '4 tasks · 6 handlers · end-to-end',
+    );
+    await expect(transactionRows.first()).toContainText('★ 17.5');
+    await page.getByTestId('timeline-transaction-stats-toggle-0').click();
+    const transactionJobs = page.getByTestId('timeline-transaction-stats-jobs-0');
+    await expect(transactionJobs).toBeVisible();
+    await expect(page.getByTestId('timeline-transaction-chain-0')).toContainText(
+      'Multicast',
+    );
+    await expect(page.getByTestId('timeline-transaction-chain-0')).toContainText(
+      'Barrier',
+    );
+    await expect(page.getByTestId('timeline-transaction-job-row-0-1')).toContainText(
+      '17.5',
+    );
+    await expect(page.getByTestId('timeline-transaction-job-row-0-1')).toContainText(
+      'Completed',
+    );
+
+    const taskSection = page.getByTestId('timeline-stats-tasks');
+    const taskStatsRows = taskSection.locator('.timeline-stats-tree-item');
+    await expect(taskStatsRows).toHaveCount(4);
+    await expect(taskStatsRows.nth(1)).toContainText('tr1.t2');
+    await expect(taskStatsRows.nth(1)).toContainText('Activity');
+
+    // Export the multi-handler Task view as PNG.
+    await page.getByTestId('timeline-save-button').click();
+    await expect(page.getByTestId('timeline-export-dialog')).toBeVisible();
+    const [pngDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('timeline-export-png').click(),
+    ]);
+    expect(pngDownload.suggestedFilename()).toBe(
+      'simple-fork-join-3proc-timeline-0-100.png',
+    );
+    const fs = await import('node:fs');
+    const pngBytes = fs.readFileSync((await pngDownload.path())!);
+    expect(pngBytes.subarray(0, 8)).toEqual(
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    );
+
+    // A bundled timing-handler model exposes Delay chains in the same views.
+    await openCase(page, 'example_with_delays');
+    await timelineTab.click();
+    await page.getByTestId('timeline-simulate-button').click();
+    await expect(page.getByTestId('timeline-scroll')).toBeVisible();
+    await expect(page.getByTestId('timeline-legend-chain-0')).toContainText(
+      'Delay',
+    );
+    await page.getByTestId('timeline-stats-toggle').click();
+    await expect(
+      page.getByTestId('timeline-stats-transactions').locator('.timeline-stats-tree-item'),
+    ).toHaveCount(3);
+    expect(errors).toEqual([]);
+  });
+
   test('graphical visual editor, pages, properties, RM/EDF and unified text Save', async ({
     page,
   }) => {

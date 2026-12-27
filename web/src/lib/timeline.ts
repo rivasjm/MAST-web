@@ -149,6 +149,8 @@ export interface TimelineTaskMeta {
   inputEvents?: string[];
   outputEvents?: string[];
   transactionHandlerCount?: number;
+  operationName?: string;
+  serverName?: string;
 }
 
 export interface TimelineProcessorMeta {
@@ -564,6 +566,8 @@ function taskMetaFromSystem(
           : [],
       outputEvents: info ? [...info.handler.outputEvents] : [],
       transactionHandlerCount: info?.count ?? 1,
+      operationName: task.operationName,
+      serverName: task.serverName,
     };
   });
 }
