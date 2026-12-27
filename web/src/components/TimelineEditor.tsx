@@ -379,6 +379,21 @@ export function TimelineEditor({
       task && task.serverPolicy !== 'fixed_priority' && task.serverPolicy !== 'edf'
         ? serverPolicyNote(task)
         : '',
+      task?.secondaryScheduler
+        ? `Secondary scheduler: ${task.secondaryScheduler} (${
+            task.secondaryPolicy === 'edf' ? 'EDF' : 'Fixed Priority'
+          }) · outer ${
+            task.policy === 'edf'
+              ? `deadline ${task.schedulingDeadline}`
+              : `priority ${task.priority}`
+          }${
+            task.innerSchedulingDeadline !== undefined
+              ? ` · inner deadline ${formatTime(task.innerSchedulingDeadline)}`
+              : task.innerPriority !== undefined
+                ? ` · inner priority ${task.innerPriority}`
+                : ''
+          }`
+        : '',
       task && task.eventKind !== 'periodic' && task.eventKind !== 'sporadic'
         ? eventKindNote(task.eventKind, task.burstCount)
         : '',

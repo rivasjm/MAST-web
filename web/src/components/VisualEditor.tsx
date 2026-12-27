@@ -167,6 +167,7 @@ const VISUAL_FIELD_HELP: Record<string, string> = {
   'ISR switch avg': 'Average-case context-switch overhead for an interrupt service routine (Avg_Case_ISR_Switch), in model time units.',
   'ISR switch best': 'Best-case context-switch overhead for an interrupt service routine (Best_Case_ISR_Switch), in model time units.',
   'Host processor': 'Processing resource that hosts this scheduler; execution and context-switch costs of its servers are charged to this processor.',
+  'Secondary scheduler server': 'Scheduling server whose execution context hosts this Secondary_Scheduler (Server => ...); servers attached to the secondary scheduler execute within that parent server priority/deadline under the secondary policy.',
   'Scheduling policy': 'Scheduler policy: Fixed Priority (preemptive fixed-priority) or EDF (Earliest Deadline First). Changing policy converts attached servers and derives EDF deadlines from transactions.',
   'Context switch worst': 'Worst-case scheduler context-switch overhead (Worst_Context_Switch); the Timeline simulator charges this worst-case value (divided by processor speed factor) on each dispatch/preemption of a different job.',
   'Context switch avg': 'Average-case scheduler context-switch overhead (Avg_Context_Switch), in model time units.',
@@ -175,7 +176,7 @@ const VISUAL_FIELD_HELP: Record<string, string> = {
   'Min priority': 'Lowest fixed priority number available to servers on this scheduler (higher number means higher priority in MAST).',
   'Server name': 'Identifier of this Scheduling_Server, referenced by transaction Event_Handlers as Activity_Server.',
   'Server type': 'MAST Scheduling_Server type (Regular, Interrupt, etc.) derived from its scheduling parameters; shown read-only here.',
-  'Scheduler': 'Primary scheduler or Fixed_Priority_Network resource this server is attached to. Network servers reference the resource directly via Server_Processing_Resource and execute non-preemptively.',
+  'Scheduler': 'Primary scheduler, Secondary_Scheduler or network resource this server is attached to. Servers attached to a secondary scheduler run inside its parent server priority/deadline; network servers execute non-preemptively.',
   'Policy type': 'Scheduling policy served by this server: Fixed Priority, Non-Preemptible FP, EDF, Interrupt FP, Polling, or Sporadic Server.',
   'Deadline': 'Relative deadline of the timing requirement or EDF server (Deadline), used for dynamic priority/eligibility and schedulability checks (T <= D).',
   'Priority': 'Fixed priority assigned to this server jobs or interrupt thread (The_Priority); larger value means higher priority on fixed-priority processors.',
@@ -1323,6 +1324,33 @@ export function VisualEditor({
     select('scheduler', scheduler.id);
   };
 
+  const addSecondaryScheduler = () => {
+    const parentServer = model.servers.find(
+      (server) =>
+        !model.schedulers.some(
+          (scheduler) =>
+            scheduler.type?.trim().toLowerCase() === 'secondary_scheduler' &&
+            (scheduler.server ?? '').trim().toLowerCase() ===
+              server.name.trim().toLowerCase(),
+        ),
+    );
+    if (!parentServer) return;
+    const scheduler = createVisualScheduler('', {
+      name: uniqueName(
+        model.schedulers.map((item) => item.name),
+        `secondary_${parentServer.name}`,
+      ),
+      type: 'Secondary_Scheduler',
+      server: parentServer.name,
+      policy: 'edf',
+    });
+    updateModel((current) => ({
+      ...current,
+      schedulers: [...current.schedulers, scheduler],
+    }));
+    select('scheduler', scheduler.id);
+  };
+
   const addServer = () => {
     if (model.schedulers.length === 0) return;
     const scheduler = model.schedulers[0];
@@ -1425,7 +1453,31 @@ export function VisualEditor({
         return { ...current, schedulers: current.schedulers.filter((item) => item.id !== id) };
       }
       if (kind === 'server') {
-        return { ...current, servers: current.servers.filter((item) => item.id !== id) };
+        const removedServer = current.servers.find((item) => item.id === id);
+        const removedSecondary = removedServer
+          ? current.schedulers.filter(
+              (scheduler) =>
+                scheduler.type?.trim().toLowerCase() === 'secondary_scheduler' &&
+                (scheduler.server ?? '').trim().toLowerCase() ===
+                  removedServer.name.trim().toLowerCase(),
+            )
+          : [];
+        const removedSchedulerNames = new Set(
+          removedSecondary.map((scheduler) => scheduler.name),
+        );
+        return {
+          ...current,
+          schedulers: current.schedulers.filter(
+            (scheduler) => !removedSchedulerNames.has(scheduler.name),
+          ),
+          servers: current.servers
+            .filter((item) => item.id !== id)
+            .map((item) =>
+              removedServer && removedSchedulerNames.has(item.scheduler)
+                ? { ...item, scheduler: removedServer.scheduler }
+                : item,
+            ),
+        };
       }
       if (kind === 'shared') {
         const resource = current.sharedResources.find((item) => item.id === id);
@@ -1592,6 +1644,15 @@ export function VisualEditor({
       servers: state.servers.map((item) =>
         item.id === id ? { ...item, ...patch } : item,
       ),
+      schedulers:
+        oldName !== newName
+          ? state.schedulers.map((scheduler) =>
+              scheduler.type?.trim().toLowerCase() === 'secondary_scheduler' &&
+              (scheduler.server ?? '') === oldName
+                ? { ...scheduler, server: newName }
+                : scheduler,
+            )
+          : state.schedulers,
       transactions:
         oldName !== newName
           ? state.transactions.map((tx) => ({
@@ -1777,6 +1838,9 @@ export function VisualEditor({
   const processorSchedulers = new Map<string, VisualScheduler[]>();
   const attachedSchedulerIds = new Set<string>();
   for (const scheduler of model.schedulers) {
+    if (scheduler.type?.trim().toLowerCase() === 'secondary_scheduler') {
+      continue;
+    }
     const processor = model.processors.find(
       (item) =>
         item.name.trim().toLowerCase() ===
@@ -1914,7 +1978,9 @@ export function VisualEditor({
       }`,
       meta: [
         scheduler.policy === 'edf' ? 'EDF' : 'Fixed_Priority',
-        `host ${scheduler.hostProcessor}`,
+        scheduler.type?.trim().toLowerCase() === 'secondary_scheduler'
+          ? `server ${scheduler.server ?? '(none)'}`
+          : `host ${scheduler.hostProcessor}`,
       ],
       icon: 'sliders',
       accent: 'violet',
@@ -2035,7 +2101,11 @@ export function VisualEditor({
             <span>
               {scheduler.policy === 'edf' ? 'EDF' : 'Fixed priority'}
             </span>
-            <span>host {scheduler.hostProcessor}</span>
+            <span>
+              {scheduler.type?.trim().toLowerCase() === 'secondary_scheduler'
+                ? `server ${scheduler.server ?? '(none)'}`
+                : `host ${scheduler.hostProcessor}`}
+            </span>
             <span>
               {servers.length} server{servers.length === 1 ? '' : 's'}
             </span>
@@ -3458,11 +3528,15 @@ export function VisualEditor({
       );
     } else if (selectedScheduler) {
       const isEdf = selectedScheduler.policy === 'edf';
-      const hostProcessor = model.processors.find(
-        (item) =>
-          item.name.trim().toLowerCase() ===
-          selectedScheduler.hostProcessor.trim().toLowerCase(),
-      );
+      const isSecondaryScheduler =
+        selectedScheduler.type?.trim().toLowerCase() === 'secondary_scheduler';
+      const hostProcessor = isSecondaryScheduler
+        ? undefined
+        : model.processors.find(
+            (item) =>
+              item.name.trim().toLowerCase() ===
+              selectedScheduler.hostProcessor.trim().toLowerCase(),
+          );
       body = (
         <>
           <Field
@@ -3484,27 +3558,57 @@ export function VisualEditor({
               spellCheck={false}
             />
           </Field>
-          <Field label="Host processor">
-            <select
-              value={selectedScheduler.hostProcessor}
-              disabled={selectedScheduler.implicit}
-              onChange={(event) =>
-                updateScheduler(selectedScheduler.id, {
-                  hostProcessor: event.target.value,
-                })
-              }
-              data-testid="prop-scheduler-host"
-            >
-              {withCurrent(
-                model.processors.map((item) => item.name),
-                selectedScheduler.hostProcessor,
-              ).map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </Field>
+          {isSecondaryScheduler ? (
+            <Field label="Secondary scheduler server">
+              <select
+                value={selectedScheduler.server ?? ''}
+                onChange={(event) =>
+                  updateScheduler(selectedScheduler.id, {
+                    server: event.target.value,
+                  })
+                }
+                data-testid="prop-scheduler-server"
+              >
+                {withCurrent(
+                  model.servers.map((item) => item.name),
+                  selectedScheduler.server ?? '',
+                ).map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : (
+            <Field label="Host processor">
+              <select
+                value={selectedScheduler.hostProcessor}
+                disabled={selectedScheduler.implicit}
+                onChange={(event) =>
+                  updateScheduler(selectedScheduler.id, {
+                    hostProcessor: event.target.value,
+                  })
+                }
+                data-testid="prop-scheduler-host"
+              >
+                {withCurrent(
+                  model.processors.map((item) => item.name),
+                  selectedScheduler.hostProcessor,
+                ).map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {isSecondaryScheduler && (
+            <p className="field-hint" data-testid="secondary-scheduler-hint">
+              Secondary scheduler hosted by a scheduling server; its servers
+              execute inside the parent server&apos;s priority/deadline using
+              this scheduler&apos;s policy.
+            </p>
+          )}
           <Field
             label="Scheduling policy"
             hint={
@@ -4743,6 +4847,25 @@ export function VisualEditor({
           ? 'Create a processor first'
           : 'Add a primary scheduler hosted by the first processor',
       );
+      addCanvasItem(
+        'New Secondary Scheduler',
+        'canvas-menu-new-secondary-scheduler',
+        addSecondaryScheduler,
+        readOnly ||
+          !model.servers.some(
+            (server) =>
+              !model.schedulers.some(
+                (scheduler) =>
+                  scheduler.type?.trim().toLowerCase() ===
+                    'secondary_scheduler' &&
+                  (scheduler.server ?? '').trim().toLowerCase() ===
+                    server.name.trim().toLowerCase(),
+              ),
+          ),
+        model.servers.length === 0
+          ? 'Create a scheduling server first'
+          : 'Add a secondary scheduler hosted by an available server',
+      );
     } else if (canvasMenu.page === 'servers') {
       addCanvasItem(
         'New Scheduling Server',
@@ -4960,6 +5083,35 @@ export function VisualEditor({
                   >
                     <Icon name="plus" size={13} />
                     New Primary Scheduler
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-small"
+                    onClick={addSecondaryScheduler}
+                    disabled={
+                      readOnly ||
+                      !model.servers.some(
+                        (server) =>
+                          !model.schedulers.some(
+                            (scheduler) =>
+                              scheduler.type?.trim().toLowerCase() ===
+                                'secondary_scheduler' &&
+                              (scheduler.server ?? '')
+                                .trim()
+                                .toLowerCase() ===
+                                server.name.trim().toLowerCase(),
+                          ),
+                      )
+                    }
+                    title={
+                      model.servers.length === 0
+                        ? 'Create a scheduling server first'
+                        : 'Add a secondary scheduler hosted by an available server'
+                    }
+                    data-testid="add-secondary-scheduler-button"
+                  >
+                    <Icon name="plus" size={13} />
+                    New Secondary Scheduler
                   </button>
                 </div>
                   <span className="visual-toolbar-hint">Click to select · drag to arrange · right-click to select</span>

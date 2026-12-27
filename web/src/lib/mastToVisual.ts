@@ -488,7 +488,8 @@ export function parseMastToVisual(text: string): MastToVisualResult {
     } else if (element.kind === 'scheduler') {
       const name = strField(record, 'name', 'scheduler');
       const type = strField(record, 'type', 'Primary_Scheduler');
-      if (type.toLowerCase() !== 'primary_scheduler') {
+      const isSecondary = type.toLowerCase() === 'secondary_scheduler';
+      if (!isSecondary && type.toLowerCase() !== 'primary_scheduler') {
         unsupported.push(`Scheduler "${name}": unsupported type "${type}"`);
       }
       const policyRecord = asRecord(field(record, 'policy'));
@@ -500,11 +501,11 @@ export function parseMastToVisual(text: string): MastToVisualResult {
         unsupported.push(`Scheduler "${name}": unsupported policy "${policyText}"`);
       }
       model.schedulers.push(
-        createVisualScheduler(strField(record, 'host', ''), {
+        createVisualScheduler(isSecondary ? '' : strField(record, 'host', ''), {
           name,
-          type,
-          hostProcessor:
-            strField(record, 'host', '') || strField(record, 'server', ''),
+          type: isSecondary ? 'Secondary_Scheduler' : type,
+          hostProcessor: isSecondary ? '' : strField(record, 'host', ''),
+          server: isSecondary ? strField(record, 'server', '') : '',
           policy,
           worstContextSwitch: numField(policyRecord, 'worst_context_switch', '0.00'),
           avgContextSwitch: numField(policyRecord, 'avg_context_switch', '0.00'),

@@ -2312,6 +2312,42 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     expect(errors).toEqual([]);
   });
 
+  test('secondary schedulers are editable in the Visual editor and serialized', async ({
+    page,
+  }) => {
+    trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openPage(page, 'visual');
+    await expect(page.getByTestId('status-active-case')).toContainText(
+      'single_processor_example',
+    );
+    await page.click('[data-testid="add-secondary-scheduler-button"]');
+    const scheduler = page.getByTestId(
+      'visual-node-scheduler-secondary_sensor_server',
+    );
+    await expect(scheduler).toBeVisible();
+    await expect(page.getByTestId('prop-scheduler-server')).toHaveValue(
+      'sensor_server',
+    );
+    await expect(page.getByTestId('prop-scheduler-policy')).toHaveValue('edf');
+    await expect(page.getByTestId('secondary-scheduler-hint')).toContainText(
+      'Secondary scheduler',
+    );
+    await openPage(page, 'text');
+    const text = await editorText(page);
+    expect(text).toContain('Type => Secondary_Scheduler');
+    expect(text).toContain('Name => secondary_sensor_server');
+    expect(text).toContain('Server => sensor_server');
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-servers"]');
+    await expect(
+      page.getByTestId(
+        'visual-node-server-scheduler-secondary_sensor_server',
+      ),
+    ).toContainText('Secondary_Scheduler');
+  });
+
   test('right-clicking empty visual canvas offers that page New actions', async ({
     page,
   }) => {
@@ -2335,7 +2371,7 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
 
     // Resources: same New actions as the toolbar above the canvas.
     await openEmptyCanvasMenu();
-    await expect(menu.locator('[role="menuitem"]')).toHaveCount(3);
+    await expect(menu.locator('[role="menuitem"]')).toHaveCount(4);
     await expect(page.getByTestId('canvas-menu-new-processor')).toContainText(
       'New Processor',
     );
@@ -2345,6 +2381,9 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     await expect(page.getByTestId('canvas-menu-new-scheduler')).toContainText(
       'New Primary Scheduler',
     );
+    await expect(
+      page.getByTestId('canvas-menu-new-secondary-scheduler'),
+    ).toContainText('New Secondary Scheduler');
     await page.getByTestId('canvas-menu-new-processor').click();
     await expect(page.getByTestId('visual-node-processor-cpu_2')).toBeVisible();
     await openEmptyCanvasMenu();

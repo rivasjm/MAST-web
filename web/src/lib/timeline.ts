@@ -26,6 +26,18 @@ export type TimelineResourceProtocol =
   | 'SRP';
 export type TimelineView = 'processor' | 'task';
 
+export interface TimelineSchedulingLevel {
+  schedulerName: string;
+  serverName: string;
+  policy: TimelinePolicy;
+  /** Fixed-priority value at this level (undefined for EDF levels). */
+  priority?: number;
+  /** Relative EDF deadline at this level (undefined for FP levels). */
+  schedulingDeadline?: number;
+  /** True when this level is a Secondary_Scheduler (hierarchical). */
+  secondary?: boolean;
+}
+
 export interface TimelineHandlerSpec {
   id: string;
   type: TimelineHandlerType;
@@ -152,6 +164,12 @@ export interface TimelineTaskSpec {
   wcet: string;
   priority: string;
   schedulingDeadline: string;
+  /** Hierarchical scheduler chain from root processor/network to leaf server. */
+  schedulingChain?: TimelineSchedulingLevel[];
+  secondaryScheduler?: string;
+  secondaryPolicy?: TimelinePolicy;
+  innerPriority?: number;
+  innerSchedulingDeadline?: number;
   resourceIds: string[];
   resourceNames: string[];
   lockResourceIds?: string[];
@@ -187,6 +205,12 @@ export interface TimelineTaskMeta {
   deadline: string;
   priority: string;
   schedulingDeadline: string;
+  /** Hierarchical scheduler chain from root processor/network to leaf server. */
+  schedulingChain?: TimelineSchedulingLevel[];
+  secondaryScheduler?: string;
+  secondaryPolicy?: TimelinePolicy;
+  innerPriority?: number;
+  innerSchedulingDeadline?: number;
   resourceIds: string[];
   resourceNames: string[];
   lockResourceIds?: string[];
@@ -722,6 +746,19 @@ function taskMetaFromSystem(
       deadline: task.deadline,
       priority: task.priority,
       schedulingDeadline: task.schedulingDeadline || task.deadline,
+      ...(task.schedulingChain
+        ? { schedulingChain: task.schedulingChain.map((level) => ({ ...level })) }
+        : {}),
+      ...(task.secondaryScheduler
+        ? { secondaryScheduler: task.secondaryScheduler }
+        : {}),
+      ...(task.secondaryPolicy ? { secondaryPolicy: task.secondaryPolicy } : {}),
+      ...(task.innerPriority !== undefined
+        ? { innerPriority: task.innerPriority }
+        : {}),
+      ...(task.innerSchedulingDeadline !== undefined
+        ? { innerSchedulingDeadline: task.innerSchedulingDeadline }
+        : {}),
       resourceIds: [...task.resourceIds],
       resourceNames: [...task.resourceNames],
       ...(task.lockResourceIds
@@ -1534,6 +1571,41 @@ export function simulateTimelineSystem(
     return job.deadline < now + ceilingDeadline - 1e-9;
   };
 
+  /** Compares inner hierarchical scheduler levels (index >= 1) of two jobs. */
+  const compareInnerScheduling = (
+    a: SimJob,
+    b: SimJob,
+    startIndex: number,
+  ): number => {
+    const aChain = a.taskMeta.schedulingChain;
+    const bChain = b.taskMeta.schedulingChain;
+    if (!aChain || !bChain || aChain.length <= startIndex || bChain.length <= startIndex) {
+      return 0;
+    }
+    const count = Math.min(aChain.length, bChain.length);
+    for (let index = startIndex; index < count; index += 1) {
+      const aLevel = aChain[index];
+      const bLevel = bChain[index];
+      if (aLevel.policy !== bLevel.policy) return 0;
+      if (aLevel.policy === 'fixed_priority') {
+        const aPriority = aLevel.priority ?? Number.NEGATIVE_INFINITY;
+        const bPriority = bLevel.priority ?? Number.NEGATIVE_INFINITY;
+        if (aPriority > bPriority + 1e-9) return -1;
+        if (aPriority < bPriority - 1e-9) return 1;
+      } else {
+        const aDeadline =
+          a.release +
+          (aLevel.schedulingDeadline ?? Number.POSITIVE_INFINITY);
+        const bDeadline =
+          b.release +
+          (bLevel.schedulingDeadline ?? Number.POSITIVE_INFINITY);
+        if (aDeadline < bDeadline - 1e-9) return -1;
+        if (aDeadline > bDeadline + 1e-9) return 1;
+      }
+    }
+    return 0;
+  };
+
   const pickNext = (state: ProcessorState, now: number): SimJob | null => {
     const ready = (job: SimJob): boolean =>
       job.finish === null &&
@@ -1629,7 +1701,11 @@ export function simulateTimelineSystem(
         const b = priorities?.get(best.id) ?? staticPriority(best);
         if (a > b + 1e-9) best = job;
         else if (Math.abs(a - b) <= 1e-9) {
-          if (Boolean(job.isOverhead) !== Boolean(best.isOverhead)) {
+          const inner = compareInnerScheduling(job, best, 1);
+          if (inner < 0) best = job;
+          else if (inner > 0) {
+            // keep best
+          } else if (Boolean(job.isOverhead) !== Boolean(best.isOverhead)) {
             if (job.isOverhead) best = job;
           } else if (isCurrent && !bestIsCurrent) best = job;
           else if (isCurrent === bestIsCurrent && job.order < best.order) {
@@ -1641,7 +1717,11 @@ export function simulateTimelineSystem(
         const b = deadlines?.get(best.id) ?? best.schedulingDeadline;
         if (a < b - 1e-9) best = job;
         else if (Math.abs(a - b) <= 1e-9) {
-          if (Boolean(job.isOverhead) !== Boolean(best.isOverhead)) {
+          const inner = compareInnerScheduling(job, best, 1);
+          if (inner < 0) best = job;
+          else if (inner > 0) {
+            // keep best
+          } else if (Boolean(job.isOverhead) !== Boolean(best.isOverhead)) {
             if (job.isOverhead) best = job;
           } else if (isCurrent && !bestIsCurrent) best = job;
           else if (isCurrent === bestIsCurrent && job.order < best.order) {

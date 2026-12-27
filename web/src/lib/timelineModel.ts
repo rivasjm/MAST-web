@@ -11,6 +11,7 @@ import type {
   TimelineHandlerSpec,
   TimelineOperationMemberInfo,
   TimelinePolicy,
+  TimelineSchedulingLevel,
   TimelineProcessorSpec,
   TimelineResourceProtocol,
   TimelineResourceSpec,
@@ -245,15 +246,52 @@ export function projectTimelineModel(
   if (model.processors.length === 0) {
     reasons.push('Timeline requires at least one processor.');
   }
+  const serverByName = new Map(
+    model.servers.map((server) => [server.name.trim().toLowerCase(), server]),
+  );
+  const schedulerByName = new Map(
+    model.schedulers.map((scheduler) => [
+      scheduler.name.trim().toLowerCase(),
+      scheduler,
+    ]),
+  );
   for (const scheduler of model.schedulers) {
-    if (
-      !model.processors.some((processor) =>
-        sameName(processor.name, scheduler.hostProcessor),
-      )
-    ) {
-      reasons.push(
-        `Scheduler "${scheduler.name}" is not hosted by any processor.`,
-      );
+    const isSecondary =
+      scheduler.type?.trim().toLowerCase() === 'secondary_scheduler';
+    if (isSecondary) {
+      const serverRef = (scheduler.server ?? '').trim();
+      if (!serverRef) {
+        reasons.push(
+          `Secondary scheduler "${scheduler.name}" has no parent scheduling server.`,
+        );
+      } else if (!serverByName.has(serverRef.toLowerCase())) {
+        reasons.push(
+          `Secondary scheduler "${scheduler.name}" references missing parent server "${serverRef}".`,
+        );
+      }
+      if (scheduler.policy !== 'fixed_priority' && scheduler.policy !== 'edf') {
+        reasons.push(
+          `Secondary scheduler "${scheduler.name}" policy is not simulated yet (Fixed Priority and EDF are supported).`,
+        );
+      }
+    } else {
+      if (
+        scheduler.type &&
+        scheduler.type.trim().toLowerCase() !== 'primary_scheduler'
+      ) {
+        reasons.push(
+          `Scheduler "${scheduler.name}" type "${scheduler.type}" is not simulated yet (only Primary_Scheduler and Secondary_Scheduler are supported).`,
+        );
+      }
+      if (
+        !model.processors.some((processor) =>
+          sameName(processor.name, scheduler.hostProcessor),
+        )
+      ) {
+        reasons.push(
+          `Scheduler "${scheduler.name}" is not hosted by any processor.`,
+        );
+      }
     }
   }
 
@@ -271,6 +309,133 @@ export function projectTimelineModel(
     'Hard_Local_Deadline',
     'Soft_Local_Deadline',
   ]);
+
+  interface RawSchedulingLevel {
+    schedulerName: string;
+    serverName: string;
+    policy: TimelinePolicy;
+    priorityText?: string;
+    deadlineText?: string;
+    secondary: boolean;
+  }
+  interface ResolvedServerChannel {
+    rootSpec?: TimelineProcessorSpec;
+    levels: RawSchedulingLevel[];
+    directTarget: 'scheduler' | 'network';
+    directScheduler?: (typeof model.schedulers)[number];
+    directNetwork?: (typeof model.networks)[number];
+  }
+  const resolveServerChannel = (
+    server: (typeof model.servers)[number],
+    txLabel: string,
+    stack: string[],
+  ): ResolvedServerChannel | null => {
+    const serverKey = server.name.trim().toLowerCase();
+    if (stack.includes(serverKey)) {
+      reasons.push(
+        `Transaction "${txLabel}" server "${server.name}" has a cyclic secondary-scheduler hierarchy.`,
+      );
+      return null;
+    }
+    const scheduler = schedulerByName.get(
+      server.scheduler.trim().toLowerCase(),
+    );
+    const network = model.networks.find((item) =>
+      sameName(item.name, server.scheduler),
+    );
+    if (!scheduler && !network) {
+      reasons.push(
+        `Transaction "${txLabel}" server "${server.name}" must be attached to a processor's primary scheduler, a secondary scheduler or a network resource.`,
+      );
+      return null;
+    }
+    if (scheduler) {
+      const isSecondary =
+        scheduler.type?.trim().toLowerCase() === 'secondary_scheduler';
+      if (isSecondary) {
+        const parentServerName = (scheduler.server ?? '').trim();
+        const parentServer = serverByName.get(parentServerName.toLowerCase());
+        if (!parentServer) {
+          reasons.push(
+            `Transaction "${txLabel}" server "${server.name}" uses secondary scheduler "${scheduler.name}" whose parent server "${parentServerName || '(none)'}" does not exist.`,
+          );
+          return null;
+        }
+        const parentChannel = resolveServerChannel(parentServer, txLabel, [
+          ...stack,
+          serverKey,
+        ]);
+        if (!parentChannel) return null;
+        return {
+          rootSpec: parentChannel.rootSpec,
+          levels: [
+            ...parentChannel.levels,
+            {
+              schedulerName: scheduler.name,
+              serverName: server.name,
+              policy: scheduler.policy === 'edf' ? 'edf' : 'fixed_priority',
+              priorityText: server.priority,
+              deadlineText: server.deadline,
+              secondary: true,
+            },
+          ],
+          directTarget: 'scheduler',
+          directScheduler: scheduler,
+          directNetwork: parentChannel.directNetwork,
+        };
+      }
+      const rootSpec = processorBySchedulerName.get(
+        scheduler.name.trim().toLowerCase(),
+      );
+      if (!rootSpec) {
+        reasons.push(
+          `Transaction "${txLabel}" server "${server.name}" references scheduler "${scheduler.name}" which is not hosted by a processor.`,
+        );
+        return null;
+      }
+      return {
+        rootSpec,
+        levels: [
+          {
+            schedulerName: scheduler.name,
+            serverName: server.name,
+            policy: scheduler.policy === 'edf' ? 'edf' : 'fixed_priority',
+            priorityText: server.priority,
+            deadlineText: server.deadline,
+            secondary: false,
+          },
+        ],
+        directTarget: 'scheduler',
+        directScheduler: scheduler,
+      };
+    }
+    const rootSpec = processorByNetworkName.get(
+      network!.name.trim().toLowerCase(),
+    );
+    if (!rootSpec) {
+      reasons.push(
+        `Transaction "${txLabel}" server "${server.name}" references network "${network!.name}" which is not projected.`,
+      );
+      return null;
+    }
+    const schedulerName =
+      (network as { schedulerName?: string }).schedulerName || network!.name;
+    return {
+      rootSpec,
+      levels: [
+        {
+          schedulerName,
+          serverName: server.name,
+          policy: rootSpec.policy,
+          priorityText: server.priority,
+          deadlineText: server.deadline,
+          secondary: false,
+        },
+      ],
+      directTarget: 'network',
+      directNetwork: network!,
+    };
+  };
 
   for (const tx of model.transactions) {
     const txLabel = tx.name.trim() || '(unnamed transaction)';
@@ -1002,90 +1167,103 @@ export function projectTimelineModel(
           );
         }
       }
+      let serverChannel: ResolvedServerChannel | null = null;
       if (!server) {
         reasons.push(
           `Transaction "${txLabel}" references missing scheduling server "${serverName || '(none)'}".`,
         );
       } else {
-        const scheduler = model.schedulers.find((item) =>
-          sameName(item.name, server.scheduler),
-        );
-        const network = model.networks.find((item) =>
-          sameName(item.name, server.scheduler),
-        );
-        processorSpec = scheduler
-          ? processorBySchedulerName.get(scheduler.name.trim().toLowerCase())
-          : network
-            ? processorByNetworkName.get(network.name.trim().toLowerCase())
-            : undefined;
-        if (network) {
-          if (serverPolicy === 'edf') {
-            reasons.push(
-              `Transaction "${txLabel}" server "${server.name}" is attached to Fixed_Priority_Network "${network.name}"; EDF network servers are not simulated yet.`,
-            );
-          } else if (
-            serverPolicy === 'fixed_priority' ||
-            serverPolicy === 'non_preemptive_fp'
-          ) {
-            // Network servers always execute as non-preemptive fixed-priority
-            // jobs on the network resource lane.
-            effectiveServerPolicy = 'non_preemptive_fp';
-          } else {
-            reasons.push(
-              `Transaction "${txLabel}" server "${server.name}" policy "${server.policy}" is not supported on Fixed_Priority_Network "${network.name}".`,
-            );
-          }
-        }
-        if (serverPolicy === 'interrupt_fp' && processorSpec) {
-          const processorSpecName = processorSpec.name;
-          const visualProcessor = model.processors.find((item) =>
-            sameName(item.name, processorSpecName),
-          );
-          if (visualProcessor) {
-            const maxInterrupt = numeric(visualProcessor.maxInterruptPriority);
-            const minInterrupt = numeric(visualProcessor.minInterruptPriority);
-            if (
-              Number.isInteger(interruptPriority) &&
-              Number.isFinite(maxInterrupt) &&
-              Number.isFinite(minInterrupt) &&
-              (interruptPriority! < minInterrupt ||
-                interruptPriority! > maxInterrupt)
-            ) {
+        serverChannel = resolveServerChannel(server, txLabel, []);
+        processorSpec = serverChannel?.rootSpec;
+        if (serverChannel) {
+          const directNetwork = serverChannel.directNetwork;
+          if (directNetwork) {
+            if (serverPolicy === 'edf') {
               reasons.push(
-                `Transaction "${txLabel}" server "${server.name}" interrupt priority ${interruptPriority} is outside processor "${visualProcessor.name}" range ${minInterrupt}..${maxInterrupt}.`,
+                `Transaction "${txLabel}" server "${server.name}" is attached to Fixed_Priority_Network "${directNetwork.name}"; EDF network servers are not simulated yet.`,
+              );
+            } else if (
+              serverPolicy === 'fixed_priority' ||
+              serverPolicy === 'non_preemptive_fp'
+            ) {
+              // Network servers always execute as non-preemptive fixed-priority
+              // jobs on the network resource lane.
+              effectiveServerPolicy = 'non_preemptive_fp';
+            } else {
+              reasons.push(
+                `Transaction "${txLabel}" server "${server.name}" policy "${server.policy}" is not supported on network "${directNetwork.name}".`,
               );
             }
           }
-        }
-        if (!scheduler && !network) {
-          reasons.push(
-            `Transaction "${txLabel}" server "${server.name}" must be attached to a processor's primary scheduler or a Fixed_Priority_Network resource.`,
-          );
-        } else if (!processorSpec) {
-          reasons.push(
-            `Transaction "${txLabel}" server "${server.name}" must be attached to a processor's primary scheduler or a Fixed_Priority_Network resource.`,
-          );
-        }
-        if (processorSpec && serverPolicy && !network) {
-          if (processorSpec.policy === 'edf' && serverPolicy !== 'edf') {
+          for (const level of serverChannel.levels) {
+            if (level.secondary) {
+              const levelServerPolicy = serverByName.get(
+                level.serverName.trim().toLowerCase(),
+              )?.policy;
+              if (level.policy === 'edf' && levelServerPolicy !== 'edf') {
+                reasons.push(
+                  `Transaction "${txLabel}" server "${level.serverName}" must use an EDF server under EDF secondary scheduler "${level.schedulerName}".`,
+                );
+              }
+              if (
+                level.policy === 'fixed_priority' &&
+                levelServerPolicy === 'edf'
+              ) {
+                reasons.push(
+                  `Transaction "${txLabel}" server "${level.serverName}" cannot use EDF under Fixed Priority secondary scheduler "${level.schedulerName}".`,
+                );
+              }
+            } else if (processorSpec && processorSpec.kind !== 'network') {
+              const levelServerPolicy = serverByName.get(
+                level.serverName.trim().toLowerCase(),
+              )?.policy;
+              if (processorSpec.policy === 'edf' && levelServerPolicy !== 'edf') {
+                reasons.push(
+                  `Transaction "${txLabel}" server "${level.serverName}" must use an EDF server under an EDF scheduler.`,
+                );
+              }
+              if (
+                processorSpec.policy === 'fixed_priority' &&
+                levelServerPolicy === 'edf'
+              ) {
+                reasons.push(
+                  `Transaction "${txLabel}" server "${level.serverName}" cannot use EDF under a Fixed Priority scheduler.`,
+                );
+              }
+            }
+          }
+          if (serverPolicy === 'interrupt_fp' && processorSpec) {
+            const processorSpecName = processorSpec.name;
+            const visualProcessor = model.processors.find((item) =>
+              sameName(item.name, processorSpecName),
+            );
+            if (visualProcessor) {
+              const maxInterrupt = numeric(visualProcessor.maxInterruptPriority);
+              const minInterrupt = numeric(visualProcessor.minInterruptPriority);
+              if (
+                Number.isInteger(interruptPriority) &&
+                Number.isFinite(maxInterrupt) &&
+                Number.isFinite(minInterrupt) &&
+                (interruptPriority! < minInterrupt ||
+                  interruptPriority! > maxInterrupt)
+              ) {
+                reasons.push(
+                  `Transaction "${txLabel}" server "${server.name}" interrupt priority ${interruptPriority} is outside processor "${visualProcessor.name}" range ${minInterrupt}..${maxInterrupt}.`,
+                );
+              }
+            }
+          }
+          if (
+            serverPolicy !== 'edf' &&
+            serverPolicy !== 'sporadic_server' &&
+            !Number.isFinite(numeric(server.priority))
+          ) {
             reasons.push(
-              `Transaction "${txLabel}" server "${server.name}" must use an EDF server under an EDF scheduler.`,
+              `Transaction "${txLabel}" server "${server.name}" must have a numeric fixed priority.`,
             );
           }
-          if (processorSpec.policy === 'fixed_priority' && serverPolicy === 'edf') {
-            reasons.push(
-              `Transaction "${txLabel}" server "${server.name}" cannot use EDF under a Fixed Priority scheduler.`,
-            );
-          }
-        }
-        if (
-          serverPolicy !== 'edf' &&
-          serverPolicy !== 'sporadic_server' &&
-          !Number.isFinite(numeric(server.priority))
-        ) {
-          reasons.push(
-            `Transaction "${txLabel}" server "${server.name}" must have a numeric fixed priority.`,
-          );
+        } else if (!processorSpec && !serverChannel) {
+          // resolveServerChannel already reported the specific reason.
         }
       }
 
@@ -1102,6 +1280,50 @@ export function projectTimelineModel(
 
       const effectivePolicy = processorSpec?.policy ??
         (effectiveServerPolicy === 'edf' ? 'edf' : 'fixed_priority');
+      let schedulingChain: TimelineSchedulingLevel[] | undefined;
+      let secondaryScheduler: string | undefined;
+      let secondaryPolicy: TimelinePolicy | undefined;
+      let innerPriority: number | undefined;
+      let innerSchedulingDeadline: number | undefined;
+      if (serverChannel && serverChannel.levels.length > 1) {
+        const fallbackRelative =
+          (() => {
+            const taskDeadline = numeric(taskDeadlineText);
+            if (Number.isFinite(taskDeadline) && taskDeadline > 0) return taskDeadline;
+            const period = numeric(periodText);
+            return Number.isFinite(period) && period > 0 ? period : 1;
+          })();
+        schedulingChain = serverChannel.levels.map((level) => {
+          if (level.policy === 'fixed_priority') {
+            const priority = numeric(level.priorityText ?? '');
+            return {
+              schedulerName: level.schedulerName,
+              serverName: level.serverName,
+              policy: level.policy,
+              ...(Number.isFinite(priority) ? { priority } : {}),
+              ...(level.secondary ? { secondary: true } : {}),
+            } satisfies TimelineSchedulingLevel;
+          }
+          const deadline = numeric(level.deadlineText ?? '');
+          return {
+            schedulerName: level.schedulerName,
+            serverName: level.serverName,
+            policy: level.policy,
+            schedulingDeadline:
+              Number.isFinite(deadline) && deadline > 0
+                ? deadline
+                : fallbackRelative,
+            ...(level.secondary ? { secondary: true } : {}),
+          } satisfies TimelineSchedulingLevel;
+        });
+        const inner = schedulingChain[schedulingChain.length - 1];
+        if (inner) {
+          secondaryScheduler = inner.schedulerName;
+          secondaryPolicy = inner.policy;
+          innerPriority = inner.priority;
+          innerSchedulingDeadline = inner.schedulingDeadline;
+        }
+      }
       const activityCount = activityDrafts.length;
       let taskId = tx.id;
       let taskName = tx.name;
@@ -1123,10 +1345,27 @@ export function projectTimelineModel(
       handlerSpec.serverName = server?.name ?? serverName;
       taskIds.push(taskId);
 
-      const taskPriority =
+      let taskPriority =
         server?.policy === 'sporadic_server'
           ? server.normalPriority ?? server.priority
           : server?.priority ?? '';
+      if (serverChannel && serverChannel.levels.length > 1) {
+        const rootLevel = serverChannel.levels[0];
+        if (rootLevel.priorityText !== undefined && rootLevel.priorityText !== '') {
+          taskPriority = rootLevel.priorityText;
+        }
+      }
+      let taskSchedulingDeadlineText = schedulingDeadlineText;
+      if (
+        serverChannel &&
+        serverChannel.levels.length > 1 &&
+        serverChannel.levels[0].policy === 'edf'
+      ) {
+        const outer = numeric(serverChannel.levels[0].deadlineText ?? '');
+        if (Number.isFinite(outer) && outer > 0) {
+          taskSchedulingDeadlineText = serverChannel.levels[0].deadlineText!;
+        }
+      }
       tasks.push({
         id: taskId,
         name: taskName,
@@ -1150,7 +1389,14 @@ export function projectTimelineModel(
         deadline: taskDeadlineText,
         wcet: wcetText,
         priority: taskPriority,
-        schedulingDeadline: schedulingDeadlineText,
+        schedulingDeadline: taskSchedulingDeadlineText,
+        ...(schedulingChain ? { schedulingChain } : {}),
+        ...(secondaryScheduler ? { secondaryScheduler } : {}),
+        ...(secondaryPolicy ? { secondaryPolicy } : {}),
+        ...(innerPriority !== undefined ? { innerPriority } : {}),
+        ...(innerSchedulingDeadline !== undefined
+          ? { innerSchedulingDeadline }
+          : {}),
         resourceIds: operationResourceIds,
         resourceNames: operationResourceNames,
         lockResourceIds,

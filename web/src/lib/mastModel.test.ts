@@ -424,6 +424,51 @@ describe('graphical visual editor: MAST model generation', () => {
     expect(errors).toMatch(/max packet transmission time must be >= min/);
   });
 
+  it('generates and reverse-parses a Secondary_Scheduler hosted by a server', () => {
+    const model = createDefaultVisualModel();
+    model.servers.push(
+      createVisualServer(model.schedulers[0].name, {
+        name: 'edf_parent',
+        priority: '2',
+        deadline: '20',
+      }),
+    );
+    const secondary = createVisualScheduler('', {
+      name: 'edf_scheduler',
+      type: 'Secondary_Scheduler',
+      server: 'edf_parent',
+      policy: 'edf',
+      worstContextSwitch: '0.50',
+    });
+    model.schedulers.push(secondary);
+    const generated = generateMastModel(model, 'secondary', '2026-12-25');
+    expect(generated.validation.errors).toEqual([]);
+    expect(generated.text).toContain('Type            => Secondary_Scheduler');
+    expect(generated.text).toMatch(/Name\s+=> edf_scheduler/);
+    expect(generated.text).toContain('Server          => edf_parent');
+    expect(generated.text).toMatch(/Worst_Context_Switch\s+=> 0\.5/);
+    const parsed = parseMastToVisual(generated.text);
+    expect(parsed.unsupported).toEqual([]);
+    const parsedSecondary = parsed.model.schedulers.find(
+      (item) => item.name === 'edf_scheduler',
+    );
+    expect(parsedSecondary).toMatchObject({
+      type: 'Secondary_Scheduler',
+      server: 'edf_parent',
+      policy: 'edf',
+    });
+
+    const missingParent = {
+      ...model,
+      schedulers: model.schedulers.map((item) =>
+        item.id === secondary.id ? { ...item, server: 'nope' } : item,
+      ),
+    };
+    expect(validateVisualModel(missingParent).errors.join(' ')).toContain(
+      'server "nope" does not exist',
+    );
+  });
+
   it('migrates the legacy single-processor task model to the graphical object model', () => {
     const legacy = {
       processorName: 'cpu',

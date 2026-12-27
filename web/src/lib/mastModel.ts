@@ -68,6 +68,8 @@ export interface VisualScheduler {
   /** True for the implicit scheduler of legacy Fixed_Priority_Processor resources. */
   implicit?: boolean;
   hostProcessor: string;
+  /** Parent scheduling server for Secondary_Scheduler objects (Server => ...). */
+  server?: string;
   policy: SchedulerPolicy;
   worstContextSwitch: string;
   avgContextSwitch: string;
@@ -285,6 +287,7 @@ export function createVisualScheduler(
     name: `sched_${hostProcessor || 'cpu_1'}`,
     type: 'Primary_Scheduler',
     hostProcessor,
+    server: '',
     policy: 'fixed_priority',
     worstContextSwitch: '0.00',
     avgContextSwitch: '0.00',
@@ -630,7 +633,18 @@ export function normalizeVisualModel(input: unknown): VisualModel {
               network.minPacketTransmissionTime ?? '1.00',
           }))
         : [],
-      schedulers: raw.schedulers,
+      schedulers: raw.schedulers.map((scheduler) => ({
+        ...scheduler,
+        type: scheduler.type || 'Primary_Scheduler',
+        hostProcessor: scheduler.hostProcessor ?? '',
+        server: scheduler.server ?? '',
+        policy: scheduler.policy === 'edf' ? 'edf' : 'fixed_priority',
+        worstContextSwitch: scheduler.worstContextSwitch ?? '0.00',
+        avgContextSwitch: scheduler.avgContextSwitch ?? '0.00',
+        bestContextSwitch: scheduler.bestContextSwitch ?? '0.00',
+        maxPriority: scheduler.maxPriority ?? '1000',
+        minPriority: scheduler.minPriority ?? '1',
+      })),
       servers: raw.servers,
       sharedResources: raw.sharedResources,
       operations: raw.operations.map((operation) => ({
@@ -1031,9 +1045,33 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
     }
   }
 
+  const secondarySchedulersByServer = new Map<string, string>();
   for (const scheduler of model.schedulers) {
     checkIdentifier(scheduler.name, 'Scheduler');
-    if (!processorNames.has(scheduler.hostProcessor.trim().toLowerCase())) {
+    const isSecondary =
+      scheduler.type?.trim().toLowerCase() === 'secondary_scheduler';
+    if (isSecondary) {
+      const serverRef = (scheduler.server ?? '').trim();
+      if (!serverRef) {
+        errors.push(
+          `Scheduler "${scheduler.name}": Secondary_Scheduler requires a Server reference.`,
+        );
+      } else if (!serverNames.has(serverRef.toLowerCase())) {
+        errors.push(
+          `Scheduler "${scheduler.name}": server "${serverRef}" does not exist.`,
+        );
+      } else {
+        const key = serverRef.toLowerCase();
+        const existing = secondarySchedulersByServer.get(key);
+        if (existing) {
+          errors.push(
+            `Server "${serverRef}" has two secondary schedulers ("${existing}" and "${scheduler.name}").`,
+          );
+        } else {
+          secondarySchedulersByServer.set(key, scheduler.name);
+        }
+      }
+    } else if (!processorNames.has(scheduler.hostProcessor.trim().toLowerCase())) {
       errors.push(
         `Scheduler "${scheduler.name}": host processor "${scheduler.hostProcessor || '(none)'}" does not exist.`,
       );
@@ -1062,6 +1100,39 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
           `Scheduler "${scheduler.name}": priority range must be integers with max >= min.`,
         );
       }
+    }
+  }
+  // Detect cycles in the scheduler/server hierarchy (a secondary scheduler
+  // whose parent server is scheduled by itself or a descendant).
+  for (const scheduler of model.schedulers) {
+    if (scheduler.type?.trim().toLowerCase() !== 'secondary_scheduler') continue;
+    const seen = new Set<string>([scheduler.name.trim().toLowerCase()]);
+    let current: VisualScheduler | undefined = scheduler;
+    let cyclic = false;
+    for (let depth = 0; depth < model.schedulers.length + model.servers.length + 2; depth += 1) {
+      const parentServerName = (current?.server ?? '').trim().toLowerCase();
+      if (!parentServerName) break;
+      const parentServer = model.servers.find(
+        (item) => item.name.trim().toLowerCase() === parentServerName,
+      );
+      if (!parentServer) break;
+      const parentScheduler = schedulerByName.get(
+        parentServer.scheduler.trim().toLowerCase(),
+      );
+      if (!parentScheduler) break;
+      const parentSchedulerKey = parentScheduler.name.trim().toLowerCase();
+      if (seen.has(parentSchedulerKey)) {
+        cyclic = true;
+        break;
+      }
+      seen.add(parentSchedulerKey);
+      current = parentScheduler;
+      if (parentScheduler.type?.trim().toLowerCase() !== 'secondary_scheduler') break;
+    }
+    if (cyclic) {
+      errors.push(
+        `Scheduler "${scheduler.name}": secondary scheduler/server hierarchy contains a cycle.`,
+      );
     }
   }
 
@@ -1713,11 +1784,17 @@ Model (
 
   for (const scheduler of model.schedulers) {
     if (scheduler.implicit) continue;
+    const isSecondary =
+      scheduler.type?.trim().toLowerCase() === 'secondary_scheduler';
+    const schedulerType = isSecondary ? 'Secondary_Scheduler' : 'Primary_Scheduler';
+    const relationLine = isSecondary
+      ? `   Server          => ${scheduler.server ?? ''},`
+      : `   Host            => ${scheduler.hostProcessor},`;
     if (scheduler.policy === 'edf') {
       blocks.push(`Scheduler (
-   Type            => Primary_Scheduler,
+   Type            => ${schedulerType},
    Name            => ${scheduler.name.trim() || 'scheduler'},
-   Host            => ${scheduler.hostProcessor},
+${relationLine}
    Policy =>
       ( Type                 => EDF,
         Worst_Context_Switch => ${fmtField(scheduler.worstContextSwitch, 0)},
@@ -1725,9 +1802,9 @@ Model (
         Best_Context_Switch  => ${fmtField(scheduler.bestContextSwitch, 0)}));`);
     } else {
       blocks.push(`Scheduler (
-   Type            => Primary_Scheduler,
+   Type            => ${schedulerType},
    Name            => ${scheduler.name.trim() || 'scheduler'},
-   Host            => ${scheduler.hostProcessor},
+${relationLine}
    Policy =>
       ( Type                 => Fixed_Priority,
         Worst_Context_Switch => ${fmtField(scheduler.worstContextSwitch, 0)},

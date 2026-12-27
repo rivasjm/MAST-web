@@ -1452,6 +1452,131 @@ describe('general timeline model and simulator', () => {
     expect(projectTimelineModel(cyclic).reasons.join(' ')).toContain('cycle');
   });
 
+  it('schedules a Secondary_Scheduler EDF hierarchy inside its parent fixed-priority server', () => {
+    const base = buildGeneralModel({
+      processors: [{ name: 'cpu', policy: 'fixed_priority' }],
+      tasks: [],
+    });
+    const primary = base.schedulers[0];
+    const parentServer = createVisualServer(primary.name, {
+      name: 'edf_parent',
+      policy: 'fixed_priority',
+      priority: '3',
+      deadline: '100',
+    });
+    const secondary = createVisualScheduler('', {
+      name: 'edf_secondary',
+      type: 'Secondary_Scheduler',
+      server: 'edf_parent',
+      policy: 'edf',
+    });
+    const fpHighServer = createVisualServer(primary.name, {
+      name: 'fp_high_server',
+      policy: 'fixed_priority',
+      priority: '5',
+      deadline: '100',
+    });
+    const fpLowServer = createVisualServer(primary.name, {
+      name: 'fp_low_server',
+      policy: 'fixed_priority',
+      priority: '1',
+      deadline: '100',
+    });
+    const edfLateServer = createVisualServer(secondary.name, {
+      name: 'edf_late_server',
+      policy: 'edf',
+      priority: '1',
+      deadline: '20',
+    });
+    const edfEarlyServer = createVisualServer(secondary.name, {
+      name: 'edf_early_server',
+      policy: 'edf',
+      priority: '1',
+      deadline: '5',
+    });
+    const taskSpecs = [
+      { name: 'fp_high', server: fpHighServer.name },
+      { name: 'fp_low', server: fpLowServer.name },
+      { name: 'edf_late', server: edfLateServer.name },
+      { name: 'edf_early', server: edfEarlyServer.name },
+    ];
+    const operations = taskSpecs.map((item) =>
+      createVisualOperation({
+        name: `${item.name}_op`,
+        worstExecution: '1',
+      }),
+    );
+    const transactions = taskSpecs.map((item, index) => {
+      const external = createVisualExternalEvent(`e_${item.name}`, {
+        type: 'Periodic',
+        period: '100',
+        phase: '0',
+        maxJitter: '0',
+      });
+      const internal = createVisualInternalEvent(`o_${item.name}`, {
+        deadline: '100',
+        timingType: 'Hard_Global_Deadline',
+        referencedEvent: external.name,
+      });
+      return createVisualTransaction(item.name, {
+        externalEvents: [external],
+        internalEvents: [internal],
+        handlers: [
+          createVisualEventHandler({
+            type: 'Activity',
+            inputEvent: external.name,
+            outputEvent: internal.name,
+            operation: operations[index].name,
+            server: item.server,
+          }),
+        ],
+      });
+    });
+    const model: VisualModel = {
+      ...base,
+      schedulers: [...base.schedulers, secondary],
+      servers: [
+        parentServer,
+        fpHighServer,
+        fpLowServer,
+        edfLateServer,
+        edfEarlyServer,
+      ],
+      operations,
+      transactions,
+    };
+    const projection = projectTimelineModel(model);
+    expect(projection.reasons).toEqual([]);
+    expect(projection.eligible).toBe(true);
+    const earlyTask = projection.tasks.find((task) => task.name === 'edf_early');
+    expect(earlyTask?.secondaryScheduler).toBe('edf_secondary');
+    expect(earlyTask?.secondaryPolicy).toBe('edf');
+    expect(earlyTask?.schedulingChain?.map((level) => level.policy)).toEqual([
+      'fixed_priority',
+      'edf',
+    ]);
+    expect(earlyTask?.innerSchedulingDeadline).toBe(5);
+    expect(earlyTask?.priority).toBe('3');
+    const result = simulateTimelineSystem(projection, 100);
+    expect(flatSlices(result)).toEqual([
+      ['fp_high', 0, 1],
+      ['edf_early', 1, 2],
+      ['edf_late', 2, 3],
+      ['fp_low', 3, 4],
+    ]);
+
+    const invalidSecondary = {
+      ...model,
+      schedulers: [
+        ...base.schedulers,
+        { ...secondary, server: 'missing_parent' },
+      ],
+    };
+    expect(projectTimelineModel(invalidSecondary).reasons.join(' ')).toContain(
+      'missing parent server',
+    );
+  });
+
   it('reports unsupported constructs with failing reasons', () => {
     const invalidBursty = buildGeneralModel({
       processors: [{ name: 'cpu' }],
