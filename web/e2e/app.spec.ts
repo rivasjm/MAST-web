@@ -837,17 +837,14 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(simpleTab).toHaveAttribute('aria-selected', 'true');
     await openCase(page, 'caseva_example');
     await expect(simpleTab).toBeDisabled();
-    await expect(timelineTab).toBeDisabled();
+    // All bundled examples are now Timeline-eligible, including this complex
+    // multi-processor model.
+    await expect(timelineTab).toBeEnabled();
     const simpleUnavailableTitle = await simpleTab.getAttribute('title');
     expect(simpleUnavailableTitle).toContain(
       'Simple editor unavailable for this system:\n• ',
     );
     expect(simpleUnavailableTitle).toContain('must be Periodic');
-    const timelineUnavailableTitle = await timelineTab.getAttribute('title');
-    expect(timelineUnavailableTitle).toContain(
-      'Timeline unavailable for this system',
-    );
-    expect(timelineUnavailableTitle).toContain('\n• ');
 
     // New empty systems are eligible; adding a task creates the hidden
     // canonical processor/scheduler and opens the task properties.
@@ -2845,6 +2842,80 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     await expect(page.getByTestId('timeline-simulate-button')).toBeEnabled();
   });
 
+  test('timeline simulates Stage 4 Composite and cross-processor deadlock reporting', async ({
+    page,
+  }) => {
+    trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await page.click('[data-testid="new-case-button"]');
+    await openPage(page, 'text');
+    const editor = page.locator('.cm-content');
+    await editor.click();
+    await editor.fill(`Model ( Model_Name => stage4 );
+Processing_Resource ( Type => Regular_Processor, Name => cpu1 );
+Processing_Resource ( Type => Regular_Processor, Name => cpu2 );
+Scheduler ( Type => Primary_Scheduler, Name => sched1, Host => cpu1,
+  Policy => ( Type => Fixed_Priority, Max_Priority => 100, Min_Priority => 1 ) );
+Scheduler ( Type => Primary_Scheduler, Name => sched2, Host => cpu2,
+  Policy => ( Type => Fixed_Priority, Max_Priority => 100, Min_Priority => 1 ) );
+Shared_Resource ( Type => Priority_Inheritance_Resource, Name => r1 );
+Shared_Resource ( Type => Priority_Inheritance_Resource, Name => r2 );
+Scheduling_Server ( Type => Regular, Name => sa,
+  Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 2, Preassigned => YES ),
+  Scheduler => sched1 );
+Scheduling_Server ( Type => Regular, Name => sb,
+  Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 2, Preassigned => YES ),
+  Scheduler => sched2 );
+Scheduling_Server ( Type => Regular, Name => sc,
+  Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 1, Preassigned => YES ),
+  Scheduler => sched1 );
+Operation ( Type => Simple, Name => a1, Worst_Case_Execution_Time => 1,
+  Shared_Resources_To_Lock => ( r1 ) );
+Operation ( Type => Simple, Name => a2, Worst_Case_Execution_Time => 1,
+  Shared_Resources_To_Lock => ( r2 ), Shared_Resources_To_Unlock => ( r1, r2 ) );
+Operation ( Type => Simple, Name => b1, Worst_Case_Execution_Time => 1,
+  Shared_Resources_To_Lock => ( r2 ) );
+Operation ( Type => Simple, Name => b2, Worst_Case_Execution_Time => 1,
+  Shared_Resources_To_Lock => ( r1 ), Shared_Resources_To_Unlock => ( r1, r2 ) );
+Operation ( Type => Simple, Name => c1, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Composite, Name => compC, Composite_Operation_List => ( c1 ) );
+Transaction ( Type => Regular, Name => A,
+  External_Events => ( ( Type => Periodic, Name => ea, Period => 100, Max_Jitter => 0, Phase => 0 ) ),
+  Internal_Events => ( ( Type => Regular, Name => ia ),
+    ( Type => Regular, Name => oa, Timing_Requirements =>
+      ( Type => Hard_Global_Deadline, Deadline => 100, Referenced_Event => ea ) ) ),
+  Event_Handlers => (
+    ( Type => Activity, Input_Event => ea, Output_Event => ia, Activity_Operation => a1, Activity_Server => sa ),
+    ( Type => Activity, Input_Event => ia, Output_Event => oa, Activity_Operation => a2, Activity_Server => sa ) ) );
+Transaction ( Type => Regular, Name => B,
+  External_Events => ( ( Type => Periodic, Name => eb, Period => 100, Max_Jitter => 0, Phase => 0 ) ),
+  Internal_Events => ( ( Type => Regular, Name => ib ),
+    ( Type => Regular, Name => ob, Timing_Requirements =>
+      ( Type => Hard_Global_Deadline, Deadline => 100, Referenced_Event => eb ) ) ),
+  Event_Handlers => (
+    ( Type => Activity, Input_Event => eb, Output_Event => ib, Activity_Operation => b1, Activity_Server => sb ),
+    ( Type => Activity, Input_Event => ib, Output_Event => ob, Activity_Operation => b2, Activity_Server => sb ) ) );
+Transaction ( Type => Regular, Name => C,
+  External_Events => ( ( Type => Periodic, Name => ec, Period => 100, Max_Jitter => 0, Phase => 0 ) ),
+  Internal_Events => ( ( Type => Regular, Name => oc, Timing_Requirements =>
+      ( Type => Hard_Global_Deadline, Deadline => 100, Referenced_Event => ec ) ) ),
+  Event_Handlers => (
+    ( Type => Activity, Input_Event => ec, Output_Event => oc, Activity_Operation => compC, Activity_Server => sc ) ) );`);
+    await page.getByTestId('save-text-button').click();
+    await expect(page.getByTestId('text-dirty-label')).toHaveCount(0);
+    const timelineTab = page.getByTestId('page-tab-timeline');
+    await expect(timelineTab).toBeEnabled();
+    await timelineTab.click();
+    await page.getByTestId('timeline-simulate-button').click();
+    await expect(page.getByTestId('timeline-scroll')).toBeVisible();
+    const banner = page.getByTestId('timeline-deadlock-banner');
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText('Deadlock detected');
+    await expect(banner).toContainText('A');
+    await expect(banner).toContainText('B');
+  });
+
   test('all bundled examples open in their default editor (Simple if eligible, otherwise Visual) and show every canvas', async ({
     page,
   }) => {
@@ -2981,6 +3052,11 @@ Transaction ( Type => Regular, Name => tx,
     );
     await expect(page.locator('.visual-readonly-banner')).toBeVisible();
     await expect(page.getByTestId('add-processor-button')).toBeDisabled();
+    const ineligibleTimeline = page.getByTestId('page-tab-timeline');
+    await expect(ineligibleTimeline).toBeDisabled();
+    expect(await ineligibleTimeline.getAttribute('title')).toContain(
+      'Timeline unavailable for this system',
+    );
     await expect(page.getByTestId('visual-node-processor-cpu')).toBeVisible();
     await page.getByTestId('visual-node-processor-cpu').locator('.visual-node-head').click();
     await expect(page.getByTestId('prop-processor-name')).toBeDisabled();

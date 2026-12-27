@@ -139,7 +139,7 @@ export function projectTimelineModel(
         scheduler.type.trim().toLowerCase() !== 'primary_scheduler'
       ) {
         reasons.push(
-          `Scheduler "${scheduler.name}" type "${scheduler.type}" is not simulated yet (only Primary_Scheduler is supported).`,
+          `Scheduler "${scheduler.name}" type "${scheduler.type}" is not simulated yet (only Primary_Scheduler and Secondary_Scheduler are supported).`,
         );
       }
       if (scheduler.policy !== 'fixed_priority' && scheduler.policy !== 'edf') {
@@ -346,8 +346,8 @@ export function projectTimelineModel(
     processorByNetworkName.set(network.name.trim().toLowerCase(), spec);
   }
 
-  if (model.processors.length === 0) {
-    reasons.push('Timeline requires at least one processor.');
+  if (model.processors.length === 0 && model.networks.length === 0) {
+    reasons.push('Timeline requires at least one processor or network resource.');
   }
   const serverByName = new Map(
     model.servers.map((server) => [server.name.trim().toLowerCase(), server]),

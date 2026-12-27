@@ -3093,6 +3093,25 @@ describe('general timeline model and simulator', () => {
     expect(flatSlices(result)).toEqual([['tx', 0, 2]]);
   });
 
+  it('projects every bundled example without unsupported-construct rejections', () => {
+    const dir = path.resolve(process.cwd(), 'public', 'examples');
+    const index = JSON.parse(
+      readFileSync(path.join(dir, 'index.json'), 'utf8'),
+    ) as Array<{ file: string }>;
+    expect(index.length).toBe(39);
+    const failures: string[] = [];
+    for (const entry of index) {
+      const parsed = parseMastToVisual(
+        readFileSync(path.join(dir, entry.file), 'utf8'),
+      );
+      const projection = projectTimelineModel(parsed.model);
+      if (!projection.eligible) {
+        failures.push(`${entry.file}: ${projection.reasons.join(' | ')}`);
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
   it('projects and simulates bundled Polling, Sporadic Server, Interrupt_FP and Bursty examples', () => {
     const examples = [
       'polling_server_example',
