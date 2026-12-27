@@ -1337,6 +1337,250 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     expect(errors).toEqual([]);
   });
 
+  test('linear_transactions_only is editable with system timers, Fixed_Priority_Network and network servers', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openCase(page, 'linear_transactions_only');
+    await expect(page.getByTestId('page-tab-visual')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await openPage(page, 'visual');
+    await expect(page.getByTestId('text-visual-unsupported')).toHaveCount(0);
+    await expect(page.locator('.visual-readonly-banner')).toHaveCount(0);
+    await expect(page.getByTestId('visual-editor')).not.toHaveClass(
+      /visual-readonly/,
+    );
+    await expect(page.getByTestId('add-processor-button')).toBeEnabled();
+    await expect(page.getByTestId('visual-node-processor-CPU_1')).toBeVisible();
+    await expect(page.getByTestId('visual-node-processor-CPU_2')).toBeVisible();
+    await expect(page.getByTestId('visual-node-network-RED_1')).toBeVisible();
+    await expect(page.getByTestId('visual-network-count')).toContainText(
+      '1 network',
+    );
+
+    // System_Timer is editable on each Fixed_Priority_Processor.
+    await page
+      .getByTestId('visual-node-processor-CPU_1')
+      .locator('.visual-node-head')
+      .click();
+    await expect(page.getByTestId('prop-system-timer-type')).toHaveValue(
+      'Ticker',
+    );
+    await expect(
+      page.getByTestId('prop-system-timer-worst-overhead'),
+    ).toHaveValue('200');
+    await expect(page.getByTestId('prop-system-timer-period')).toHaveValue(
+      '2000',
+    );
+    await page.getByTestId('prop-system-timer-period').fill('2500');
+
+    // Fixed_Priority_Network fields are editable on the Resources canvas.
+    await page
+      .getByTestId('visual-node-network-RED_1')
+      .locator('.visual-node-head')
+      .click();
+    await expect(page.getByTestId('prop-network-name')).toHaveValue('RED_1');
+    await expect(page.getByTestId('prop-network-max-priority')).toHaveValue(
+      '512',
+    );
+    await expect(page.getByTestId('prop-network-min-priority')).toHaveValue('1');
+    await expect(
+      page.getByTestId('prop-network-packet-worst-overhead'),
+    ).toHaveValue('20');
+    await expect(
+      page.getByTestId('prop-network-packet-avg-overhead'),
+    ).toHaveValue('15');
+    await expect(
+      page.getByTestId('prop-network-packet-best-overhead'),
+    ).toHaveValue('10');
+    await expect(
+      page.getByTestId('prop-network-max-packet-transmission-time'),
+    ).toHaveValue('200');
+    await expect(
+      page.getByTestId('prop-network-min-packet-transmission-time'),
+    ).toHaveValue('200');
+    await page.getByTestId('prop-network-packet-worst-overhead').fill('25');
+    await page.getByTestId('prop-network-max-priority').fill('600');
+
+    // Network servers are members of the RED_1 network container (not orphans).
+    await page.click('[data-testid="visual-tab-servers"]');
+    const networkCard = page.getByTestId('visual-node-server-network-RED_1');
+    await expect(networkCard).toBeVisible();
+    await expect(networkCard).toContainText('Fixed_Priority_Network');
+    await expect(
+      networkCard.getByTestId('visual-node-server-Mensaje_11'),
+    ).toBeVisible();
+    await expect(
+      networkCard.getByTestId('visual-node-server-Mensaje_21'),
+    ).toBeVisible();
+    await expect(
+      networkCard.getByTestId('visual-node-server-Mensaje_22'),
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-testid="visual-editor"] [data-node-kind="server"]'),
+    ).toHaveCount(8);
+    await networkCard.getByTestId('visual-node-server-Mensaje_11').click();
+    await expect(page.getByTestId('prop-server-scheduler')).toHaveValue('RED_1');
+    await expect(page.getByTestId('prop-server-policy')).toHaveValue(
+      'non_preemptible_fp',
+    );
+
+    // Save persists the edited timer/network fields and generated MAST text.
+    await page.getByTestId('save-visual-button').click();
+    await expect(page.getByTestId('visual-dirty-label')).toHaveCount(0);
+    await openPage(page, 'text');
+    const generated = await editorText(page);
+    expect(generated).toContain('Period => 2500.00');
+    expect(generated).toContain('Packet_Worst_Overhead => 25.00');
+    expect(generated).toContain('Max_Priority => 600');
+    expect(generated).toContain('Server_Processing_Resource => RED_1');
+    expect(generated).toContain('Max_Jitter => 50.00');
+    expect(errors).toEqual([]);
+  });
+
+  test('timeline simulates linear_transactions_only with RED_1 lanes, chains, jitter stats and export', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openCase(page, 'linear_transactions_only');
+    const timelineTab = page.getByTestId('page-tab-timeline');
+    await expect(timelineTab).toBeEnabled();
+    await timelineTab.click();
+    await expect(page.getByTestId('timeline-not-simulated')).toBeVisible();
+    await page.getByTestId('timeline-simulate-button').click();
+    await expect(page.getByTestId('timeline-scroll')).toBeVisible();
+    await expect(page.getByTestId('timeline-toolbar-hint')).toContainText(
+      '8 jobs',
+    );
+
+    // Processor view has CPU_1, CPU_2 and the RED_1 network resource lane.
+    const processorRows = page.locator('.timeline-processor-row');
+    await expect(processorRows).toHaveCount(3);
+    await expect(processorRows.nth(0)).toContainText('CPU_1');
+    await expect(processorRows.nth(0)).toContainText('System timer Ticker');
+    await expect(processorRows.nth(0)).toHaveAttribute(
+      'title',
+      /System_Timer Ticker.*not simulated/,
+    );
+    await expect(processorRows.nth(1)).toContainText('CPU_2');
+    await expect(processorRows.nth(2)).toContainText('RED_1');
+    await expect(processorRows.nth(2)).toContainText('Fixed_Priority_Network');
+    await expect(processorRows.nth(2)).toContainText('non-preemptive FP');
+    await expect(
+      page.locator('.timeline-processor-group[data-processor-kind="network"]'),
+    ).toContainText('RED_1');
+
+    // Network block tooltip shows the resource, non-preemptive server and chain.
+    await processorRows.nth(2).locator('.timeline-block').first().hover();
+    const tooltip = page.getByTestId('timeline-tooltip');
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText('Task: Trans_2.Comunic_21');
+    await expect(tooltip).toContainText('Transaction: Trans_2');
+    await expect(tooltip).toContainText('Resource: RED_1');
+    await expect(tooltip).toContainText('Fixed_Priority_Network');
+    await expect(tooltip).toContainText('non-preemptive');
+    await page.mouse.move(4, 4);
+
+    // Expanding processor trees reveals all eight handler/activity lanes.
+    await page.locator('[data-testid="timeline-processor-toggle"]').click();
+    await page.locator('[data-testid="timeline-processor-toggle-1"]').click();
+    await page.locator('[data-testid="timeline-processor-toggle-2"]').click();
+    const taskRows = page.locator('.timeline-processor-children .timeline-task-row');
+    await expect(taskRows).toHaveCount(8);
+    await expect(taskRows.nth(0)).toContainText('Trans_1.Proc_11');
+    await expect(taskRows.nth(1)).toContainText('Trans_2.Proc_21');
+    await expect(taskRows.nth(2)).toContainText('Trans_1.Proc_12');
+    await expect(taskRows.nth(5)).toContainText('Trans_1.Comunic_11');
+    await expect(taskRows.nth(5)).toContainText('RED_1 (network)');
+    await expect(taskRows.nth(5)).toContainText('J 50');
+    await expect(taskRows.nth(6)).toContainText('Trans_2.Comunic_21');
+    await expect(taskRows.nth(7)).toContainText('Trans_2.Comunic_22');
+
+    // Chain legend shows both transaction chains and Trans_1 jitter.
+    const trans1Legend = page.getByTestId('timeline-legend-chain-0');
+    await expect(trans1Legend).toContainText('Trans_1');
+    await expect(trans1Legend).toContainText('J 50');
+    await expect(trans1Legend).toContainText(
+      'Activity → Activity → Activity',
+    );
+    const trans2Legend = page.getByTestId('timeline-legend-chain-1');
+    await expect(trans2Legend).toContainText('Trans_2');
+    await expect(trans2Legend).toContainText(
+      'Activity → Activity → Activity → Activity → Activity',
+    );
+
+    // Task view shows one lane per activity, including network communication.
+    await page.getByTestId('timeline-view-task').click();
+    await expect(page.locator('.timeline-task-row')).toHaveCount(8);
+    await expect(page.locator('.timeline-task-row').nth(1)).toContainText(
+      'Trans_1.Comunic_11',
+    );
+    await expect(page.locator('.timeline-task-row').nth(4)).toContainText(
+      'Trans_2.Comunic_21',
+    );
+
+    // Statistics include RED_1 processor/resource row and both transaction chains.
+    await page.getByTestId('timeline-stats-toggle').click();
+    await expect(page.getByTestId('timeline-stats-body')).toBeVisible();
+    const processorStats = page.locator(
+      '[data-testid^="timeline-processor-stats-row"]',
+    );
+    await expect(processorStats).toHaveCount(3);
+    const networkStats = processorStats.nth(2);
+    await expect(networkStats).toContainText('RED_1');
+    await expect(networkStats).toContainText('Fixed_Priority_Network');
+    await expect(networkStats).toContainText('3');
+    const transactionSection = page.getByTestId('timeline-stats-transactions');
+    const transactionRows = transactionSection.locator('.timeline-stats-tree-item');
+    await expect(transactionRows).toHaveCount(2);
+    await expect(transactionRows.nth(0)).toContainText('Trans_1');
+    await expect(transactionRows.nth(0)).toContainText(
+      '3 tasks · 3 handlers · end-to-end · J 50',
+    );
+    await expect(transactionRows.nth(0)).toContainText('★ 2650');
+    await expect(transactionRows.nth(1)).toContainText('Trans_2');
+    await expect(transactionRows.nth(1)).toContainText(
+      '5 tasks · 5 handlers · end-to-end',
+    );
+    await expect(transactionRows.nth(1)).toContainText('★ 2450');
+    await page.getByTestId('timeline-transaction-stats-toggle-0').click();
+    const trans1Jobs = page.getByTestId('timeline-transaction-stats-jobs-0');
+    await expect(trans1Jobs).toBeVisible();
+    await expect(page.getByTestId('timeline-transaction-chain-0')).toContainText(
+      'Max_Jitter 50',
+    );
+    await expect(
+      page.getByTestId('timeline-transaction-job-row-0-1'),
+    ).toContainText('10000');
+    await expect(
+      page.getByTestId('timeline-transaction-job-row-0-1'),
+    ).toContainText('Completed');
+
+    // Export the Processor view including the RED_1 network lane as PNG.
+    await page.getByTestId('timeline-view-processor').click();
+    await page.getByTestId('timeline-save-button').click();
+    await expect(page.getByTestId('timeline-export-dialog')).toBeVisible();
+    const [pngDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('timeline-export-png').click(),
+    ]);
+    expect(pngDownload.suggestedFilename()).toBe(
+      'linear-transactions-only-timeline-0-5000.png',
+    );
+    const fs = await import('node:fs');
+    const pngBytes = fs.readFileSync((await pngDownload.path())!);
+    expect(pngBytes.subarray(0, 8)).toEqual(
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    );
+    expect(errors).toEqual([]);
+  });
+
   test('timeline simulates handler chains across processors with handler-aware UI, stats and export', async ({
     page,
   }) => {
@@ -1930,15 +2174,21 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
 
     // Resources: same New actions as the toolbar above the canvas.
     await openEmptyCanvasMenu();
-    await expect(menu.locator('[role="menuitem"]')).toHaveCount(2);
+    await expect(menu.locator('[role="menuitem"]')).toHaveCount(3);
     await expect(page.getByTestId('canvas-menu-new-processor')).toContainText(
       'New Processor',
+    );
+    await expect(page.getByTestId('canvas-menu-new-network')).toContainText(
+      'New Fixed Priority Network',
     );
     await expect(page.getByTestId('canvas-menu-new-scheduler')).toContainText(
       'New Primary Scheduler',
     );
     await page.getByTestId('canvas-menu-new-processor').click();
     await expect(page.getByTestId('visual-node-processor-cpu_2')).toBeVisible();
+    await openEmptyCanvasMenu();
+    await page.getByTestId('canvas-menu-new-network').click();
+    await expect(page.getByTestId('visual-node-network-network_1')).toBeVisible();
 
     const schedulerCount = await page.locator('[data-node-kind="scheduler"]').count();
     await openEmptyCanvasMenu();
@@ -2390,6 +2640,7 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
       'simple_fork_join',
       'example_8_3_1',
       'example_9_3_4',
+      'linear_transactions_only',
     ];
     const eligibleSimpleExamples = new Set(['edf_example', 'lehoczky_example_3']);
     for (const example of examples) {
@@ -2434,9 +2685,9 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
       await expect(page.getByTestId('copy-mast-button')).toBeVisible();
       await expect(page.getByTestId('download-mast-button')).toBeVisible();
     }
-    // Distributed examples with network/message constructs remain readable and
-    // show an explicit read-only unsupported-construct notice on the Visual page.
-    for (const example of ['simple_message', 'linear_transactions_only', 'scada_dist']) {
+    // Distributed examples with unsupported network/message constructs remain
+    // readable and show an explicit read-only unsupported-construct notice.
+    for (const example of ['simple_message', 'scada_dist']) {
       await openCase(page, example);
       await openPage(page, 'visual');
       await expect(page.getByTestId('text-visual-unsupported')).toBeVisible();

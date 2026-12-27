@@ -261,7 +261,7 @@ const EXAMPLES = [
     category: 'distributed',
     title: 'linear_transactions_only · Two processors and a network',
     description:
-      'Two processors, a fixed-priority network and two linear transactions. Network constructs are read-only in the Visual editor.',
+      'Two processors, a fixed-priority network and two linear transactions. Editable in the Visual editor and simulable in the Timeline.',
     tools: ['default', 'offset_based_approx', 'holistic'],
   },
   {
