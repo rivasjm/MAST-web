@@ -226,6 +226,9 @@ export function TimelineEditor({
   const sliceTooltip = (slice: TimelineSlice): string[] => {
     const task = result.tasks[slice.taskIndex];
     const job = jobById.get(slice.jobId);
+    const processorMeta = task
+      ? result.processors.find((processor) => processor.id === task.processorId)
+      : undefined;
     const events =
       task &&
       ((task.inputEvents?.length ?? 0) > 0 ||
@@ -243,6 +246,9 @@ export function TimelineEditor({
           }${task.serverName ? ` · server ${task.serverName}` : ''}`
         : '',
       events,
+      processorMeta?.kind === 'network'
+        ? `Resource: ${processorMeta.name} · Fixed_Priority_Network · non-preemptive FP`
+        : '',
       `Execution: ${formatTime(slice.start)} → ${formatTime(slice.end)} (Δ ${formatTime(slice.end - slice.start)})`,
       job
         ? `Job release: ${formatTime(job.release)} · deadline: ${formatTime(job.deadline)}`
@@ -265,6 +271,9 @@ export function TimelineEditor({
             } · Task deadline ${task.deadline.trim() || '—'} · Priority ${task.priority}${
               task.serverPolicy === 'non_preemptive_fp' ? ' (non-preemptive)' : ''
             }`
+        : '',
+      task && task.maxJitter !== undefined && task.maxJitter > 0
+        ? `Max release jitter: ${formatTime(task.maxJitter)} (worst-case late release)`
         : '',
       task && task.resourceNames.length > 0
         ? `Locks: ${task.resourceNames.join(', ')}`
@@ -536,8 +545,19 @@ export function TimelineEditor({
     const periodLabel = task.eventKind === 'sporadic' ? 'Tmin' : 'T';
     const phaseSuffix =
       task.eventKind === 'periodic' && task.phase > 0 ? ` · Ph ${task.phase}` : '';
+    const processorMeta = result.processors.find(
+      (processor) => processor.id === task.processorId,
+    );
     const processorSuffix =
-      result.processors.length > 1 ? ` · ${task.processorName}` : '';
+      result.processors.length > 1
+        ? ` · ${task.processorName}${
+            processorMeta?.kind === 'network' ? ' (network)' : ''
+          }`
+        : '';
+    const jitterSuffix =
+      task.maxJitter !== undefined && task.maxJitter > 0
+        ? ` · J ${formatTime(task.maxJitter)}`
+        : '';
     const deadlineText = task.deadline.trim() || '—';
     const handlerType = task.handlerType ?? 'Activity';
     const chainSuffix =
@@ -554,7 +574,7 @@ export function TimelineEditor({
         : `C ${task.wcet} · ${periodLabel} ${task.period}${phaseSuffix} · D ${deadlineText} · P ${task.priority}${
             task.serverPolicy === 'non_preemptive_fp' ? ' · NP' : ''
           }`;
-    return `${chainSuffix}${base}${processorSuffix}`;
+    return `${chainSuffix}${base}${jitterSuffix}${processorSuffix}`;
   };
 
   const toggleProcessor = (processorId: string) => {
@@ -942,9 +962,35 @@ export function TimelineEditor({
                     total === 1
                       ? 'timeline-processor-children'
                       : `timeline-processor-children-${processor.index}`;
+                  const processorSubtitle =
+                    processor.name === 'Processor'
+                      ? systemName
+                      : processor.kind === 'network'
+                        ? `${processor.schedulerName} · non-preemptive FP`
+                        : `${processor.schedulerName} · ${
+                            processor.policy === 'edf'
+                              ? 'EDF'
+                              : 'Fixed Priority'
+                          }${
+                            processor.systemTimer
+                              ? ` · System timer ${processor.systemTimer.type}`
+                              : ''
+                          }`;
+                  const processorTitle = processor.systemTimer
+                    ? `${processor.name} · System_Timer ${processor.systemTimer.type}: Worst_Overhead ${formatTime(processor.systemTimer.worstOverhead)}, Period ${formatTime(processor.systemTimer.period)} (ticker overhead is not simulated)`
+                    : processor.kind === 'network'
+                      ? `${processor.name} · Fixed_Priority_Network (non-preemptive FP packet servers)`
+                      : processor.name;
                   return (
-                    <div className="timeline-processor-group" key={processor.id}>
-                      <div className="timeline-row timeline-processor-row">
+                    <div
+                      className="timeline-processor-group"
+                      key={processor.id}
+                      data-processor-kind={processor.kind ?? 'processor'}
+                    >
+                      <div
+                        className="timeline-row timeline-processor-row"
+                        title={processorTitle}
+                      >
                         <div className="timeline-label-cell timeline-processor-label">
                           <button
                             type="button"
@@ -970,19 +1016,14 @@ export function TimelineEditor({
                             />
                           </button>
                           <span className="timeline-label-icon">
-                            <Icon name="cpu" size={13} />
+                            <Icon
+                              name={processor.kind === 'network' ? 'diagram' : 'cpu'}
+                              size={13}
+                            />
                           </span>
                           <span className="timeline-label-text">
                             <strong>{processor.name}</strong>
-                            <small>
-                              {processor.name === 'Processor'
-                                ? systemName
-                                : `${processor.schedulerName} · ${
-                                    processor.policy === 'edf'
-                                      ? 'EDF'
-                                      : 'Fixed Priority'
-                                  }`}
-                            </small>
+                            <small>{processorSubtitle}</small>
                           </span>
                         </div>
                         <div className="timeline-track" style={{ width: timeWidth }}>
@@ -1045,7 +1086,12 @@ export function TimelineEditor({
                   data-testid={`timeline-legend-chain-${transaction.index}`}
                   title={`Handlers: ${transaction.handlers
                     .map((handler) => handler.type)
-                    .join(' → ')}`}
+                    .join(' → ')}${
+                    transaction.maxJitter !== undefined &&
+                    transaction.maxJitter > 0
+                      ? ` · Max_Jitter ${formatTime(transaction.maxJitter)}`
+                      : ''
+                  }`}
                 >
                   <span
                     className="timeline-color-dot"
@@ -1056,6 +1102,10 @@ export function TimelineEditor({
                     {transaction.handlers
                       .map((handler) => handler.type)
                       .join(' → ')}
+                    {transaction.maxJitter !== undefined &&
+                    transaction.maxJitter > 0
+                      ? ` · J ${formatTime(transaction.maxJitter)}`
+                      : ''}
                   </small>
                 </span>
               ))}
@@ -1220,19 +1270,29 @@ export function TimelineEditor({
                               index,
                               list.length,
                             )}
+                            data-processor-kind={processorStats.kind ?? 'processor'}
                           >
                             <span className="timeline-stats-col-name timeline-stats-name-cell">
                               <span className="timeline-label-icon">
-                                <Icon name="cpu" size={13} />
+                                <Icon
+                                  name={
+                                    processorStats.kind === 'network'
+                                      ? 'diagram'
+                                      : 'cpu'
+                                  }
+                                  size={13}
+                                />
                               </span>
                               <span className="timeline-stats-task-name">
                                 <strong>{processorStats.name}</strong>
                                 <small>
                                   {processorStats.name === 'Processor'
                                     ? systemName
-                                    : processorStats.policy === 'edf'
-                                      ? 'EDF'
-                                      : 'Fixed Priority'}
+                                    : processorStats.kind === 'network'
+                                      ? 'Fixed_Priority_Network · non-preemptive FP'
+                                      : processorStats.policy === 'edf'
+                                        ? 'EDF'
+                                        : 'Fixed Priority'}
                                 </small>
                               </span>
                             </span>
@@ -1325,7 +1385,12 @@ export function TimelineEditor({
                           const handlerCountLabel = `${transaction.handlerCount} handler${
                             transaction.handlerCount === 1 ? '' : 's'
                           }`;
-                          const chainLabel = `${taskCountLabel} · ${handlerCountLabel} · end-to-end`;
+                          const jitterLabel =
+                            transaction.maxJitter !== undefined &&
+                            transaction.maxJitter > 0
+                              ? ` · J ${formatTime(transaction.maxJitter)}`
+                              : '';
+                          const chainLabel = `${taskCountLabel} · ${handlerCountLabel} · end-to-end${jitterLabel}`;
                           return (
                             <div className="timeline-stats-tree-item" key={transaction.id}>
                               <button
@@ -1410,6 +1475,12 @@ export function TimelineEditor({
                                       Handlers:{' '}
                                       {transaction.handlerTypes.join(' → ')} ·
                                       Tasks: {transaction.taskNames.join(', ')}
+                                      {transaction.maxJitter !== undefined &&
+                                      transaction.maxJitter > 0
+                                        ? ` · Max_Jitter ${formatTime(
+                                            transaction.maxJitter,
+                                          )} (worst-case late release)`
+                                        : ''}
                                     </p>
                                   )}
                                   {renderJobStatsTable(

@@ -29,6 +29,7 @@ function sameName(a: string, b: string): boolean {
 function isEmptyVisual(model: VisualModel): boolean {
   return (
     model.processors.length === 0 &&
+    model.networks.length === 0 &&
     model.schedulers.length === 0 &&
     model.servers.length === 0 &&
     model.sharedResources.length === 0 &&
@@ -60,11 +61,13 @@ function mapServerPolicy(
 
 /**
  * Builds the general Timeline simulation projection from a VisualModel.
- * Stage 1 supports one primary scheduler per processor, multiple processors,
- * Periodic/Sporadic events (no jitter), one Activity handler per transaction,
+ * Supports one primary scheduler per processor plus Fixed_Priority_Network
+ * resources (projected as schedulable resource lanes with non-preemptive
+ * fixed-priority servers), multiple processors, Periodic/Sporadic events
+ * (including deterministic worst-case Max_Jitter), transaction handler graphs,
  * Simple or atomic Enclosing operations, Fixed Priority / Non-preemptible FP /
- * EDF servers, phases, processor speed factors and Immediate Ceiling, Priority
- * Inheritance and SRP resources at operation level.
+ * EDF servers, phases, processor speed factors, System_Timer metadata and
+ * Immediate Ceiling, Priority Inheritance and SRP resources at operation level.
  */
 export function projectTimelineModel(
   input: VisualModel,
@@ -92,6 +95,7 @@ export function projectTimelineModel(
 
   const processors: TimelineProcessorSpec[] = [];
   const processorBySchedulerName = new Map<string, TimelineProcessorSpec>();
+  const processorByNetworkName = new Map<string, TimelineProcessorSpec>();
   for (const processor of model.processors) {
     if (
       processor.type &&
@@ -135,6 +139,19 @@ export function projectTimelineModel(
     }
     const policy: TimelinePolicy =
       scheduler?.policy === 'edf' ? 'edf' : 'fixed_priority';
+    const systemTimer = processor.systemTimer
+      ? {
+          type: processor.systemTimer.type || 'Ticker',
+          worstOverhead: (() => {
+            const value = numeric(processor.systemTimer.worstOverhead);
+            return Number.isFinite(value) && value >= 0 ? value : 0;
+          })(),
+          period: (() => {
+            const value = numeric(processor.systemTimer.period);
+            return Number.isFinite(value) && value > 0 ? value : 0;
+          })(),
+        }
+      : undefined;
     const spec: TimelineProcessorSpec = {
       id: processor.id,
       name: processor.name,
@@ -142,12 +159,41 @@ export function projectTimelineModel(
       schedulerName: scheduler?.name ?? '',
       policy,
       speedFactor: Number.isFinite(speed) && speed > 0 ? speed : 1,
+      kind: 'processor',
+      ...(systemTimer ? { systemTimer } : {}),
     };
     processors.push(spec);
     if (scheduler) processorBySchedulerName.set(scheduler.name.trim().toLowerCase(), spec);
   }
 
-  if (processors.length === 0) {
+  for (const network of model.networks) {
+    const numberOr = (value: string, fallback: number) => {
+      const parsed = numeric(value);
+      return Number.isFinite(parsed) ? parsed : fallback;
+    };
+    const spec: TimelineProcessorSpec = {
+      id: network.id,
+      name: network.name,
+      schedulerId: network.id,
+      schedulerName: 'Fixed_Priority_Network',
+      policy: 'fixed_priority',
+      speedFactor: 1,
+      kind: 'network',
+      network: {
+        maxPriority: numberOr(network.maxPriority, 512),
+        minPriority: numberOr(network.minPriority, 1),
+        packetWorstOverhead: numberOr(network.packetWorstOverhead, 0),
+        packetAvgOverhead: numberOr(network.packetAvgOverhead, 0),
+        packetBestOverhead: numberOr(network.packetBestOverhead, 0),
+        maxPacketTransmissionTime: numberOr(network.maxPacketTransmissionTime, 1),
+        minPacketTransmissionTime: numberOr(network.minPacketTransmissionTime, 1),
+      },
+    };
+    processors.push(spec);
+    processorByNetworkName.set(network.name.trim().toLowerCase(), spec);
+  }
+
+  if (model.processors.length === 0) {
     reasons.push('Timeline requires at least one processor.');
   }
   for (const scheduler of model.schedulers) {
@@ -204,6 +250,7 @@ export function projectTimelineModel(
     let periodText = '';
     let periodValue = Number.NaN;
     let phase = 0;
+    let maxJitter = 0;
     if (external) {
       if (external.type === 'Periodic') {
         eventKind = 'periodic';
@@ -222,10 +269,13 @@ export function projectTimelineModel(
         }
         const jitterText = external.maxJitter.trim();
         const jitter = jitterText === '' ? 0 : numeric(jitterText);
-        if (!Number.isFinite(jitter) || Math.abs(jitter) > 1e-12) {
+        if (!Number.isFinite(jitter) || jitter < 0) {
           reasons.push(
-            `Transaction "${txLabel}" release jitter is not simulated yet; set Max jitter to 0.`,
+            `Transaction "${txLabel}" Max_Jitter must be a non-negative number.`,
           );
+          maxJitter = 0;
+        } else {
+          maxJitter = jitter;
         }
       } else if (external.type === 'Sporadic') {
         eventKind = 'sporadic';
@@ -235,6 +285,16 @@ export function projectTimelineModel(
           reasons.push(
             `Transaction "${txLabel}" sporadic Min_Interarrival must be a positive number.`,
           );
+        }
+        const jitterText = external.maxJitter.trim();
+        const jitter = jitterText === '' ? 0 : numeric(jitterText);
+        if (!Number.isFinite(jitter) || jitter < 0) {
+          reasons.push(
+            `Transaction "${txLabel}" Max_Jitter must be a non-negative number.`,
+          );
+          maxJitter = 0;
+        } else {
+          maxJitter = jitter;
         }
         // Deterministic simulation releases sporadic jobs at the minimum
         // interarrival time (worst-case arrival pattern).
@@ -596,6 +656,7 @@ export function projectTimelineModel(
 
       const server = model.servers.find((item) => sameName(item.name, serverName));
       const serverPolicy = mapServerPolicy(server, reasons, txLabel);
+      let effectiveServerPolicy = serverPolicy;
       let processorSpec: TimelineProcessorSpec | undefined;
       if (!server) {
         reasons.push(
@@ -605,15 +666,38 @@ export function projectTimelineModel(
         const scheduler = model.schedulers.find((item) =>
           sameName(item.name, server.scheduler),
         );
+        const network = model.networks.find((item) =>
+          sameName(item.name, server.scheduler),
+        );
         processorSpec = scheduler
           ? processorBySchedulerName.get(scheduler.name.trim().toLowerCase())
-          : undefined;
-        if (!scheduler || !processorSpec) {
+          : network
+            ? processorByNetworkName.get(network.name.trim().toLowerCase())
+            : undefined;
+        if (network) {
+          if (serverPolicy === 'edf') {
+            reasons.push(
+              `Transaction "${txLabel}" server "${server.name}" is attached to Fixed_Priority_Network "${network.name}"; EDF network servers are not simulated yet.`,
+            );
+          } else if (
+            serverPolicy === 'fixed_priority' ||
+            serverPolicy === 'non_preemptive_fp'
+          ) {
+            // Network servers always execute as non-preemptive fixed-priority
+            // jobs on the network resource lane.
+            effectiveServerPolicy = 'non_preemptive_fp';
+          }
+        }
+        if (!scheduler && !network) {
           reasons.push(
-            `Transaction "${txLabel}" server "${server.name}" must be attached to a processor's primary scheduler.`,
+            `Transaction "${txLabel}" server "${server.name}" must be attached to a processor's primary scheduler or a Fixed_Priority_Network resource.`,
+          );
+        } else if (!processorSpec) {
+          reasons.push(
+            `Transaction "${txLabel}" server "${server.name}" must be attached to a processor's primary scheduler or a Fixed_Priority_Network resource.`,
           );
         }
-        if (processorSpec && serverPolicy) {
+        if (processorSpec && serverPolicy && !network) {
           if (processorSpec.policy === 'edf' && serverPolicy !== 'edf') {
             reasons.push(
               `Transaction "${txLabel}" server "${server.name}" must use an EDF server under an EDF scheduler.`,
@@ -648,7 +732,7 @@ export function projectTimelineModel(
         : taskDeadlineText || periodText;
 
       const effectivePolicy = processorSpec?.policy ??
-        (serverPolicy === 'edf' ? 'edf' : 'fixed_priority');
+        (effectiveServerPolicy === 'edf' ? 'edf' : 'fixed_priority');
       const activityCount = activityDrafts.length;
       let taskId = tx.id;
       let taskName = tx.name;
@@ -677,7 +761,7 @@ export function projectTimelineModel(
         processorName: processorSpec?.name ?? '',
         schedulerName: processorSpec?.schedulerName ?? '',
         policy: effectivePolicy,
-        serverPolicy: serverPolicy ??
+        serverPolicy: effectiveServerPolicy ??
           (effectivePolicy === 'edf' ? 'edf' : 'fixed_priority'),
         serverId: server?.id ?? '',
         serverName: server?.name ?? serverName,
@@ -687,6 +771,7 @@ export function projectTimelineModel(
         eventName: external?.name ?? '',
         period: periodText,
         phase,
+        maxJitter,
         deadline: taskDeadlineText,
         wcet: wcetText,
         priority: server?.priority ?? '',
@@ -703,6 +788,7 @@ export function projectTimelineModel(
       eventName: external?.name ?? '',
       period: periodText,
       phase,
+      maxJitter,
       deadline: deadlineText,
       deadlineEvent: deadlineEvent?.name ?? '',
       handlers: handlerSpecs,

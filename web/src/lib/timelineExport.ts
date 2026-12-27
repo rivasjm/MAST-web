@@ -259,11 +259,25 @@ export function renderTimelineExport({
         }${handlerType} · `
       : '';
     const deadlineLabel = task.deadline.trim() || '—';
+    const processorSuffix =
+      result.processors.length > 1
+        ? ` @ ${task.processorName}${
+            result.processors.find(
+              (processor) => processor.id === task.processorId,
+            )?.kind === 'network'
+              ? ' (network)'
+              : ''
+          }`
+        : '';
+    const jitterSuffix =
+      task.maxJitter !== undefined && task.maxJitter > 0
+        ? ` J=${formatTime(task.maxJitter)}`
+        : '';
     const extra = `${chainPrefix}${
       task.policy === 'edf'
         ? `C=${task.wcet} ${periodLabel}=${task.period} D=${deadlineLabel} S=${task.schedulingDeadline}`
         : `C=${task.wcet} ${periodLabel}=${task.period} D=${deadlineLabel} P=${task.priority}`
-    }`;
+    }${jitterSuffix}${processorSuffix}`;
     drawRowLabel(y, ROW_H, task.name, task.color, extra);
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(LABEL_W, y + 4, TIME_W, ROW_H - 8);
@@ -298,9 +312,11 @@ export function renderTimelineExport({
         ROW_H,
         processor.name,
         undefined,
-        `${processor.schedulerName} · ${
-          processor.policy === 'edf' ? 'EDF' : 'Fixed Priority'
-        }`,
+        processor.kind === 'network'
+          ? `${processor.schedulerName} · non-preemptive FP`
+          : `${processor.schedulerName} · ${
+              processor.policy === 'edf' ? 'EDF' : 'Fixed Priority'
+            }${processor.systemTimer ? ` · Timer ${processor.systemTimer.type}` : ''}`,
       );
       ctx.fillStyle = '#f8fafc';
       ctx.fillRect(LABEL_W, y + 4, TIME_W, ROW_H - 8);
@@ -349,8 +365,17 @@ export function renderTimelineExport({
         .map(
           (tx) =>
             `${tx.name}: ${tx.handlers
-              .map((handler) => handler.type)
-              .join(' → ')}`,
+              .map(
+                (handler) =>
+                  `${handler.type}${
+                    handler.operationName ? `(${handler.operationName})` : ''
+                  }`,
+              )
+              .join(' → ')}${
+            tx.maxJitter !== undefined && tx.maxJitter > 0
+              ? ` · J=${formatTime(tx.maxJitter)}`
+              : ''
+          }`,
         )
         .join('   ·   ')
     : '';

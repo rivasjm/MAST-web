@@ -629,8 +629,27 @@ describe('general timeline model and simulator', () => {
         },
       ],
     });
-    expect(projectTimelineModel(jitter).reasons.join(' ')).toContain(
-      'jitter',
+    const jitterProjection = projectTimelineModel(jitter);
+    expect(jitterProjection.eligible).toBe(true);
+    expect(jitterProjection.reasons).toEqual([]);
+    expect(jitterProjection.transactions?.[0].maxJitter).toBe(1);
+    expect(jitterProjection.tasks[0].maxJitter).toBe(1);
+
+    const negativeJitter = buildGeneralModel({
+      processors: [{ name: 'cpu' }],
+      tasks: [
+        {
+          name: 'negative_jitter',
+          processor: 'cpu',
+          wcet: '1',
+          period: '5',
+          deadline: '5',
+          jitter: '-1',
+        },
+      ],
+    });
+    expect(projectTimelineModel(negativeJitter).reasons.join(' ')).toContain(
+      'Max_Jitter',
     );
 
     const composite = buildGeneralModel({
@@ -1379,6 +1398,267 @@ describe('general timeline model and simulator', () => {
       sliceCount: 3,
       missed: false,
     });
+  });
+
+  it('projects the bundled linear_transactions_only network example with RED_1 and system-timer metadata', () => {
+    const text = readFileSync(
+      path.resolve(
+        process.cwd(),
+        '..',
+        'third_party',
+        'mast',
+        'examples',
+        'linear_transactions_only.txt',
+      ),
+      'utf8',
+    );
+    const parsed = parseMastToVisual(text);
+    expect(parsed.parsed).toBe(true);
+    expect(parsed.unsupported).toEqual([]);
+    const projection = projectTimelineModel(parsed.model);
+    expect(projection.eligible).toBe(true);
+    expect(projection.reasons).toEqual([]);
+    expect(projection.processors.map((processor) => processor.name)).toEqual([
+      'CPU_1',
+      'CPU_2',
+      'RED_1',
+    ]);
+    expect(projection.processors[0]).toMatchObject({
+      kind: 'processor',
+      systemTimer: { type: 'Ticker', worstOverhead: 200, period: 2000 },
+    });
+    expect(projection.processors[2]).toMatchObject({
+      kind: 'network',
+      schedulerName: 'Fixed_Priority_Network',
+      policy: 'fixed_priority',
+      network: {
+        maxPriority: 512,
+        minPriority: 1,
+        packetWorstOverhead: 20,
+        packetAvgOverhead: 15,
+        packetBestOverhead: 10,
+        maxPacketTransmissionTime: 200,
+        minPacketTransmissionTime: 200,
+      },
+    });
+    expect(projection.tasks.map((task) => task.name)).toEqual([
+      'Trans_1.Proc_11',
+      'Trans_1.Comunic_11',
+      'Trans_1.Proc_12',
+      'Trans_2.Proc_21',
+      'Trans_2.Comunic_21',
+      'Trans_2.Proc_22',
+      'Trans_2.Comunic_22',
+      'Trans_2.Proc_22#2',
+    ]);
+    expect(projection.tasks.map((task) => task.processorName)).toEqual([
+      'CPU_1',
+      'RED_1',
+      'CPU_2',
+      'CPU_1',
+      'RED_1',
+      'CPU_2',
+      'RED_1',
+      'CPU_2',
+    ]);
+    expect(
+      projection.tasks
+        .filter((task) => task.processorName === 'RED_1')
+        .map((task) => task.serverPolicy),
+    ).toEqual([
+      'non_preemptive_fp',
+      'non_preemptive_fp',
+      'non_preemptive_fp',
+    ]);
+    expect(projection.tasks.slice(0, 3).map((task) => task.maxJitter)).toEqual([
+      50, 50, 50,
+    ]);
+    expect(projection.transactions?.[0]).toMatchObject({
+      name: 'Trans_1',
+      maxJitter: 50,
+      deadline: '10000',
+    });
+    expect(projection.transactions?.[1]).toMatchObject({
+      name: 'Trans_2',
+      maxJitter: 0,
+      deadline: '40000',
+    });
+  });
+
+  it('simulates linear_transactions_only deterministically across CPUs and the non-preemptive network with jitter', () => {
+    const text = readFileSync(
+      path.resolve(
+        process.cwd(),
+        '..',
+        'third_party',
+        'mast',
+        'examples',
+        'linear_transactions_only.txt',
+      ),
+      'utf8',
+    );
+    const projection = projectTimelineModel(parseMastToVisual(text).model);
+    const result = simulateTimelineSystem(projection, 3000);
+    expect(flatSlices(result)).toEqual([
+      ['Trans_2.Proc_21', 0, 250],
+      ['Trans_1.Proc_11', 250, 500],
+      ['Trans_2.Comunic_21', 250, 1000],
+      ['Trans_2.Proc_22', 1000, 1500],
+      ['Trans_1.Comunic_11', 1000, 1700],
+      ['Trans_2.Comunic_22', 1700, 1950],
+      ['Trans_1.Proc_12', 1700, 1950],
+      ['Trans_2.Proc_22#2', 1950, 2450],
+      ['Trans_1.Proc_12', 2450, 2700],
+    ]);
+
+    const taskByName = new Map(
+      result.tasks.map((task) => [task.name, task]),
+    );
+    const jobFor = (name: string) => {
+      const task = taskByName.get(name);
+      expect(task, name).toBeTruthy();
+      return result.jobs.find((job) => job.taskIndex === task!.index)!;
+    };
+    // Jitter convention: worst-case late release (50) with deadline anchored
+    // to the nominal activation (0 + 10000).
+    expect(jobFor('Trans_1.Proc_11')).toMatchObject({
+      release: 50,
+      deadline: 10000,
+      finish: 500,
+      missed: false,
+      handlerType: 'Activity',
+    });
+    expect(taskByName.get('Trans_1.Proc_11')?.maxJitter).toBe(50);
+    expect(jobFor('Trans_1.Comunic_11')).toMatchObject({
+      release: 500,
+      finish: 1700,
+      processorIndex: 2,
+      handlerType: 'Activity',
+    });
+    expect(jobFor('Trans_2.Comunic_21')).toMatchObject({
+      release: 250,
+      finish: 1000,
+      processorIndex: 2,
+    });
+    expect(jobFor('Trans_2.Proc_22#2')).toMatchObject({
+      release: 1950,
+      finish: 2450,
+      processorIndex: 1,
+    });
+
+    // Non-preemptive network jobs are never split across slices.
+    const networkTaskIndexes = new Set(
+      result.tasks
+        .filter((task) => task.processorName === 'RED_1')
+        .map((task) => task.index),
+    );
+    const networkJobs = result.jobs.filter((job) =>
+      networkTaskIndexes.has(job.taskIndex),
+    );
+    expect(networkJobs).toHaveLength(3);
+    for (const job of networkJobs) {
+      expect(job.slices).toHaveLength(1);
+      expect(job.slices[0].end - job.slices[0].start).toBe( job.taskName.includes('Comunic_11') ? 700 : job.taskName.includes('Comunic_21') ? 750 : 250);
+    }
+
+    // End-to-end transaction jobs aggregate both chains across CPUs and RED_1.
+    expect(result.transactions?.map((tx) => tx.name)).toEqual([
+      'Trans_1',
+      'Trans_2',
+    ]);
+    const trans1Jobs = result.transactionJobs?.filter(
+      (job) => job.transactionName === 'Trans_1',
+    );
+    const trans2Jobs = result.transactionJobs?.filter(
+      (job) => job.transactionName === 'Trans_2',
+    );
+    expect(trans1Jobs).toHaveLength(1);
+    expect(trans2Jobs).toHaveLength(1);
+    expect(trans1Jobs?.[0]).toMatchObject({
+      release: 50,
+      deadline: 10000,
+      finish: 2700,
+      missed: false,
+    });
+    expect(trans2Jobs?.[0]).toMatchObject({
+      release: 0,
+      deadline: 40000,
+      finish: 2450,
+      missed: false,
+    });
+    expect(trans1Jobs?.[0].handlerJobIds).toHaveLength(3);
+    expect(trans2Jobs?.[0].handlerJobIds).toHaveLength(5);
+
+    const stats = computeTimelineStats(result);
+    expect(stats.processors.map((processor) => [processor.name, processor.kind])).toEqual([
+      ['CPU_1', 'processor'],
+      ['CPU_2', 'processor'],
+      ['RED_1', 'network'],
+    ]);
+    const networkStats = stats.processors.find(
+      (processor) => processor.name === 'RED_1',
+    )!;
+    expect(networkStats).toMatchObject({
+      kind: 'network',
+      busy: 1700,
+      idle: 1300,
+      slices: 3,
+      jobs: 3,
+      completed: 3,
+      missed: 0,
+      unfinished: 0,
+      worstResponse: 1200,
+    });
+    expect(networkStats.busyPercent).toBeCloseTo((1700 / 3000) * 100, 5);
+    expect(stats.transactions.map((tx) => tx.name)).toEqual([
+      'Trans_1',
+      'Trans_2',
+    ]);
+    expect(stats.transactions[0]).toMatchObject({
+      name: 'Trans_1',
+      handlerCount: 3,
+      handlerTypes: ['Activity', 'Activity', 'Activity'],
+      maxJitter: 50,
+      jobs: 1,
+      completed: 1,
+      missed: 0,
+      worstResponse: 2650,
+    });
+    expect(stats.transactions[0].taskNames).toEqual([
+      'Trans_1.Proc_11',
+      'Trans_1.Comunic_11',
+      'Trans_1.Proc_12',
+    ]);
+    expect(stats.transactions[1]).toMatchObject({
+      name: 'Trans_2',
+      handlerCount: 5,
+      maxJitter: 0,
+      jobs: 1,
+      completed: 1,
+      missed: 0,
+      worstResponse: 2450,
+    });
+    expect(stats.transactions[1].jobStats[0]).toMatchObject({
+      release: 0,
+      deadline: 40000,
+      start: 0,
+      finish: 2450,
+      response: 2450,
+      execution: 2250,
+      sliceCount: 5,
+      missed: false,
+    });
+    expect(stats.transactions[0].jobStats[0]).toMatchObject({
+      release: 50,
+      deadline: 10000,
+      start: 250,
+      finish: 2700,
+      response: 2650,
+      execution: 1450,
+      sliceCount: 4,
+      missed: false,
+    });
+    expect(stats.tasks).toHaveLength(8);
   });
 
   it('simulates the bundled three-processor fork/join and fork/merge examples', () => {

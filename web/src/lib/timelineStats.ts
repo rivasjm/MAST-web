@@ -44,6 +44,7 @@ export interface TimelineTransactionStats extends TimelineAggregateStats {
   taskNames: string[];
   handlerCount: number;
   handlerTypes: string[];
+  maxJitter?: number;
   /**
    * End-to-end transaction jobs released by the external event. Their
    * execution/start/slice totals aggregate every handler job in the chain.
@@ -68,6 +69,7 @@ export interface TimelineProcessorStats {
   id: string;
   name: string;
   policy: 'fixed_priority' | 'edf';
+  kind?: 'processor' | 'network';
   busy: number;
   idle: number;
   busyPercent: number;
@@ -258,6 +260,7 @@ function aggregateTransactionJobs(
     taskNames: [...txMeta.taskNames],
     handlerCount: txMeta.handlers.length,
     handlerTypes: txMeta.handlers.map((handler) => handler.type),
+    maxJitter: txMeta.maxJitter,
     jobStats,
     jobs: jobStats.length,
     completed,
@@ -387,6 +390,7 @@ export function computeTimelineStats(result: TimelineResult): TimelineStats {
       id: processor.id,
       name: processor.name,
       policy: processor.policy,
+      ...(processor.kind ? { kind: processor.kind } : {}),
       busy,
       idle: Math.max(0, result.horizon - busy),
       busyPercent: (busy / horizon) * 100,

@@ -40,6 +40,22 @@ export interface TimelineHandlerSpec {
   requestPolicy?: string;
 }
 
+export interface TimelineSystemTimerSpec {
+  type: string;
+  worstOverhead: number;
+  period: number;
+}
+
+export interface TimelineNetworkSpec {
+  maxPriority: number;
+  minPriority: number;
+  packetWorstOverhead: number;
+  packetAvgOverhead: number;
+  packetBestOverhead: number;
+  maxPacketTransmissionTime: number;
+  minPacketTransmissionTime: number;
+}
+
 export interface TimelineTransactionSpec {
   id: string;
   name: string;
@@ -47,6 +63,8 @@ export interface TimelineTransactionSpec {
   eventName: string;
   period: string;
   phase: number;
+  /** Maximum release jitter (Max_Jitter); 0 when absent. */
+  maxJitter?: number;
   /** Final (end-to-end) deadline relative to the external event, or '' if none. */
   deadline: string;
   deadlineEvent?: string;
@@ -67,6 +85,7 @@ export interface TimelineTransactionMeta {
   eventName: string;
   period: string;
   phase: number;
+  maxJitter?: number;
   deadline: string;
   deadlineEvent?: string;
   taskIndexes: number[];
@@ -88,6 +107,11 @@ export interface TimelineProcessorSpec {
   schedulerName: string;
   policy: TimelinePolicy;
   speedFactor: number;
+  /** 'network' marks a Fixed_Priority_Network scheduled as a resource lane. */
+  kind?: 'processor' | 'network';
+  /** Metadata only; System_Timer overhead is not simulated yet. */
+  systemTimer?: TimelineSystemTimerSpec;
+  network?: TimelineNetworkSpec;
 }
 
 export interface TimelineTaskSpec {
@@ -106,6 +130,7 @@ export interface TimelineTaskSpec {
   eventName: string;
   period: string;
   phase: number;
+  maxJitter?: number;
   deadline: string;
   wcet: string;
   priority: string;
@@ -142,6 +167,7 @@ export interface TimelineTaskMeta {
   serverPolicy: TimelineServerPolicy;
   eventKind: TimelineEventKind;
   phase: number;
+  maxJitter?: number;
   transactionId?: string;
   transactionName?: string;
   handlerId?: string;
@@ -160,6 +186,9 @@ export interface TimelineProcessorMeta {
   schedulerName: string;
   policy: TimelinePolicy;
   speedFactor: number;
+  kind?: 'processor' | 'network';
+  systemTimer?: TimelineSystemTimerSpec;
+  network?: TimelineNetworkSpec;
   taskIndexes: number[];
 }
 
@@ -555,6 +584,7 @@ function taskMetaFromSystem(
       serverPolicy: task.serverPolicy,
       eventKind: task.eventKind,
       phase: task.phase,
+      maxJitter: task.maxJitter ?? info?.tx.maxJitter,
       transactionId: info?.tx.id ?? task.id,
       transactionName: info?.tx.name ?? task.name,
       handlerId: info?.handler.id ?? `${task.id}:handler`,
@@ -592,6 +622,8 @@ interface SimTransactionJob extends TimelineTransactionJob {
   eventTimes: Map<string, number>;
   barrierCounts: Map<string, Map<string, number>>;
   completed: boolean;
+  /** Nominal activation time (before Max_Jitter release delay). */
+  nominalRelease: number;
 }
 
 interface EventQueueEntry {
@@ -601,6 +633,7 @@ interface EventQueueEntry {
   txIndex?: number;
   txJobId?: string;
   eventName?: string;
+  nominalTime?: number;
 }
 
 class EventQueue {
@@ -715,6 +748,11 @@ export function simulateTimelineSystem(
         Number.isFinite(processor.speedFactor) && processor.speedFactor > 0
           ? processor.speedFactor
           : 1,
+      ...(processor.kind ? { kind: processor.kind } : {}),
+      ...(processor.systemTimer
+        ? { systemTimer: { ...processor.systemTimer } }
+        : {}),
+      ...(processor.network ? { network: { ...processor.network } } : {}),
       taskIndexes: tasks
         .filter((task) => task.processorId === processor.id)
         .map((task) => task.index),
@@ -789,6 +827,7 @@ export function simulateTimelineSystem(
       eventName: tx.eventName,
       period: tx.period,
       phase: tx.phase,
+      maxJitter: tx.maxJitter,
       deadline: tx.deadline,
       deadlineEvent: tx.deadlineEvent,
       taskIndexes,
@@ -885,13 +924,22 @@ export function simulateTimelineSystem(
   let queueOrder = 0;
   const queue = new EventQueue();
 
-  const scheduleExternal = (txIndex: number, time: number) => {
-    if (time >= horizon - 1e-9) return;
+  const scheduleExternal = (txIndex: number, nominalTime: number) => {
+    const spec = txSpecs[txIndex];
+    const jitterValue = spec?.maxJitter ?? 0;
+    const jitter =
+      Number.isFinite(jitterValue) && jitterValue > 0 ? jitterValue : 0;
+    // Deterministic worst-case late release convention: each activation is
+    // released at nominalTime + Max_Jitter while its deadline stays anchored
+    // to nominalTime (so jitter consumes deadline slack).
+    const releaseTime = nominalTime + jitter;
+    if (releaseTime >= horizon - 1e-9) return;
     queue.push({
       kind: 'external',
-      time,
+      time: releaseTime,
       order: queueOrder++,
       txIndex,
+      nominalTime,
     });
   };
   const scheduleInternal = (
@@ -1179,7 +1227,7 @@ export function simulateTimelineSystem(
     const relativeDeadline = toNumber(task.deadline);
     const deadline =
       Number.isFinite(relativeDeadline) && relativeDeadline > 0
-        ? txJob.release + relativeDeadline
+        ? txJob.nominalRelease + relativeDeadline
         : txJob.deadline;
     const relativeScheduling = toNumber(task.schedulingDeadline);
     const period = toNumber(task.period);
@@ -1358,7 +1406,11 @@ export function simulateTimelineSystem(
     checkTransactionComplete(txJob, time);
   }
 
-  function handleExternalRelease(txIndex: number, time: number): void {
+  function handleExternalRelease(
+    txIndex: number,
+    time: number,
+    nominalTime = time,
+  ): void {
     const spec = txSpecs[txIndex];
     if (!spec) return;
     if (allJobs.length + txJobs.length >= MAX_TIMELINE_EVENTS) {
@@ -1368,7 +1420,7 @@ export function simulateTimelineSystem(
     const relativeDeadline = toNumber(spec.deadline);
     const deadline =
       Number.isFinite(relativeDeadline) && relativeDeadline > 0
-        ? time + relativeDeadline
+        ? nominalTime + relativeDeadline
         : Number.POSITIVE_INFINITY;
     const txJob: SimTransactionJob = {
       id: `txjob-${txJobSeq}`,
@@ -1386,6 +1438,7 @@ export function simulateTimelineSystem(
       eventTimes: new Map(),
       barrierCounts: new Map(),
       completed: false,
+      nominalRelease: nominalTime,
     };
     txJobSeq += 1;
     txJobs.push(txJob);
@@ -1394,7 +1447,7 @@ export function simulateTimelineSystem(
     checkTransactionComplete(txJob, time);
     const period = toNumber(spec.period);
     if (period > 0) {
-      scheduleExternal(txIndex, time + period);
+      scheduleExternal(txIndex, nominalTime + period);
     }
   }
 
@@ -1406,7 +1459,11 @@ export function simulateTimelineSystem(
       if (item.kind === 'external') {
         if (item.time >= horizon - 1e-9) continue;
         if (truncated) break;
-        handleExternalRelease(item.txIndex!, item.time);
+        handleExternalRelease(
+          item.txIndex!,
+          item.time,
+          item.nominalTime ?? item.time,
+        );
       } else {
         const txJob = item.txJobId ? txJobById.get(item.txJobId) : undefined;
         if (!txJob || txJob.completed) continue;
