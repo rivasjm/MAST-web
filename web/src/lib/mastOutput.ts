@@ -39,6 +39,8 @@ export interface TimingResult {
   eventName: string;
   numSuspensions?: string;
   worstBlockingTime?: string;
+  worstLocalResponseTime?: string;
+  bestLocalResponseTime?: string;
   worstResponseTimes: ResponseTime[];
   bestResponseTimes: ResponseTime[];
   jitters: ResponseTime[];
@@ -307,6 +309,8 @@ function parseResultList(value: MastValue | undefined): {
         eventName: strField(record, 'Event_Name') ?? '—',
         numSuspensions: strField(record, 'Num_Of_Suspensions'),
         worstBlockingTime: strField(record, 'Worst_Blocking_Time'),
+        worstLocalResponseTime: strField(record, 'Worst_Local_Response_Time'),
+        bestLocalResponseTime: strField(record, 'Best_Local_Response_Time'),
         worstResponseTimes: parseResponseTimes(
           field(record, 'Worst_Global_Response_Times'),
         ),

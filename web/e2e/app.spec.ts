@@ -2577,9 +2577,15 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     const firstTxRow = page.getByTestId('analysis-transaction-row-0');
     await expect(firstTxRow).toContainText('sensor');
     await expect(firstTxRow).toContainText('10.00');
-    await expect(
-      page.getByTestId('analysis-transactions'),
-    ).toContainText('Response / deadline');
+    const transactionsSection = page.getByTestId('analysis-transactions');
+    await expect(transactionsSection).toContainText('WCRT');
+    await expect(transactionsSection).toContainText('Response / deadline');
+    await expect(transactionsSection).toContainText('Status');
+    await expect(firstTxRow.locator('[title="Worst-case response time"]')).toBeVisible();
+    await expect(firstTxRow.locator('[title="End-to-end deadline"]')).toBeVisible();
+    await expect(page.getByTestId('transaction-wcrt-0')).not.toHaveText('—');
+    await expect(page.getByTestId('transaction-deadline-0')).toHaveText('10.00');
+    await expect(page.getByTestId('transaction-status-0')).toHaveText('Schedulable');
     await expect(firstTxRow.locator('.ratio-cell')).toBeVisible();
     const ratioFillBox = await firstTxRow.locator('.ratio-cell .bar-fill').boundingBox();
     expect(ratioFillBox?.width ?? 0).toBeGreaterThan(0);

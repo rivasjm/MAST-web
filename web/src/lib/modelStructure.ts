@@ -10,6 +10,8 @@ import {
   type AssignedParameter,
   type ParsedRun,
   type ResponseTime,
+  type TimingResult,
+  type TransactionResult,
 } from './mastOutput';
 
 export interface ModelEvent {
@@ -22,21 +24,26 @@ export interface ModelEvent {
 
 export interface ModelHandler {
   inputEvent?: string;
+  inputEvents: string[];
   outputEvent?: string;
+  outputEvents: string[];
   operation?: string;
   server?: string;
   type?: string;
+}
+
+export interface ModelDeadline {
+  deadline: string;
+  referencedEvent?: string;
+  internalEventName?: string;
+  requirementType?: string;
 }
 
 export interface ModelTransaction {
   name: string;
   externalEvents: ModelEvent[];
   internalEvents: ModelEvent[];
-  deadlines: Array<{
-    deadline: string;
-    referencedEvent?: string;
-    internalEventName?: string;
-  }>;
+  deadlines: ModelDeadline[];
   handlers: ModelHandler[];
 }
 
@@ -73,15 +80,54 @@ function subBlock(block: string, field: string): string | undefined {
   return extractParenBlock(block, openIndex);
 }
 
+function parenRecords(block: string): string[] {
+  const trimmed = block.trim();
+  if (!trimmed.startsWith('(')) return [];
+  const inner = trimmed.slice(1, -1).trimStart();
+  if (!inner) return [];
+  if (!inner.startsWith('(')) return [trimmed];
+  const records: string[] = [];
+  let index = 1;
+  while (index < trimmed.length) {
+    const openIndex = trimmed.indexOf('(', index);
+    if (openIndex < 0) break;
+    const record = extractParenBlock(trimmed, openIndex);
+    if (!record) break;
+    records.push(record);
+    index = openIndex + record.length;
+  }
+  return records;
+}
+
 function splitRecords(block: string | undefined): string[] {
   if (!block) return [];
-  // Records in MAST lists are parenthesized and start with a "Type =>" field
-  // in events and handlers.
-  const parts = block.split(/(?=\bType\s*=>)/i);
-  const records = parts.slice(1);
+  const records = parenRecords(block);
   if (records.length > 0) return records;
-  // Fall back to splitting by "Name =>" for simplified declarations.
+  // Records in MAST lists are parenthesized and start with a "Type =>" field
+  // in events and handlers. Fall back to naive splitting for simplified
+  // declarations without parentheses.
+  const parts = block.split(/(?=\bType\s*=>)/i);
+  const fallback = parts.slice(1);
+  if (fallback.length > 0) return fallback;
   return block.split(/(?=\bName\s*=>)/i).slice(1);
+}
+
+function parseIdList(block: string, field: string): string[] {
+  const re = new RegExp(`\\b${field}\\s*=>\\s*\\(`, 'i');
+  const match = re.exec(block);
+  if (match) {
+    const openIndex = block.indexOf('(', match.index);
+    const paren = extractParenBlock(block, openIndex);
+    if (paren) {
+      return paren
+        .slice(1, -1)
+        .split(/[,\s]+/)
+        .map(clean)
+        .filter((value): value is string => Boolean(value));
+    }
+  }
+  const single = simpleField(block, field);
+  return single ? [single] : [];
 }
 
 function parseEvents(block: string | undefined): ModelEvent[] {
@@ -100,21 +146,49 @@ function parseEvents(block: string | undefined): ModelEvent[] {
   return events;
 }
 
-function parseDeadlines(block: string | undefined): ModelTransaction['deadlines'] {
+function parseDeadlines(block: string | undefined): ModelDeadline[] {
   if (!block) return [];
-  const deadlines: ModelTransaction['deadlines'] = [];
-  const chunks = block.split(/(?=\bType\s*=>)/i).slice(1);
-  for (const chunk of chunks) {
-    const deadline = simpleField(chunk, 'Deadline');
-    if (!deadline) continue;
-    deadlines.push({
-      deadline,
-      referencedEvent: simpleField(chunk, 'Referenced_Event'),
-      internalEventName: simpleField(chunk, 'Name'),
-    });
+  const deadlines: ModelDeadline[] = [];
+  for (const eventBlock of splitRecords(block)) {
+    const eventName = simpleField(eventBlock, 'Name');
+    const requirementsBlock = subBlock(eventBlock, 'Timing_Requirements');
+    const requirements = requirementsBlock ? parenRecords(requirementsBlock) : [];
+    let foundForEvent = false;
+    for (const requirement of requirements) {
+      const deadline = simpleField(requirement, 'Deadline');
+      if (!deadline) continue;
+      deadlines.push({
+        deadline,
+        referencedEvent: simpleField(requirement, 'Referenced_Event'),
+        internalEventName: eventName,
+        requirementType: simpleField(requirement, 'Type'),
+      });
+      foundForEvent = true;
+    }
+    if (foundForEvent) continue;
+    const directDeadline = simpleField(eventBlock, 'Deadline');
+    if (directDeadline) {
+      deadlines.push({
+        deadline: directDeadline,
+        referencedEvent: simpleField(eventBlock, 'Referenced_Event'),
+        internalEventName: eventName,
+      });
+    }
   }
   if (deadlines.length === 0) {
-    // Simplest form: Deadline => value directly in the block.
+    // Fallback for simplified declarations without per-event records.
+    for (const chunk of block.split(/(?=\bType\s*=>)/i).slice(1)) {
+      const deadline = simpleField(chunk, 'Deadline');
+      if (!deadline) continue;
+      deadlines.push({
+        deadline,
+        referencedEvent: simpleField(chunk, 'Referenced_Event'),
+        internalEventName: simpleField(chunk, 'Name'),
+        requirementType: simpleField(chunk, 'Type'),
+      });
+    }
+  }
+  if (deadlines.length === 0) {
     const deadline = simpleField(block, 'Deadline');
     if (deadline) {
       deadlines.push({
@@ -132,13 +206,30 @@ function parseHandlers(block: string | undefined): ModelHandler[] {
   for (const record of splitRecords(block)) {
     const inputEvent = simpleField(record, 'Input_Event');
     const outputEvent = simpleField(record, 'Output_Event');
+    const inputEvents = [
+      ...(inputEvent ? [inputEvent] : []),
+      ...parseIdList(record, 'Input_Events_List'),
+    ];
+    const outputEvents = [
+      ...(outputEvent ? [outputEvent] : []),
+      ...parseIdList(record, 'Output_Events_List'),
+    ];
     const operation = simpleField(record, 'Activity_Operation');
     const server = simpleField(record, 'Activity_Server');
-    if (!inputEvent && !outputEvent && !operation && !server) continue;
+    if (
+      inputEvents.length === 0 &&
+      outputEvents.length === 0 &&
+      !operation &&
+      !server
+    ) {
+      continue;
+    }
     handlers.push({
       type: simpleField(record, 'Type'),
       inputEvent,
+      inputEvents,
       outputEvent,
+      outputEvents,
       operation,
       server,
     });
@@ -243,8 +334,11 @@ export function resolveOutputEvent(
   assignedServers?: AssignedParameter[],
 ): EventResolution {
   for (const transaction of structure.transactions) {
-    const handler = transaction.handlers.find((item) =>
-      sameIdentifier(item.outputEvent, outputEvent),
+    const handler = transaction.handlers.find(
+      (item) =>
+        item.outputEvents.some((event) =>
+          sameIdentifier(event, outputEvent),
+        ) || sameIdentifier(item.outputEvent, outputEvent),
     );
     if (!handler) continue;
     const operation = handler.operation
@@ -263,20 +357,24 @@ export function resolveOutputEvent(
             sameIdentifier(item.name, serverName),
           )
         : undefined);
+    const inputEventName = handler.inputEvent ?? handler.inputEvents[0];
     const externalEvent =
       transaction.externalEvents.find((item) =>
-        sameIdentifier(item.name, handler.inputEvent),
+        sameIdentifier(item.name, inputEventName),
       ) ?? transaction.externalEvents[0];
     const period = externalEvent?.period ?? externalEvent?.minInterarrival;
+    const eventDeadlines = transaction.deadlines.filter((item) =>
+      sameIdentifier(item.internalEventName, outputEvent),
+    );
     const deadlineEntry =
-      transaction.deadlines.find(
+      eventDeadlines.find(
         (item) =>
-          sameIdentifier(item.internalEventName, outputEvent) &&
-          (!item.referencedEvent ||
-            sameIdentifier(item.referencedEvent, handler.inputEvent)),
+          !item.referencedEvent ||
+          sameIdentifier(item.referencedEvent, inputEventName),
       ) ??
+      eventDeadlines[0] ??
       transaction.deadlines.find((item) =>
-        sameIdentifier(item.referencedEvent, handler.inputEvent),
+        sameIdentifier(item.referencedEvent, inputEventName),
       ) ??
       transaction.deadlines[0];
     const missing: string[] = [];
@@ -440,6 +538,162 @@ export function buildTaskRows(
     }
   }
   return rows;
+}
+
+/**
+ * Returns the transaction's terminal (output) events: events produced by a
+ * handler and not consumed as input by any other handler in the transaction.
+ */
+export function getTransactionOutputEvents(
+  transaction: ModelTransaction,
+): string[] {
+  const produced = new Map<string, string>();
+  const consumed = new Set<string>();
+  for (const handler of transaction.handlers) {
+    const outputs =
+      handler.outputEvents && handler.outputEvents.length > 0
+        ? handler.outputEvents
+        : handler.outputEvent
+          ? [handler.outputEvent]
+          : [];
+    const inputs =
+      handler.inputEvents && handler.inputEvents.length > 0
+        ? handler.inputEvents
+        : handler.inputEvent
+          ? [handler.inputEvent]
+          : [];
+    for (const output of outputs) {
+      const key = output.trim().toLowerCase();
+      if (key && !produced.has(key)) produced.set(key, output);
+    }
+    for (const input of inputs) {
+      const key = input.trim().toLowerCase();
+      if (key) consumed.add(key);
+    }
+  }
+  return Array.from(produced.entries())
+    .filter(([key]) => !consumed.has(key))
+    .map(([, name]) => name);
+}
+
+export interface TransactionOutputResult {
+  outputEvent: string;
+  timing: TimingResult;
+  deadlineEntry: ModelDeadline;
+  deadline: string;
+  referencedEvent?: string;
+  worstResponse: string;
+  worstUnbounded: boolean;
+  responseNumeric?: number;
+  deadlineNumeric?: number;
+}
+
+/**
+ * Resolves the first-level transaction summary from the transaction's single
+ * output event and its end-to-end deadline. Returns undefined unless the
+ * transaction has exactly one terminal output event, that event has a
+ * deadline, and MAST reported a worst global response time for it.
+ */
+export function resolveTransactionOutputResult(
+  tx: TransactionResult,
+  transaction: ModelTransaction | undefined,
+): TransactionOutputResult | undefined {
+  if (!transaction) return undefined;
+  const outputs = getTransactionOutputEvents(transaction);
+  if (outputs.length !== 1) return undefined;
+  const outputEvent = outputs[0];
+  const deadlineEntry = transaction.deadlines.find((item) =>
+    sameIdentifier(item.internalEventName, outputEvent),
+  );
+  if (!deadlineEntry?.deadline) return undefined;
+  const matchingTimings = tx.timingResults.filter((timing) =>
+    sameIdentifier(timing.eventName, outputEvent),
+  );
+  if (matchingTimings.length !== 1) return undefined;
+  const timing = matchingTimings[0];
+  let worstResponse: string | undefined;
+  let worstUnbounded = false;
+  if (deadlineEntry.referencedEvent) {
+    const referenced = timing.worstResponseTimes.find((item) =>
+      sameIdentifier(item.event, deadlineEntry.referencedEvent),
+    );
+    if (!referenced) return undefined;
+    worstResponse = referenced.value;
+    worstUnbounded = isUnbounded(referenced.value);
+  } else {
+    const worst = responseValue(timing.worstResponseTimes);
+    if (worst.worstResponse === undefined) return undefined;
+    worstResponse = worst.worstResponse;
+    worstUnbounded = worst.unbounded;
+  }
+  return {
+    outputEvent,
+    timing,
+    deadlineEntry,
+    deadline: deadlineEntry.deadline,
+    referencedEvent: deadlineEntry.referencedEvent,
+    worstResponse,
+    worstUnbounded,
+    responseNumeric: worstUnbounded
+      ? undefined
+      : (parseNumberValue(worstResponse) ?? undefined),
+    deadlineNumeric: parseNumberValue(deadlineEntry.deadline) ?? undefined,
+  };
+}
+
+function deadlineResponseValue(
+  timing: TimingResult,
+  requirement: ModelDeadline,
+): string | undefined {
+  if (/local/i.test(requirement.requirementType ?? '')) {
+    return timing.worstLocalResponseTime;
+  }
+  if (requirement.referencedEvent) {
+    return timing.worstResponseTimes.find((item) =>
+      sameIdentifier(item.event, requirement.referencedEvent),
+    )?.value;
+  }
+  return responseValue(timing.worstResponseTimes).worstResponse;
+}
+
+function isDeadlineMet(
+  tx: TransactionResult,
+  requirement: ModelDeadline,
+): boolean {
+  const timing = requirement.internalEventName
+    ? tx.timingResults.find((item) =>
+        sameIdentifier(item.eventName, requirement.internalEventName),
+      )
+    : tx.timingResults.find((item) =>
+        item.worstResponseTimes.some(
+          (response) =>
+            requirement.referencedEvent !== undefined &&
+            sameIdentifier(response.event, requirement.referencedEvent),
+        ),
+      );
+  if (!timing) return false;
+  const responseValueText = deadlineResponseValue(timing, requirement);
+  if (responseValueText === undefined || isUnbounded(responseValueText)) {
+    return false;
+  }
+  const response = parseNumberValue(responseValueText);
+  const deadline = parseNumberValue(requirement.deadline);
+  if (response === null || deadline === null) return false;
+  return response <= deadline;
+}
+
+/**
+ * A transaction is schedulable when all of its timing deadlines are met,
+ * independently of whether its terminal output event has a deadline.
+ */
+export function isTransactionSchedulable(
+  tx: TransactionResult,
+  transaction: ModelTransaction | undefined,
+): boolean {
+  if (!transaction || transaction.deadlines.length === 0) return true;
+  return transaction.deadlines.every((requirement) =>
+    isDeadlineMet(tx, requirement),
+  );
 }
 
 /** Small read-only structure summary for text-owned models. */

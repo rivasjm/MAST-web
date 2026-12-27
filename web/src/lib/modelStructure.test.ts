@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildTaskRows,
+  getTransactionOutputEvents,
+  isTransactionSchedulable,
   normalizePreassigned,
   parseModelStructure,
   resolveOutputEvent,
+  resolveTransactionOutputResult,
   summarizeModelStructure,
 } from './modelStructure';
 import { parseMastOutput, type RawRunResult } from './mastOutput';
@@ -64,7 +67,129 @@ describe('MAST model structure parser and result join', () => {
     expect(control?.deadlines[0]).toMatchObject({
       deadline: '20.00',
       referencedEvent: 'e_control',
+      internalEventName: 'o_control',
+      requirementType: 'Hard_Global_Deadline',
     });
+  });
+
+  it('resolves the single transaction output event, its deadline and status', () => {
+    const structure = parseModelStructure(VISUAL_MODEL);
+    const parsed = parseMastOutput(RESULTS, 'default');
+    const control = structure.transactions.find((tx) => tx.name === 'control');
+    expect(control).toBeDefined();
+    if (!control) return;
+    expect(getTransactionOutputEvents(control)).toEqual(['o_control']);
+    const summary = resolveTransactionOutputResult(parsed.transactions[0], control);
+    expect(summary).toMatchObject({
+      outputEvent: 'o_control',
+      deadline: '20.00',
+      referencedEvent: 'e_control',
+      worstResponse: '4.000',
+      worstUnbounded: false,
+      responseNumeric: 4,
+      deadlineNumeric: 20,
+    });
+    expect(isTransactionSchedulable(parsed.transactions[0], control)).toBe(true);
+  });
+
+  it('hides output-level data without one unique output deadline but always computes status', () => {
+    const model = `Transaction (
+   Type => Regular,
+   Name => t1,
+   External_Events => ((Type => Periodic, Name => e1, Period => 100)),
+   Internal_Events => (
+      (Type => Regular, Name => o1,
+       Timing_Requirements => (Type => Hard_Global_Deadline, Deadline => 5, Referenced_Event => e1)),
+      (Type => Regular, Name => o2)),
+   Event_Handlers => (
+      (Type => Activity, Input_Event => e1, Output_Event => o1, Activity_Operation => op, Activity_Server => srv),
+      (Type => Activity, Input_Event => o1, Output_Event => o2, Activity_Operation => op, Activity_Server => srv)));`;
+    const stdout = `MAST Version: 1.7.0.1
+The system is schedulable
+Results:
+Transaction (
+   Name => t1,
+   Results => (
+      (Type => Timing_Result, Event_Name => o1,
+       Worst_Global_Response_Times => ((Referenced_Event => e1, Time_Value => 6.000))),
+      (Type => Timing_Result, Event_Name => o2,
+       Worst_Global_Response_Times => ((Referenced_Event => e1, Time_Value => 7.000)))));
+Final analysis status: DONE
+`;
+    const parsed = parseMastOutput(
+      { exitCode: 1, stderr: '', durationMs: 5, stdout },
+      'default',
+    );
+    const structure = parseModelStructure(model);
+    const tx = structure.transactions[0];
+    expect(getTransactionOutputEvents(tx)).toEqual(['o2']);
+    // o2 has no deadline: output-level data is hidden at first level.
+    expect(resolveTransactionOutputResult(parsed.transactions[0], tx)).toBeUndefined();
+    // But o1's deadline (5) is violated by its response (6).
+    expect(isTransactionSchedulable(parsed.transactions[0], tx)).toBe(false);
+    // Meeting every transaction deadline makes the transaction schedulable,
+    // even when the terminal output event has no deadline.
+    const okStdout = stdout.replace('Time_Value => 6.000', 'Time_Value => 4.000');
+    const okParsed = parseMastOutput(
+      { exitCode: 0, stderr: '', durationMs: 5, stdout: okStdout },
+      'default',
+    );
+    expect(isTransactionSchedulable(okParsed.transactions[0], tx)).toBe(true);
+    // With a unique output deadline the output-level summary is available.
+    const withOutputDeadline = model.replace(
+      '(Type => Regular, Name => o2)',
+      '(Type => Regular, Name => o2, Timing_Requirements => (Type => Hard_Global_Deadline, Deadline => 10, Referenced_Event => e1))',
+    );
+    const outputStructure = parseModelStructure(withOutputDeadline);
+    const outputTx = outputStructure.transactions[0];
+    const summary = resolveTransactionOutputResult(
+      parsed.transactions[0],
+      outputTx,
+    );
+    expect(summary).toMatchObject({
+      outputEvent: 'o2',
+      deadline: '10',
+      worstResponse: '7.000',
+      responseNumeric: 7,
+      deadlineNumeric: 10,
+    });
+    expect(isTransactionSchedulable(parsed.transactions[0], outputTx)).toBe(false);
+  });
+
+  it('hides output-level data when the transaction has multiple output events', () => {
+    const model = `Transaction (
+   Type => Regular,
+   Name => t1,
+   External_Events => ((Type => Periodic, Name => e1, Period => 100)),
+   Internal_Events => (
+      (Type => Regular, Name => o1,
+       Timing_Requirements => (Type => Hard_Global_Deadline, Deadline => 5, Referenced_Event => e1)),
+      (Type => Regular, Name => o2)),
+   Event_Handlers => (
+      (Type => Activity, Input_Event => e1, Output_Event => o1, Activity_Operation => op, Activity_Server => srv),
+      (Type => Activity, Input_Event => e1, Output_Event => o2, Activity_Operation => op, Activity_Server => srv)));`;
+    const parsed = parseMastOutput(
+      {
+        exitCode: 0,
+        stderr: '',
+        durationMs: 5,
+        stdout: `MAST Version: 1.7.0.1
+The system is schedulable
+Results:
+Transaction (
+   Name => t1,
+   Results => ((Type => Timing_Result, Event_Name => o1,
+      Worst_Global_Response_Times => ((Referenced_Event => e1, Time_Value => 4.000)))));
+Final analysis status: DONE
+`,
+      },
+      'default',
+    );
+    const structure = parseModelStructure(model);
+    const tx = structure.transactions[0];
+    expect(getTransactionOutputEvents(tx)).toEqual(['o1', 'o2']);
+    expect(resolveTransactionOutputResult(parsed.transactions[0], tx)).toBeUndefined();
+    expect(isTransactionSchedulable(parsed.transactions[0], tx)).toBe(true);
   });
 
   it('joins output events to operations and servers without guessing', () => {

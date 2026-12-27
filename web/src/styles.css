@@ -9432,8 +9432,13 @@ select:disabled {
 
 .analysis-transaction-grid {
   grid-template-columns:
-    minmax(200px, 1.7fr) 56px minmax(96px, 0.9fr) minmax(80px, 0.8fr)
-    80px minmax(118px, 1.1fr);
+    minmax(160px, 1.7fr) minmax(64px, 0.8fr) minmax(56px, 0.7fr) 80px
+    minmax(130px, 1.3fr) 122px;
+  column-gap: 12px;
+}
+
+.analysis-transaction-grid > span:last-child {
+  text-align: left;
 }
 
 .analysis-tree-row > span {
@@ -9468,6 +9473,13 @@ select:disabled {
   width: 100%;
   min-width: 0;
   justify-content: flex-end;
+}
+
+.analysis-tree-row > span.analysis-status-cell {
+  display: flex;
+  justify-content: flex-start;
+  min-width: 0;
+  overflow: visible;
 }
 
 .analysis-tree-name-cell {
@@ -9506,26 +9518,21 @@ select:disabled {
 
 .analysis-tree-name-text {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   min-width: 0;
   line-height: 1.25;
 }
 
-.analysis-tree-name-text .entity-link,
-.analysis-tree-name-text > span {
+.analysis-tree-name-text .entity-link {
   overflow: hidden;
-  color: var(--text);
-  font-family: var(--sans);
-  font-size: 10.5px;
-  font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.analysis-tree-name-text small {
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 8.5px;
+.analysis-tree-name-text > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .analysis-tree-expanded {
@@ -9667,6 +9674,22 @@ select:disabled {
   gap: 1px;
   font-size: 9.5px;
   white-space: nowrap;
+}
+
+.result-name-label {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--accent-strong);
+}
+
+.entity-link.result-name-label {
+  color: var(--accent-strong);
+}
+
+.entity-link.result-name-label:hover {
+  color: var(--accent);
 }
 
 .assignment-details-modal {

@@ -24,11 +24,12 @@ import {
   type ResponseTime,
   type ResultItem,
   type StatusTone,
-  type TransactionResult,
 } from '../lib/mastOutput';
 import {
   buildTaskRows,
+  isTransactionSchedulable,
   parseModelStructure,
+  resolveTransactionOutputResult,
   type TaskRow,
 } from '../lib/modelStructure';
 import { getTechniqueInfo, getTechniqueLabel, getToolInfo } from '../lib/tools';
@@ -180,40 +181,6 @@ function maxWorstResponse(parsed: ParsedRun): string {
   if (!found) return '—';
   if (unbounded) return '∞';
   return String(Number(max.toFixed(3)));
-}
-
-function transactionWorstResponse(tx: TransactionResult): {
-  value: string;
-  unbounded: boolean;
-  numeric?: number;
-} {
-  let found = false;
-  let unbounded = false;
-  let max = 0;
-  for (const timing of tx.timingResults) {
-    for (const rt of timing.worstResponseTimes) {
-      found = true;
-      if (isUnboundedValue(rt.value)) {
-        unbounded = true;
-        continue;
-      }
-      const numeric = Number(rt.value);
-      if (Number.isFinite(numeric) && numeric > max) max = numeric;
-    }
-  }
-  if (!found) return { value: '—', unbounded: false };
-  if (unbounded) return { value: '∞', unbounded: true };
-  return {
-    value: String(Number(max.toFixed(3))),
-    unbounded: false,
-    numeric: max,
-  };
-}
-
-function numericValue(value: string | undefined): number | undefined {
-  if (value === undefined) return undefined;
-  const numeric = Number(value.replace(',', '.'));
-  return Number.isFinite(numeric) ? numeric : undefined;
 }
 
 function utilTone(value: string | undefined): 'ok' | 'warning' | 'danger' {
@@ -541,9 +508,9 @@ function TaskTable({
       <table className="data-table task-table analysis-table stacked-mobile" data-testid={testId}>
         <thead>
           <tr>
+            {sortHeader('task', 'Task')}
             {sortHeader('flow', 'Flow', showFlow)}
             {sortHeader('event', 'Event')}
-            {sortHeader('task', 'Task')}
             {sortHeader('operation', 'Operation')}
             {sortHeader('server', 'Server')}
             <th>Policy</th>
@@ -577,6 +544,17 @@ function TaskTable({
                 data-server={row.server}
                 title={row.resolved ? undefined : missingLabel}
               >
+                <td data-label="Task">
+                  {row.resolved ? (
+                    <span className="result-name-label">
+                      {row.taskName ?? row.transactionName ?? '—'}
+                    </span>
+                  ) : (
+                    <span className="badge badge-small tone-warning" title={missingLabel}>
+                      Not resolved
+                    </span>
+                  )}
+                </td>
                 {showFlow && (
                   <td data-label="Flow" className="mono">
                     <EntityLink
@@ -593,15 +571,6 @@ function TaskTable({
                     onOpenVisual={onOpenVisual}
                     transactionName={row.flow}
                   />
-                </td>
-                <td data-label="Task">
-                  {row.resolved ? (
-                    <span>{row.taskName ?? row.transactionName ?? '—'}</span>
-                  ) : (
-                    <span className="badge badge-small tone-warning" title={missingLabel}>
-                      Not resolved
-                    </span>
-                  )}
                 </td>
                 <td data-label="Operation" className="mono">
                   <EntityLink
@@ -1332,6 +1301,7 @@ export function ResultsTabs({
                               name={resource.name}
                               kind="processor"
                               onOpenVisual={onOpenVisual}
+                              className="result-name-label"
                             />
                           </td>
                           <td data-label="Utilization">
@@ -1378,23 +1348,25 @@ export function ResultsTabs({
               <div className="analysis-tree-list">
                 <div className="analysis-tree-row analysis-tree-head analysis-transaction-grid">
                   <span>Transaction</span>
-                  <span>Tasks</span>
-                  <span>Worst response</span>
-                  <span>Deadline</span>
+                  <span title="Worst-case response time">WCRT</span>
+                  <span title="End-to-end deadline">D</span>
                   <span>Slack</span>
                   <span>Response / deadline</span>
+                  <span title="Schedulable when all transaction deadlines are met">
+                    Status
+                  </span>
                 </div>
                 {parsed.transactions.map((tx, index) => {
                   const txRows = taskRows.filter((row) => row.flow === tx.name);
                   const structureTx = modelStructure.transactions.find(
                     (item) => item.name.toLowerCase() === tx.name.toLowerCase(),
                   );
-                  const deadline =
-                    txRows.find((row) => row.deadline)?.deadline ??
-                    structureTx?.deadlines[0]?.deadline;
+                  const outputResult = resolveTransactionOutputResult(
+                    tx,
+                    structureTx,
+                  );
+                  const schedulable = isTransactionSchedulable(tx, structureTx);
                   const expanded = expandedTransactions.has(index);
-                  const txWorst = transactionWorstResponse(tx);
-                  const deadlineNumeric = numericValue(deadline);
                   return (
                     <div
                       className="analysis-tree-item"
@@ -1426,26 +1398,75 @@ export function ResultsTabs({
                               name={tx.name}
                               kind="transaction"
                               onOpenVisual={onOpenVisual}
+                              className="result-name-label"
                             />
-                            <small>
-                              {tx.timingResults.length} event
-                              {tx.timingResults.length === 1 ? '' : 's'}
-                            </small>
                           </span>
                         </div>
-                        <span>{txRows.length}</span>
-                        <span>{txWorst.value}</span>
-                        <span>{displayValue(deadline)}</span>
-                        <span className="analysis-slack-cell">
-                          <SlackChip value={tx.slack} />
+                        <span
+                          className="num"
+                          title="Worst-case response time"
+                          data-testid={`transaction-wcrt-${index}`}
+                        >
+                          {outputResult ? (
+                            outputResult.worstUnbounded ? (
+                              '∞'
+                            ) : (
+                              displayValue(outputResult.worstResponse)
+                            )
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
                         </span>
-                        <div className="analysis-tree-ratio">
-                          <ResponseDeadlineBar
-                            responseNumeric={txWorst.numeric}
-                            deadlineNumeric={deadlineNumeric}
-                            unbounded={txWorst.unbounded}
-                          />
+                        <span
+                          className="num"
+                          title="End-to-end deadline"
+                          data-testid={`transaction-deadline-${index}`}
+                        >
+                          {outputResult ? (
+                            displayValue(outputResult.deadline)
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </span>
+                        <span
+                          className="analysis-slack-cell"
+                          data-testid={`transaction-slack-${index}`}
+                        >
+                          {outputResult ? (
+                            <SlackChip value={tx.slack} />
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </span>
+                        <div
+                          className="analysis-tree-ratio"
+                          data-testid={`transaction-ratio-${index}`}
+                        >
+                          {outputResult ? (
+                            <ResponseDeadlineBar
+                              responseNumeric={outputResult.responseNumeric}
+                              deadlineNumeric={outputResult.deadlineNumeric}
+                              unbounded={outputResult.worstUnbounded}
+                            />
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
                         </div>
+                        <span className="analysis-status-cell">
+                          <span
+                            className={`chip ${
+                              schedulable ? 'chip-success' : 'chip-danger'
+                            }`}
+                            title={
+                              schedulable
+                                ? 'All transaction deadlines are met'
+                                : 'At least one transaction deadline is not met'
+                            }
+                            data-testid={`transaction-status-${index}`}
+                          >
+                            {schedulable ? 'Schedulable' : 'Not schedulable'}
+                          </span>
+                        </span>
                       </div>
                       {expanded && (
                         <div
@@ -1483,7 +1504,14 @@ export function ResultsTabs({
                                     </tr>
                                   </thead>
                                   <tbody>
-                                    {tx.timingResults.map((timing, timingIndex) => (
+                                    {tx.timingResults.map((timing, timingIndex) => {
+                                      const timingDeadline =
+                                        structureTx?.deadlines.find(
+                                          (item) =>
+                                            item.internalEventName?.trim().toLowerCase() ===
+                                            timing.eventName.trim().toLowerCase(),
+                                        )?.deadline;
+                                      return (
                                       <tr
                                         key={`${tx.name}-${timing.eventName}-${timingIndex}`}
                                       >
@@ -1496,7 +1524,7 @@ export function ResultsTabs({
                                           />
                                         </td>
                                         <td className="num">
-                                          {displayValue(deadline)}
+                                          {displayValue(timingDeadline)}
                                         </td>
                                         <td className="num">
                                           <ValueList
@@ -1520,7 +1548,8 @@ export function ResultsTabs({
                                           {timing.numSuspensions ?? '—'}
                                         </td>
                                       </tr>
-                                    ))}
+                                      );
+                                    })}
                                   </tbody>
                                 </table>
                               </div>
@@ -1730,7 +1759,7 @@ export function ResultsTabs({
                             key={resource.name}
                             data-testid={`utilization-processor-row-${index}`}
                           >
-                            <td className="mono">{resource.name}</td>
+                            <td className="result-name-label">{resource.name}</td>
                             <td data-label="Utilization">
                               <div className="util-cell">
                                 <div className="bar bar-thin">
