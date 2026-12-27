@@ -37,6 +37,7 @@ const runConfig: RunConfig = {
     ceilings: true,
     assign: true,
     technique: 'pd',
+    operationSlack: '',
   },
   timeoutMs: 30000,
   args: ['-c', '-s', '-p', '-t', 'pd', '-d', 'assigned_model.txt'],

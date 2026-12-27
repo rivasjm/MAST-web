@@ -70,6 +70,47 @@ export function Explorer({
   const [renameValue, setRenameValue] = useState('');
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set());
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const activeRowRef = useRef<HTMLLIElement | null>(null);
+
+  const activeCaseRecordForTree = useMemo(
+    () => cases.find((caseRecord) => caseRecord.id === activeCaseId) ?? null,
+    [cases, activeCaseId],
+  );
+  const activeExampleCategory = useMemo(() => {
+    if (
+      !activeCaseRecordForTree ||
+      !isBuiltInCase(activeCaseRecordForTree)
+    ) {
+      return null;
+    }
+    const meta = exampleCatalog.byOrigin[activeCaseRecordForTree.origin ?? ''];
+    return meta?.category ?? 'other';
+  }, [activeCaseRecordForTree, exampleCatalog]);
+
+  useEffect(() => {
+    if (!activeCaseId || !activeExampleCategory) return;
+    setExpandedDirs((previous) => {
+      const groupKey = `group:${activeExampleCategory}`;
+      if (previous.has('root') && previous.has(groupKey)) return previous;
+      const next = new Set(previous);
+      next.add('root');
+      next.add(groupKey);
+      return next;
+    });
+  }, [activeCaseId, activeExampleCategory]);
+
+  useEffect(() => {
+    if (!activeCaseId) return;
+    const active = cases.find((caseRecord) => caseRecord.id === activeCaseId);
+    if (!active) return;
+    setSearch((previous) => {
+      const filter = previous.trim().toLowerCase();
+      if (!filter) return previous;
+      const haystack =
+        `${active.name} ${active.source} ${active.textContent}`.toLowerCase();
+      return haystack.includes(filter) ? previous : '';
+    });
+  }, [activeCaseId]);
 
   useEffect(() => {
     if (!menuFor) return;
@@ -138,6 +179,14 @@ export function Explorer({
   const rootCollapsed = !searching && !expandedDirs.has('root');
   const exampleCount = exampleGroups.reduce((total, group) => total + group.cases.length, 0);
 
+  useEffect(() => {
+    if (!activeCaseId) return;
+    const frame = window.requestAnimationFrame(() => {
+      activeRowRef.current?.scrollIntoView({ block: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeCaseId, expandedDirs, searching]);
+
   const toggleDir = (key: string) => {
     setExpandedDirs((previous) => {
       const next = new Set(previous);
@@ -166,6 +215,7 @@ export function Explorer({
     return (
       <li
         key={caseRecord.id}
+        ref={open ? activeRowRef : undefined}
         className={`explorer-row case-row ${open ? 'open' : ''} ${selected ? 'selected' : ''}`}
         data-testid="case-item"
         data-case-id={caseRecord.id}

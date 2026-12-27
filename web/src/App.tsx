@@ -580,6 +580,10 @@ export default function App() {
   const showVisualEditor = source === 'visual' || parsedTextViewable;
 
   useEffect(() => {
+    if (activeCaseId) setSelectedCaseId(activeCaseId);
+  }, [activeCaseId]);
+
+  useEffect(() => {
     if (!activeCaseId || activePage !== 'simple' || simpleProjection.eligible) {
       return;
     }

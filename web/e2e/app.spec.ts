@@ -43,7 +43,7 @@ async function waitForSeededCases(
   });
   await expect(page.getByTestId('example-dir-toggle-root')).toHaveAttribute(
     'aria-expanded',
-    'false',
+    'true',
   );
   await expect(
     page.getByTestId('example-dir-toggle-root').locator('.count-pill'),
@@ -2596,17 +2596,21 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await expect(firstTxExpanded).toBeVisible();
     await expect(
       firstTxExpanded.getByTestId('transaction-tasks-table-0'),
-    ).toContainText('sensor_op');
+    ).toContainText('sensor_server');
     const expandedTasksTable = firstTxExpanded.getByTestId('transaction-tasks-table-0');
     await expect(expandedTasksTable).toContainText('Sched Param');
     await expect(expandedTasksTable).toContainText('New assignment');
     await expect(expandedTasksTable).toContainText('Deadline');
     await expect(expandedTasksTable).toContainText('10');
 
-    // Clicking a result element opens the Visual editor on its notebook page
-    // and selects the matching object.
+    // Clicking a task opens its details popup, whose links open the Visual
+    // editor on the matching notebook page and select the object.
     const flatTasks = page.getByTestId('tasks-flat-table');
-    await flatTasks.getByTestId('entity-link-operation-sensor_op').click();
+    await flatTasks.getByTestId('transaction-task-button-0').click();
+    await page
+      .getByTestId('task-details-popup')
+      .getByTestId('entity-link-operation-sensor_op')
+      .click();
     await expect(page.getByTestId('page-tab-visual')).toHaveAttribute(
       'aria-selected',
       'true',
@@ -2653,10 +2657,14 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
       'sensor',
     );
 
-    // Server link from the flat tasks table -> Servers.
+    // Server link from a flat task details popup -> Servers.
     await openPage(page, 'analysis');
     await page
       .getByTestId('tasks-flat-table')
+      .getByTestId('transaction-task-button-0')
+      .click();
+    await page
+      .getByTestId('task-details-popup')
       .getByTestId('entity-link-server-sensor_server')
       .click();
     await expect(page.getByTestId('visual-tab-servers')).toHaveAttribute(
@@ -2769,12 +2777,29 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await page.goto(APP_URL);
     await waitForSeededCases(page, { expandExamples: false });
 
-    // Initially the examples root and every category folder start collapsed.
+    // The active system's folder is opened automatically and its row is selected.
     await expect(page.getByTestId('examples-directory')).toBeVisible();
     await expect(
       page.locator('.explorer-examples-section .explorer-dir-root .explorer-dir-label'),
     ).toHaveText('examples');
     const rootToggle = page.getByTestId('example-dir-toggle-root');
+    await expect(rootToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('example-dir-toggle-templates')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    const activeRow = caseRow(page, 'single_processor_example');
+    await expect(activeRow).toBeVisible();
+    await expect(activeRow).toHaveClass(/selected/);
+    await expect(activeRow).toHaveClass(/open/);
+    await expect(page.getByTestId('example-dir-toggle-edf')).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+
+    // Collapsing the active category and root leaves no visible example rows.
+    await page.getByTestId('example-dir-toggle-templates').click();
+    await rootToggle.click();
     await expect(rootToggle).toHaveAttribute('aria-expanded', 'false');
     await expect(page.getByTestId('case-item')).toHaveCount(0);
     await expect(page.locator('.explorer-examples-section .explorer-dir')).toHaveCount(0);
@@ -2989,8 +3014,8 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     // Assignment before/after parameters are integrated into the task tables.
     const flatTasksWithAssignment = page.getByTestId('tasks-flat-table');
     await expect(flatTasksWithAssignment.locator('tbody tr')).toHaveCount(5);
-    await expect(flatTasksWithAssignment.locator('thead')).toContainText('Before');
-    await expect(flatTasksWithAssignment.locator('thead')).toContainText('After');
+    await expect(flatTasksWithAssignment.locator('thead')).toContainText('Sched Param');
+    await expect(flatTasksWithAssignment.locator('thead')).toContainText('New assignment');
     await expect(flatTasksWithAssignment.locator('.diff-changed').first()).toBeVisible();
     await expect(page.getByTestId('analysis-transactions')).not.toContainText(
       'Assignment',
@@ -3138,9 +3163,7 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     const context = await browser.newContext();
     const freshPage = await context.newPage();
     await freshPage.goto(APP_URL);
-    await expect(freshPage.getByTestId('case-item')).toHaveCount(SEEDED_CASES, {
-      timeout: 15_000,
-    });
+    await waitForSeededCases(freshPage);
     await freshPage
       .locator('input[aria-label="Import workspace JSON"]')
       .setInputFiles(exportPath!);
@@ -3461,6 +3484,7 @@ test.describe('Responsive design', () => {
 
     await page.getByTestId('sidebar-mobile-open').click();
     await expect(page.getByTestId('explorer')).toBeVisible();
+    await expandAllExampleDirs(page);
     const row = caseRow(page, 'caseva_example');
     await row.locator('.explorer-row-main').dblclick();
     await expect(page.getByTestId('status-active-case')).toContainText('caseva_example');

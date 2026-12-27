@@ -426,8 +426,13 @@ function TaskResultsTable({
     const handleScroll = () => setDetailPopup(null);
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('pointerdown', handlePointerDown);
-    window.addEventListener('scroll', handleScroll, true);
+    // Ignore the focus/scroll event that can immediately follow opening the
+    // popup, then dismiss on later user scrolls.
+    const scrollTimer = window.setTimeout(() => {
+      window.addEventListener('scroll', handleScroll, true);
+    }, 120);
     return () => {
+      window.clearTimeout(scrollTimer);
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('scroll', handleScroll, true);
@@ -1950,6 +1955,21 @@ export function ResultsTabs({
               >
                 Close
               </button>
+              {assignedModel && onSaveAssigned && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-small"
+                  onClick={() => {
+                    onSaveAssigned(assignedModel, run.modelName);
+                    setAssignmentDetailsOpen(false);
+                  }}
+                  title="Create a new system from the assigned model"
+                  data-testid="modal-save-assigned-system-button"
+                >
+                  <Icon name="save" size={13} />
+                  Create from assigned
+                </button>
+              )}
             </div>
           </div>
         </div>
