@@ -1,6 +1,6 @@
 # MAST-web status
 
-Updated: 2026-12-27 (linear_transactions_only editable with System_Timer/Fixed_Priority_Network/network servers and simulable in Timeline with RED_1 lanes and release jitter)
+Updated: 2026-12-27 (Timeline Stage 2 complete; persistence across reloads, browser Back/Forward navigation and linear_transactions_only support)
 
 ## Summary
 
@@ -13,7 +13,7 @@ Updated: 2026-12-27 (linear_transactions_only editable with System_Timer/Fixed_P
   - `cd web && npm run build`: clean TypeScript + Vite + service worker build.
   - `cd web && npx playwright test`: 37/37 E2E tests passed on Chromium covering the workbench, browser Back/Forward navigation across editor pages and systems, all bundled examples in the Visual editor page (37 editable graphical examples plus read-only `simple_message`/`scada_dist`), editable `linear_transactions_only` (`System_Timer`, `Fixed_Priority_Network`, network server containers, Save/generated text), its Timeline simulation (`RED_1` lane, non-preemptive network tooltips, chains/jitter legend and stats, PNG export), editor tabs named Visual editor / Simple editor / Text editor / Analysis / Timeline with Visual editor diagram icon, Simple editor tasks/C-T-D/shared resources/Save-Discard and eligibility gating, Timeline handler-chain simulation across processors with handler-aware UI/stats/export, unified Visual/Text editing (new empty system, automatic text generation, Save validation/sync, syntax error banner/Problems), all 10 MAST event handler types editable and serialized, transaction activity-box chains with clickable boxless event arrows, single-box multi-output handler branching, transaction context menus (add after, delete), sidebar insert-after-selected and empty new transactions, engine info popup replacing the footer, two-mode Light/Dark theme with system default and GitHub link, Servers scheduler/processor card selection with host processor info, and read-only unsupported fallbacks.
   - `git diff --check`: clean.
-- **Last verified green workflow:** verified after pushing the workbench commit (build/E2E and Pages deploy jobs successful); the Timeline Stage 2 implementation is verified locally and awaits user review before pushing/deploying.
+- **Last verified green workflow:** local verification for the latest work passed (134 unit tests, TypeScript/Vite build, 37/37 E2E tests on Chromium); pushed to `main` so CI and Pages deployment run on this push.
 - **Blockers:** none.
 
 ## Completed milestones
