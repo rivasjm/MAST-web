@@ -246,6 +246,9 @@ interface GeneralTaskSpec {
   deadline: string;
   phase?: string;
   jitter?: string;
+  boundInterval?: string;
+  maxArrivals?: string;
+  avgInterarrival?: string;
   priority?: string;
   schedulingDeadline?: string;
   resources?: string[];
@@ -301,6 +304,9 @@ function buildGeneralModel(spec: GeneralModelSpec): VisualModel {
       type: task.eventType ?? 'Periodic',
       period: task.period ?? task.minInterarrival ?? '10.00',
       minInterarrival: task.minInterarrival ?? task.period ?? '10.00',
+      avgInterarrival: task.avgInterarrival ?? task.period ?? '10.00',
+      boundInterval: task.boundInterval ?? task.period ?? '10.00',
+      maxArrivals: task.maxArrivals ?? '1',
       maxJitter: task.jitter ?? '0.00',
       phase: task.phase ?? '0.00',
     });
@@ -628,8 +634,101 @@ describe('general timeline model and simulator', () => {
     expect(result.jobs.every((job) => !job.missed)).toBe(true);
   });
 
+  it('simulates Bursty events as Max_Arrivals simultaneous releases per Bound_Interval', () => {
+    const model = buildGeneralModel({
+      processors: [{ name: 'cpu' }],
+      tasks: [
+        {
+          name: 'bursty',
+          processor: 'cpu',
+          wcet: '1',
+          period: '10',
+          boundInterval: '10',
+          maxArrivals: '3',
+          avgInterarrival: '10',
+          deadline: '10',
+          priority: '1',
+          eventType: 'Bursty',
+        },
+      ],
+    });
+    const projection = projectTimelineModel(model);
+    expect(projection.eligible).toBe(true);
+    expect(projection.reasons).toEqual([]);
+    expect(projection.tasks[0]).toMatchObject({
+      eventKind: 'bursty',
+      period: '10',
+      burstCount: 3,
+    });
+    expect(projection.transactions?.[0]).toMatchObject({
+      eventKind: 'bursty',
+      burstCount: 3,
+    });
+    expect(hyperperiodTimelineHorizon(projection)).toMatchObject({ value: 10 });
+    const result = simulateTimelineSystem(projection, 20);
+    const releases = result.jobs.map((job) => [job.release, job.deadline]);
+    expect(releases).toEqual([
+      [0, 10],
+      [0, 10],
+      [0, 10],
+      [10, 20],
+      [10, 20],
+      [10, 20],
+    ]);
+    expect(result.tasks[0].burstCount).toBe(3);
+    expect(result.transactions?.[0].burstCount).toBe(3);
+    // Clustered burst executions occupy [0,3] and [10,13].
+    expect(flatSlices(result)).toEqual([
+      ['bursty', 0, 1],
+      ['bursty', 1, 2],
+      ['bursty', 2, 3],
+      ['bursty', 10, 11],
+      ['bursty', 11, 12],
+      ['bursty', 12, 13],
+    ]);
+    expect(result.transactionJobs).toHaveLength(6);
+  });
+
+  it('simulates Unbounded events with the deterministic Avg_Interarrival stream convention', () => {
+    const model = buildGeneralModel({
+      processors: [{ name: 'cpu' }],
+      tasks: [
+        {
+          name: 'aperiodic',
+          processor: 'cpu',
+          wcet: '2',
+          period: '5',
+          avgInterarrival: '5',
+          deadline: '5',
+          priority: '1',
+          eventType: 'Unbounded',
+        },
+      ],
+    });
+    const projection = projectTimelineModel(model);
+    expect(projection.eligible).toBe(true);
+    expect(projection.reasons).toEqual([]);
+    expect(projection.tasks[0]).toMatchObject({
+      eventKind: 'unbounded',
+      period: '5',
+    });
+    const result = simulateTimelineSystem(projection, 14);
+    expect(
+      result.jobs.map((job) => [job.release, job.deadline]),
+    ).toEqual([
+      [0, 5],
+      [5, 10],
+      [10, 15],
+    ]);
+    expect(flatSlices(result)).toEqual([
+      ['aperiodic', 0, 2],
+      ['aperiodic', 5, 7],
+      ['aperiodic', 10, 12],
+    ]);
+  });
+
   it('reports unsupported constructs with failing reasons', () => {
-    const bursty = buildGeneralModel({
+    const invalidBursty = buildGeneralModel({
       processors: [{ name: 'cpu' }],
       tasks: [
         {
@@ -639,12 +738,36 @@ describe('general timeline model and simulator', () => {
           period: '5',
           deadline: '5',
           eventType: 'Bursty',
+          boundInterval: '0',
+          maxArrivals: '0',
         },
       ],
     });
-    expect(projectTimelineModel(bursty).eligible).toBe(false);
-    expect(projectTimelineModel(bursty).reasons.join(' ')).toContain(
-      'Bursty',
+    expect(projectTimelineModel(invalidBursty).eligible).toBe(false);
+    expect(projectTimelineModel(invalidBursty).reasons.join(' ')).toContain(
+      'Bound_Interval',
+    );
+    expect(projectTimelineModel(invalidBursty).reasons.join(' ')).toContain(
+      'Max_Arrivals',
+    );
+
+    const invalidUnbounded = buildGeneralModel({
+      processors: [{ name: 'cpu' }],
+      tasks: [
+        {
+          name: 'task',
+          processor: 'cpu',
+          wcet: '1',
+          period: '5',
+          deadline: '5',
+          eventType: 'Unbounded',
+          avgInterarrival: '0',
+        },
+      ],
+    });
+    expect(projectTimelineModel(invalidUnbounded).eligible).toBe(false);
+    expect(projectTimelineModel(invalidUnbounded).reasons.join(' ')).toContain(
+      'Avg_Interarrival',
     );
 
     const jitter = buildGeneralModel({

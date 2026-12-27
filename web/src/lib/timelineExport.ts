@@ -247,7 +247,14 @@ export function renderTimelineExport({
   };
 
   const drawTaskLane = (task: TimelineTaskMeta, y: number) => {
-    const periodLabel = task.eventKind === 'sporadic' ? 'Tmin' : 'T';
+    const periodLabel =
+      task.eventKind === 'sporadic'
+        ? 'Tmin'
+        : task.eventKind === 'bursty'
+          ? 'B'
+          : task.eventKind === 'unbounded'
+            ? 'Ta'
+            : 'T';
     const handlerType = task.handlerType ?? 'Activity';
     const multiHandler =
       (task.transactionHandlerCount ?? 1) > 1 || handlerType !== 'Activity';
@@ -273,11 +280,13 @@ export function renderTimelineExport({
       task.maxJitter !== undefined && task.maxJitter > 0
         ? ` J=${formatTime(task.maxJitter)}`
         : '';
+    const burstSuffix =
+      task.eventKind === 'bursty' ? ` x${task.burstCount ?? 1}` : '';
     const extra = `${chainPrefix}${
       task.policy === 'edf'
         ? `C=${task.wcet} ${periodLabel}=${task.period} D=${deadlineLabel} S=${task.schedulingDeadline}`
         : `C=${task.wcet} ${periodLabel}=${task.period} D=${deadlineLabel} P=${task.priority}`
-    }${jitterSuffix}${processorSuffix}`;
+    }${burstSuffix}${jitterSuffix}${processorSuffix}`;
     drawRowLabel(y, ROW_H, task.name, task.color, extra);
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(LABEL_W, y + 4, TIME_W, ROW_H - 8);

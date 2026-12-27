@@ -89,6 +89,25 @@ function formatTime(value: number): string {
   return formatTimeFromExport(value);
 }
 
+function eventPeriodLabel(kind: string): string {
+  if (kind === 'sporadic') return 'Tmin';
+  if (kind === 'bursty') return 'B';
+  if (kind === 'unbounded') return 'Ta';
+  return 'T';
+}
+
+function eventKindNote(kind: string, burstCount?: number): string {
+  if (kind === 'bursty') {
+    return `Bursty · Bound interval with ${
+      burstCount !== undefined ? burstCount : '—'
+    } simultaneous arrivals (worst-case burst)`;
+  }
+  if (kind === 'unbounded') {
+    return 'Unbounded · representative stream at Avg_Interarrival';
+  }
+  return '';
+}
+
 function safeFilename(value: string): string {
   return (
     value
@@ -297,22 +316,25 @@ export function TimelineEditor({
         : '',
       task
         ? task.policy === 'edf'
-          ? `WCET ${task.wcet} · ${
-              task.eventKind === 'sporadic' ? 'Min interarrival' : 'Period'
-            } ${task.period}${
+          ? `WCET ${task.wcet} · ${eventPeriodLabel(
+              task.eventKind,
+            )} ${task.period}${
               task.eventKind === 'periodic' && task.phase > 0
                 ? ` · Phase ${task.phase}`
                 : ''
             } · Task deadline ${task.deadline.trim() || '—'} · Scheduling deadline ${task.schedulingDeadline}`
-          : `WCET ${task.wcet} · ${
-              task.eventKind === 'sporadic' ? 'Min interarrival' : 'Period'
-            } ${task.period}${
+          : `WCET ${task.wcet} · ${eventPeriodLabel(
+              task.eventKind,
+            )} ${task.period}${
               task.eventKind === 'periodic' && task.phase > 0
                 ? ` · Phase ${task.phase}`
                 : ''
             } · Task deadline ${task.deadline.trim() || '—'} · Priority ${task.priority}${
               task.serverPolicy === 'non_preemptive_fp' ? ' (non-preemptive)' : ''
             }`
+        : '',
+      task && task.eventKind !== 'periodic' && task.eventKind !== 'sporadic'
+        ? eventKindNote(task.eventKind, task.burstCount)
         : '',
       task && task.maxJitter !== undefined && task.maxJitter > 0
         ? `Max release jitter: ${formatTime(task.maxJitter)} (worst-case late release)`
@@ -623,9 +645,13 @@ export function TimelineEditor({
   };
 
   const policySummary = (task: TimelineTaskMeta): string => {
-    const periodLabel = task.eventKind === 'sporadic' ? 'Tmin' : 'T';
+    const periodLabel = eventPeriodLabel(task.eventKind);
     const phaseSuffix =
       task.eventKind === 'periodic' && task.phase > 0 ? ` · Ph ${task.phase}` : '';
+    const burstSuffix =
+      task.eventKind === 'bursty'
+        ? ` · ×${task.burstCount ?? 1}`
+        : '';
     const processorMeta = result.processors.find(
       (processor) => processor.id === task.processorId,
     );
@@ -655,7 +681,7 @@ export function TimelineEditor({
         : `C ${task.wcet} · ${periodLabel} ${task.period}${phaseSuffix} · D ${deadlineText} · P ${task.priority}${
             task.serverPolicy === 'non_preemptive_fp' ? ' · NP' : ''
           }`;
-    return `${chainSuffix}${base}${jitterSuffix}${processorSuffix}`;
+    return `${chainSuffix}${base}${burstSuffix}${jitterSuffix}${processorSuffix}`;
   };
 
   const toggleProcessor = (processorId: string) => {
@@ -1189,6 +1215,12 @@ export function TimelineEditor({
                     transaction.maxJitter > 0
                       ? ` · Max_Jitter ${formatTime(transaction.maxJitter)}`
                       : ''
+                  }${
+                    transaction.eventKind === 'bursty'
+                      ? ` · Bursty ×${transaction.burstCount ?? 1} per ${formatTime(Number(transaction.period))}`
+                      : transaction.eventKind === 'unbounded'
+                        ? ` · Unbounded representative stream Ta ${formatTime(Number(transaction.period))}`
+                        : ''
                   }`}
                 >
                   <span

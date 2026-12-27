@@ -63,8 +63,9 @@ function mapServerPolicy(
  * Builds the general Timeline simulation projection from a VisualModel.
  * Supports one primary scheduler per processor plus Fixed_Priority_Network
  * resources (projected as schedulable resource lanes with non-preemptive
- * fixed-priority servers), multiple processors, Periodic/Sporadic events
- * (including deterministic worst-case Max_Jitter), transaction handler graphs,
+ * fixed-priority servers), multiple processors, Periodic/Sporadic/Bursty/
+ * Unbounded events (including deterministic worst-case Max_Jitter and burst
+ * clustering conventions), transaction handler graphs,
  * Simple or atomic Enclosing operations, Fixed Priority / Non-preemptible FP /
  * EDF servers, phases, processor speed factors, System_Timer metadata and
  * Immediate Ceiling, Priority Inheritance and SRP resources at operation level.
@@ -251,6 +252,7 @@ export function projectTimelineModel(
     let periodValue = Number.NaN;
     let phase = 0;
     let maxJitter = 0;
+    let burstCount: number | undefined;
     if (external) {
       if (external.type === 'Periodic') {
         eventKind = 'periodic';
@@ -298,9 +300,50 @@ export function projectTimelineModel(
         }
         // Deterministic simulation releases sporadic jobs at the minimum
         // interarrival time (worst-case arrival pattern).
+      } else if (external.type === 'Bursty') {
+        eventKind = 'bursty';
+        periodValue = numeric(external.boundInterval);
+        periodText = external.boundInterval;
+        if (!(periodValue > 0)) {
+          reasons.push(
+            `Transaction "${txLabel}" Bursty Bound_Interval must be a positive number.`,
+          );
+        }
+        const arrivals = numeric(external.maxArrivals);
+        if (!Number.isInteger(arrivals) || arrivals < 1) {
+          reasons.push(
+            `Transaction "${txLabel}" Bursty Max_Arrivals must be a positive integer.`,
+          );
+          burstCount = 1;
+        } else {
+          burstCount = arrivals;
+        }
+        const avgText = external.avgInterarrival.trim();
+        if (avgText !== '') {
+          const avg = numeric(avgText);
+          if (!Number.isFinite(avg) || avg < 0) {
+            reasons.push(
+              `Transaction "${txLabel}" Bursty Avg_Interarrival must be a non-negative number.`,
+            );
+          }
+        }
+        // Deterministic worst-case convention: Max_Arrivals simultaneous
+        // releases at the start of every Bound_Interval window.
+      } else if (external.type === 'Unbounded') {
+        eventKind = 'unbounded';
+        periodValue = numeric(external.avgInterarrival);
+        periodText = external.avgInterarrival;
+        if (!(periodValue > 0)) {
+          reasons.push(
+            `Transaction "${txLabel}" Unbounded Avg_Interarrival must be a positive number for the deterministic stream.`,
+          );
+        }
+        // Unbounded events have no finite minimum interarrival; the simulator
+        // uses a documented representative stream at Avg_Interarrival (one
+        // activation at t=0 and every Avg_Interarrival thereafter).
       } else {
         reasons.push(
-          `Transaction "${txLabel}" external event type "${external.type}" is not simulated yet (Periodic and Sporadic are supported).`,
+          `Transaction "${txLabel}" external event type "${external.type}" is not simulated yet.`,
         );
       }
     }
@@ -772,6 +815,7 @@ export function projectTimelineModel(
         period: periodText,
         phase,
         maxJitter,
+        ...(burstCount !== undefined ? { burstCount } : {}),
         deadline: taskDeadlineText,
         wcet: wcetText,
         priority: server?.priority ?? '',
@@ -789,6 +833,7 @@ export function projectTimelineModel(
       period: periodText,
       phase,
       maxJitter,
+      ...(burstCount !== undefined ? { burstCount } : {}),
       deadline: deadlineText,
       deadlineEvent: deadlineEvent?.name ?? '',
       handlers: handlerSpecs,

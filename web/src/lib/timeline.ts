@@ -5,7 +5,7 @@ export type TimelineServerPolicy =
   | 'fixed_priority'
   | 'non_preemptive_fp'
   | 'edf';
-export type TimelineEventKind = 'periodic' | 'sporadic';
+export type TimelineEventKind = 'periodic' | 'sporadic' | 'bursty' | 'unbounded';
 export type TimelineHandlerType =
   | 'Activity'
   | 'System_Timed_Activity'
@@ -65,6 +65,8 @@ export interface TimelineTransactionSpec {
   phase: number;
   /** Maximum release jitter (Max_Jitter); 0 when absent. */
   maxJitter?: number;
+  /** Maximum arrivals in a burst (Bursty Max_Arrivals); undefined otherwise. */
+  burstCount?: number;
   /** Final (end-to-end) deadline relative to the external event, or '' if none. */
   deadline: string;
   deadlineEvent?: string;
@@ -86,6 +88,7 @@ export interface TimelineTransactionMeta {
   period: string;
   phase: number;
   maxJitter?: number;
+  burstCount?: number;
   deadline: string;
   deadlineEvent?: string;
   taskIndexes: number[];
@@ -131,6 +134,7 @@ export interface TimelineTaskSpec {
   period: string;
   phase: number;
   maxJitter?: number;
+  burstCount?: number;
   deadline: string;
   wcet: string;
   priority: string;
@@ -168,6 +172,7 @@ export interface TimelineTaskMeta {
   eventKind: TimelineEventKind;
   phase: number;
   maxJitter?: number;
+  burstCount?: number;
   transactionId?: string;
   transactionName?: string;
   handlerId?: string;
@@ -668,6 +673,7 @@ function taskMetaFromSystem(
       eventKind: task.eventKind,
       phase: task.phase,
       maxJitter: task.maxJitter ?? info?.tx.maxJitter,
+      burstCount: task.burstCount ?? info?.tx.burstCount,
       transactionId: info?.tx.id ?? task.id,
       transactionName: info?.tx.name ?? task.name,
       handlerId: info?.handler.id ?? `${task.id}:handler`,
@@ -911,6 +917,7 @@ export function simulateTimelineSystem(
       period: tx.period,
       phase: tx.phase,
       maxJitter: tx.maxJitter,
+      burstCount: tx.burstCount,
       deadline: tx.deadline,
       deadlineEvent: tx.deadlineEvent,
       taskIndexes,
@@ -1489,13 +1496,12 @@ export function simulateTimelineSystem(
     checkTransactionComplete(txJob, time);
   }
 
-  function handleExternalRelease(
+  function createTransactionJob(
+    spec: TimelineTransactionSpec,
     txIndex: number,
     time: number,
-    nominalTime = time,
+    nominalTime: number,
   ): void {
-    const spec = txSpecs[txIndex];
-    if (!spec) return;
     if (allJobs.length + txJobs.length >= MAX_TIMELINE_EVENTS) {
       truncated = true;
       return;
@@ -1528,6 +1534,26 @@ export function simulateTimelineSystem(
     txJobById.set(txJob.id, txJob);
     emitEvent(txJob, spec.eventName, time);
     checkTransactionComplete(txJob, time);
+  }
+
+  function handleExternalRelease(
+    txIndex: number,
+    time: number,
+    nominalTime = time,
+  ): void {
+    const spec = txSpecs[txIndex];
+    if (!spec) return;
+    // Deterministic burst convention: all Max_Arrivals of a Bursty activation
+    // are released together at the start of each Bound_Interval (worst-case
+    // clustered arrival), each with its deadline anchored to the burst start.
+    const arrivals =
+      spec.eventKind === 'bursty' && spec.burstCount && spec.burstCount > 0
+        ? Math.trunc(spec.burstCount)
+        : 1;
+    for (let index = 0; index < arrivals; index += 1) {
+      createTransactionJob(spec, txIndex, time, nominalTime);
+      if (truncated) break;
+    }
     const period = toNumber(spec.period);
     if (period > 0) {
       scheduleExternal(txIndex, nominalTime + period);
