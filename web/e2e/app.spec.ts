@@ -1456,7 +1456,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await page.getByTestId('timeline-simulate-button').click();
     await expect(page.getByTestId('timeline-scroll')).toBeVisible();
     await expect(page.getByTestId('timeline-toolbar-hint')).toContainText(
-      '8 jobs',
+      '26 jobs',
     );
 
     // Processor view has CPU_1, CPU_2 and the RED_1 network resource lane.
@@ -1535,7 +1535,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     const networkStats = processorStats.nth(2);
     await expect(networkStats).toContainText('RED_1');
     await expect(networkStats).toContainText('Fixed_Priority_Network');
-    await expect(networkStats).toContainText('3');
+    await expect(page.getByTestId('timeline-proc-jobs-2')).toHaveText('10');
     const transactionSection = page.getByTestId('timeline-stats-transactions');
     const transactionRows = transactionSection.locator('.timeline-stats-tree-item');
     await expect(transactionRows).toHaveCount(2);
@@ -1574,7 +1574,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     expect(fitMetrics.scrollWidth).toBeLessThanOrEqual(fitMetrics.clientWidth + 2);
     await expect(page.getByTestId('timeline-zoom-range')).toHaveAttribute(
       'title',
-      /fit full horizon 5000.*about 20 time units visible/,
+      /fit full horizon 20000.*about 20 time units visible/,
     );
     await page.getByTestId('timeline-zoom-in').click();
     await expect(page.getByTestId('timeline-zoom-label')).toHaveText('125%');
@@ -1591,7 +1591,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
       page.getByTestId('timeline-export-png').click(),
     ]);
     expect(pngDownload.suggestedFilename()).toBe(
-      'linear-transactions-only-timeline-0-5000.png',
+      'linear-transactions-only-timeline-0-20000.png',
     );
     const fs = await import('node:fs');
     const pngBytes = fs.readFileSync((await pngDownload.path())!);

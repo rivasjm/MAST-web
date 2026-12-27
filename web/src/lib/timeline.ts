@@ -267,7 +267,7 @@ export const TIMELINE_COLORS = [
   '#9333ea',
 ];
 
-export const MAX_TIMELINE_HORIZON = 5000;
+export const MAX_TIMELINE_HORIZON = 20000;
 export const MAX_TIMELINE_SLICES = 20000;
 export const MAX_TIMELINE_EVENTS = 50000;
 export const TIMELINE_MIN_VISIBLE_SPAN = 20;

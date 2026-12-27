@@ -124,10 +124,11 @@ describe('timeline simulator', () => {
       hyperperiodTimelineHorizon(projectSimpleTasks(createEmptyVisualModel())),
     ).toBeNull();
 
+    expect(MAX_TIMELINE_HORIZON).toBe(20000);
     const tooLarge = buildModel([
-      { name: 'a', wcet: '1', period: '17', deadline: '17' },
-      { name: 'b', wcet: '1', period: '19', deadline: '19' },
-      { name: 'c', wcet: '1', period: '23', deadline: '23' },
+      { name: 'a', wcet: '1', period: '101', deadline: '101' },
+      { name: 'b', wcet: '1', period: '103', deadline: '103' },
+      { name: 'c', wcet: '1', period: '107', deadline: '107' },
     ]);
     expect(
       hyperperiodTimelineHorizon(projectSimpleTasks(tooLarge)),
