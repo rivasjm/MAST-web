@@ -3094,19 +3094,63 @@ describe('general timeline model and simulator', () => {
   });
 
   it('projects every bundled example without unsupported-construct rejections', () => {
-    const dir = path.resolve(process.cwd(), 'public', 'examples');
-    const index = JSON.parse(
-      readFileSync(path.join(dir, 'index.json'), 'utf8'),
-    ) as Array<{ file: string }>;
-    expect(index.length).toBe(39);
+    const bundledExamples = [
+      'aperiodic_example',
+      'e1',
+      'e2',
+      'caseva_example',
+      'edf_example',
+      'example_5_3_5_4',
+      'example_5_2_4_1',
+      'example_5_3_5_2',
+      'np_example1_mast',
+      'np_table_16',
+      'example_5_1_2_2',
+      'lehoczky_example_3',
+      'edf_uni_processor_3_tasks',
+      'example_5_3_5_1',
+      'example_5_3_5_3',
+      'example_5_3_6_4',
+      'example_5_3_7_1',
+      'polling_server_example',
+      'sporadic_server_example',
+      'example_5_2_4_2',
+      'controller',
+      'caseva_multi',
+      'example_EDF_3Proc_6Tran',
+      'example_EDF_5Proc_8Tran',
+      'di_natale_preemptible',
+      'di_natale_non_preemptible',
+      'di_natale_w_shared_resource',
+      'simple_fork_join_3proc',
+      'simple_fork_merge_3proc',
+      'example_with_offsets',
+      'example_with_delays',
+      'example_rate_divisor_1',
+      'simple_fork',
+      'simple_fork_join',
+      'example_8_3_1',
+      'example_9_3_4',
+      'linear_transactions_only',
+      'simple_message',
+      'scada_dist',
+    ];
+    expect(bundledExamples).toHaveLength(39);
+    const dir = path.resolve(
+      process.cwd(),
+      '..',
+      'third_party',
+      'mast',
+      'examples',
+    );
     const failures: string[] = [];
-    for (const entry of index) {
+    for (const example of bundledExamples) {
       const parsed = parseMastToVisual(
-        readFileSync(path.join(dir, entry.file), 'utf8'),
+        readFileSync(path.join(dir, `${example}.txt`), 'utf8'),
       );
       const projection = projectTimelineModel(parsed.model);
       if (!projection.eligible) {
-        failures.push(`${entry.file}: ${projection.reasons.join(' | ')}`);
+        failures.push(`${example}: ${projection.reasons.join(' | ')}`);
       }
     }
     expect(failures).toEqual([]);
