@@ -2581,6 +2581,9 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
       page.getByTestId('analysis-transactions'),
     ).toContainText('Response / deadline');
     await expect(firstTxRow.locator('.ratio-cell')).toBeVisible();
+    const ratioFillBox = await firstTxRow.locator('.ratio-cell .bar-fill').boundingBox();
+    expect(ratioFillBox?.width ?? 0).toBeGreaterThan(0);
+    expect(ratioFillBox?.height ?? 0).toBeGreaterThan(0);
     await page.getByTestId('analysis-transaction-toggle-0').click();
     const firstTxExpanded = page.getByTestId('analysis-transaction-tasks-0');
     await expect(firstTxExpanded).toBeVisible();

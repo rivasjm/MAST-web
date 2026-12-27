@@ -1161,6 +1161,7 @@ select:disabled {
 }
 
 .bar {
+  display: block;
   height: 8px;
   border-radius: 999px;
   background: var(--surface-3);
@@ -1170,6 +1171,7 @@ select:disabled {
 }
 
 .bar-fill {
+  display: block;
   height: 100%;
   border-radius: inherit;
   background: var(--accent);
