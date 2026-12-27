@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   createDefaultVisualModel,
@@ -14,6 +16,7 @@ import {
   type ExternalEventType,
   type ServerPolicy,
   type SharedResourceType,
+  type VisualEventHandler,
   type VisualModel,
 } from './mastModel';
 import {
@@ -31,6 +34,7 @@ import {
   simulateTimeline,
   simulateTimelineSystem,
 } from './timeline';
+import { parseMastToVisual } from './mastToVisual';
 import { projectTimelineModel } from './timelineModel';
 import { computeTimelineStats } from './timelineStats';
 
@@ -307,6 +311,71 @@ function buildGeneralModel(spec: GeneralModelSpec): VisualModel {
     };
   }
   return model;
+}
+
+
+interface HandlerModelSpec {
+  period?: string;
+  deadline?: string;
+  internalEvents: Array<{
+    name: string;
+    deadline?: string;
+    referencedEvent?: string;
+  }>;
+  operations: Record<string, string>;
+  servers: Array<{ name: string; priority?: string; deadline?: string }>;
+  handlers: Array<Partial<VisualEventHandler>>;
+}
+
+function buildHandlerModel(spec: HandlerModelSpec): VisualModel {
+  const period = spec.period ?? '20';
+  const base = buildGeneralModel({
+    processors: [{ name: 'cpu', policy: 'fixed_priority' }],
+    tasks: [],
+  });
+  const scheduler = base.schedulers[0];
+  const external = createVisualExternalEvent('e', {
+    type: 'Periodic',
+    period,
+    phase: '0',
+    maxJitter: '0',
+  });
+  const internalEvents = spec.internalEvents.map((event) =>
+    createVisualInternalEvent(event.name, {
+      timingType: event.deadline ? 'Hard_Global_Deadline' : '',
+      deadline: event.deadline ?? '',
+      referencedEvent: event.referencedEvent ?? (event.deadline ? 'e' : ''),
+    }),
+  );
+  const operations = Object.entries(spec.operations).map(([name, wcet]) =>
+    createVisualOperation({ name, worstExecution: wcet }),
+  );
+  const servers = spec.servers.map((server) =>
+    createVisualServer(scheduler.name, {
+      name: server.name,
+      priority: server.priority ?? '1',
+      deadline: server.deadline ?? period,
+    }),
+  );
+  const handlers = spec.handlers.map((handler) =>
+    createVisualEventHandler({
+      ...handler,
+      inputEvent: handler.inputEvent ?? 'e',
+      outputEvent: handler.outputEvent ?? '',
+    }),
+  );
+  return {
+    ...base,
+    servers,
+    operations,
+    transactions: [
+      createVisualTransaction('tr', {
+        externalEvents: [external],
+        internalEvents,
+        handlers,
+      }),
+    ],
+  };
 }
 
 describe('general timeline model and simulator', () => {
@@ -753,5 +822,413 @@ describe('general timeline model and simulator', () => {
       ['tr1.op1', 1],
       ['tr1.op2', 1],
     ]);
+  });
+
+  it('forks with Multicast and waits for all branches with Barrier', () => {
+    const model = buildHandlerModel({
+      internalEvents: [
+        { name: 'f1' },
+        { name: 'f2' },
+        { name: 'g1' },
+        { name: 'g2' },
+        { name: 'joined' },
+        { name: 'o', deadline: '20' },
+      ],
+      operations: { a1: '2', a2: '4', join: '1' },
+      servers: [
+        { name: 's1', priority: '1' },
+        { name: 's2', priority: '2' },
+        { name: 's3', priority: '3' },
+      ],
+      handlers: [
+        { type: 'Multicast', inputEvent: 'e', outputEvents: ['f1', 'f2'] },
+        {
+          type: 'Activity',
+          inputEvent: 'f1',
+          outputEvent: 'g1',
+          operation: 'a1',
+          server: 's1',
+        },
+        {
+          type: 'Activity',
+          inputEvent: 'f2',
+          outputEvent: 'g2',
+          operation: 'a2',
+          server: 's2',
+        },
+        {
+          type: 'Barrier',
+          inputEvents: ['g1', 'g2'],
+          outputEvent: 'joined',
+        },
+        {
+          type: 'Activity',
+          inputEvent: 'joined',
+          outputEvent: 'o',
+          operation: 'join',
+          server: 's3',
+        },
+      ],
+    });
+    const projection = projectTimelineModel(model);
+    expect(projection.eligible).toBe(true);
+    expect(projection.reasons).toEqual([]);
+    expect(projection.transactions?.[0].handlers.map((h) => h.type)).toEqual([
+      'Multicast',
+      'Activity',
+      'Activity',
+      'Barrier',
+      'Activity',
+    ]);
+    const result = simulateTimelineSystem(projection, 20);
+    expect(flatSlices(result)).toEqual([
+      ['tr.a2', 0, 4],
+      ['tr.a1', 4, 6],
+      ['tr.join', 6, 7],
+    ]);
+    const joinJob = result.jobs.find((job) => job.taskName === 'tr.join');
+    expect(joinJob).toMatchObject({ release: 6, finish: 7 });
+    expect(result.transactionJobs?.[0]).toMatchObject({
+      release: 0,
+      deadline: 20,
+      finish: 7,
+      missed: false,
+    });
+  });
+
+  it('merges with Concentrator on every input event arrival', () => {
+    const model = buildHandlerModel({
+      internalEvents: [
+        { name: 'f1' },
+        { name: 'f2' },
+        { name: 'g1' },
+        { name: 'g2' },
+        { name: 'next_in' },
+        { name: 'o', deadline: '20' },
+      ],
+      operations: { a1: '2', a2: '5', next: '1' },
+      servers: [
+        { name: 's1', priority: '2' },
+        { name: 's2', priority: '1' },
+        { name: 's3', priority: '3' },
+      ],
+      handlers: [
+        { type: 'Multicast', inputEvent: 'e', outputEvents: ['f1', 'f2'] },
+        {
+          type: 'Activity',
+          inputEvent: 'f1',
+          outputEvent: 'g1',
+          operation: 'a1',
+          server: 's1',
+        },
+        {
+          type: 'Activity',
+          inputEvent: 'f2',
+          outputEvent: 'g2',
+          operation: 'a2',
+          server: 's2',
+        },
+        {
+          type: 'Concentrator',
+          inputEvents: ['g1', 'g2'],
+          outputEvent: 'next_in',
+        },
+        {
+          type: 'Activity',
+          inputEvent: 'next_in',
+          outputEvent: 'o',
+          operation: 'next',
+          server: 's3',
+        },
+      ],
+    });
+    const projection = projectTimelineModel(model);
+    expect(projection.eligible).toBe(true);
+    const result = simulateTimelineSystem(projection, 20);
+    expect(flatSlices(result)).toEqual([
+      ['tr.a1', 0, 2],
+      ['tr.next', 2, 3],
+      ['tr.a2', 3, 8],
+      ['tr.next', 8, 9],
+    ]);
+    const nextTask = result.tasks.find((task) => task.name === 'tr.next');
+    expect(
+      result.jobs
+        .filter((job) => job.taskIndex === nextTask?.index)
+        .map((job) => [job.release, job.finish]),
+    ).toEqual([
+      [2, 3],
+      [8, 9],
+    ]);
+  });
+
+  it.each([
+    {
+      type: 'Delivery_Server' as const,
+      policyField: { deliveryPolicy: 'RANDOM' as const },
+      label: 'Delivery_Server',
+    },
+    {
+      type: 'Query_Server' as const,
+      policyField: { requestPolicy: 'FIFO' as const },
+      label: 'Query_Server',
+    },
+  ])(
+    'forks an input to all outputs with $label',
+    ({ type, policyField }) => {
+      const model = buildHandlerModel({
+        internalEvents: [
+          { name: 'f1' },
+          { name: 'f2' },
+          { name: 'o1' },
+          { name: 'o2', deadline: '20' },
+        ],
+        operations: { a1: '2', a2: '2' },
+        servers: [
+          { name: 's1', priority: '1' },
+          { name: 's2', priority: '1' },
+        ],
+        handlers: [
+          {
+            type,
+            inputEvent: 'e',
+            outputEvents: ['f1', 'f2'],
+            ...policyField,
+          },
+          {
+            type: 'Activity',
+            inputEvent: 'f1',
+            outputEvent: 'o1',
+            operation: 'a1',
+            server: 's1',
+          },
+          {
+            type: 'Activity',
+            inputEvent: 'f2',
+            outputEvent: 'o2',
+            operation: 'a2',
+            server: 's2',
+          },
+        ],
+      });
+      const projection = projectTimelineModel(model);
+      expect(projection.eligible).toBe(true);
+      expect(projection.transactions?.[0].handlers[0].type).toBe(type);
+      const result = simulateTimelineSystem(projection, 20);
+      expect(flatSlices(result)).toEqual([
+        ['tr.a1', 0, 2],
+        ['tr.a2', 2, 4],
+      ]);
+      expect(result.jobs.map((job) => job.release)).toEqual([0, 0]);
+      expect(result.transactionJobs?.[0]).toMatchObject({
+        finish: 4,
+        missed: false,
+      });
+    },
+  );
+
+  it('delays an event using the Delay handler interval', () => {
+    const model = buildHandlerModel({
+      period: '20',
+      internalEvents: [
+        { name: 'before_delay' },
+        { name: 'after_delay' },
+        { name: 'o', deadline: '10' },
+      ],
+      operations: { first: '1', second: '2' },
+      servers: [
+        { name: 's1', priority: '1' },
+        { name: 's2', priority: '1' },
+      ],
+      handlers: [
+        {
+          type: 'Activity',
+          inputEvent: 'e',
+          outputEvent: 'before_delay',
+          operation: 'first',
+          server: 's1',
+        },
+        {
+          type: 'Delay',
+          inputEvent: 'before_delay',
+          outputEvent: 'after_delay',
+          delayMinInterval: '3',
+          delayMaxInterval: '5',
+        },
+        {
+          type: 'Activity',
+          inputEvent: 'after_delay',
+          outputEvent: 'o',
+          operation: 'second',
+          server: 's2',
+        },
+      ],
+    });
+    const projection = projectTimelineModel(model);
+    expect(projection.eligible).toBe(true);
+    const result = simulateTimelineSystem(projection, 20);
+    expect(flatSlices(result)).toEqual([
+      ['tr.first', 0, 1],
+      ['tr.second', 6, 8],
+    ]);
+    const secondJob = result.jobs.find(
+      (job) => job.taskName === 'tr.second',
+    );
+    expect(secondJob).toMatchObject({ release: 6, finish: 8 });
+    expect(result.transactionJobs?.[0]).toMatchObject({
+      release: 0,
+      finish: 8,
+      deadline: 10,
+      missed: false,
+    });
+  });
+
+  it('applies an Offset relative to its referenced event', () => {
+    const model = buildHandlerModel({
+      period: '20',
+      internalEvents: [
+        { name: 'after_first' },
+        { name: 'after_offset' },
+        { name: 'o', deadline: '10' },
+      ],
+      operations: { first: '2', second: '1' },
+      servers: [
+        { name: 's1', priority: '1' },
+        { name: 's2', priority: '1' },
+      ],
+      handlers: [
+        {
+          type: 'Activity',
+          inputEvent: 'e',
+          outputEvent: 'after_first',
+          operation: 'first',
+          server: 's1',
+        },
+        {
+          type: 'Offset',
+          inputEvent: 'after_first',
+          outputEvent: 'after_offset',
+          delayMinInterval: '5',
+          delayMaxInterval: '5',
+          referencedEvent: 'e',
+        },
+        {
+          type: 'Activity',
+          inputEvent: 'after_offset',
+          outputEvent: 'o',
+          operation: 'second',
+          server: 's2',
+        },
+      ],
+    });
+    const projection = projectTimelineModel(model);
+    expect(projection.eligible).toBe(true);
+    const result = simulateTimelineSystem(projection, 20);
+    expect(flatSlices(result)).toEqual([
+      ['tr.first', 0, 2],
+      ['tr.second', 5, 6],
+    ]);
+  });
+
+  it('divides the activation rate with Rate_Divisor across periodic releases', () => {
+    const model = buildHandlerModel({
+      period: '10',
+      internalEvents: [
+        { name: 'after_first' },
+        { name: 'after_divisor' },
+        { name: 'o', deadline: '30' },
+      ],
+      operations: { first: '1', second: '2' },
+      servers: [
+        { name: 's1', priority: '1' },
+        { name: 's2', priority: '2' },
+      ],
+      handlers: [
+        {
+          type: 'Activity',
+          inputEvent: 'e',
+          outputEvent: 'after_first',
+          operation: 'first',
+          server: 's1',
+        },
+        {
+          type: 'Rate_Divisor',
+          inputEvent: 'after_first',
+          outputEvent: 'after_divisor',
+          rateFactor: '2',
+        },
+        {
+          type: 'Activity',
+          inputEvent: 'after_divisor',
+          outputEvent: 'o',
+          operation: 'second',
+          server: 's2',
+        },
+      ],
+    });
+    const projection = projectTimelineModel(model);
+    expect(projection.eligible).toBe(true);
+    expect(projection.transactions?.[0].handlers[1]).toMatchObject({
+      type: 'Rate_Divisor',
+      rateFactor: 2,
+    });
+    const result = simulateTimelineSystem(projection, 35);
+    expect(flatSlices(result)).toEqual([
+      ['tr.first', 0, 1],
+      ['tr.first', 10, 11],
+      ['tr.second', 11, 13],
+      ['tr.first', 20, 21],
+      ['tr.first', 30, 31],
+      ['tr.second', 31, 33],
+    ]);
+    const firstTask = result.tasks.find((task) => task.name === 'tr.first');
+    const secondTask = result.tasks.find((task) => task.name === 'tr.second');
+    expect(
+      result.jobs.filter((job) => job.taskIndex === firstTask?.index),
+    ).toHaveLength(4);
+    expect(
+      result.jobs
+        .filter((job) => job.taskIndex === secondTask?.index)
+        .map((job) => [job.release, job.finish]),
+    ).toEqual([
+      [11, 13],
+      [31, 33],
+    ]);
+    expect(result.transactionJobs?.map((job) => job.finish)).toEqual([
+      1, 13, 21, 33,
+    ]);
+  });
+
+  it('projects and simulates bundled handler, delay/offset and fork/join examples', () => {
+    const examples = [
+      'simple_fork',
+      'simple_fork_join',
+      'example_with_delays',
+      'example_with_offsets',
+      'example_rate_divisor_1',
+    ];
+    for (const name of examples) {
+      const text = readFileSync(
+        path.resolve(
+          process.cwd(),
+          '..',
+          'third_party',
+          'mast',
+          'examples',
+          `${name}.txt`,
+        ),
+        'utf8',
+      );
+      const parsed = parseMastToVisual(text);
+      expect(parsed.parsed, name).toBe(true);
+      const projection = projectTimelineModel(parsed.model);
+      expect(
+        projection.eligible,
+        `${name}: ${projection.reasons.join('; ')}`,
+      ).toBe(true);
+      const result = simulateTimelineSystem(projection, 200);
+      expect(result.transactions?.length, name).toBeGreaterThan(0);
+      expect(result.transactionJobs?.length, name).toBeGreaterThan(0);
+    }
   });
 });
