@@ -207,12 +207,27 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.locator('.result-meta')).toContainText('classic_rm');
     await expect(page.locator('.result-meta')).toContainText('caseva_example');
     await expect(page.getByTestId('result-metric-utilization')).toContainText('51.84%');
+    await page.getByTestId('result-metric-utilization').click();
+    const utilizationModal = page.getByTestId('utilization-details-modal');
+    await expect(utilizationModal).toBeVisible();
+    await expect(page.getByTestId('utilization-summary')).toContainText('Average');
+    await expect(page.getByTestId('utilization-min')).toHaveText('51.84%');
+    await expect(page.getByTestId('utilization-max')).toHaveText('51.84%');
+    await expect(page.getByTestId('utilization-processor-table')).toContainText(
+      'processor_1',
+    );
+    await page.getByTestId('utilization-details-close').click();
+    await expect(utilizationModal).toHaveCount(0);
     await expect(page.getByTestId('resources-table').locator('tbody tr')).toHaveCount(1);
 
     // Visual result presentation: global, processor, transaction tree and flat tasks.
     await expect(page.getByTestId('result-mode-visual')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('analysis-global')).toBeVisible();
+    await expect(page.getByTestId('analysis-processors')).toContainText('Processors');
     await expect(page.getByTestId('analysis-processors')).toBeVisible();
+    await expect(page.getByTestId('analysis-transactions')).toContainText(
+      'Transactions',
+    );
     await expect(
       page.locator('[data-testid="analysis-transactions"] .analysis-tree-item'),
     ).toHaveCount(5);
@@ -2557,7 +2572,7 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     // The transaction tree row shows the transaction and deadline; expanding
     // reveals its tasks and timing details.
     await expect(page.getByTestId('analysis-transactions')).toContainText(
-      'By transaction',
+      'Transactions',
     );
     const firstTxRow = page.getByTestId('analysis-transaction-row-0');
     await expect(firstTxRow).toContainText('sensor');
@@ -2937,7 +2952,32 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await expect(verdictCard).toContainText('Assignment: Simulated annealing');
     await expect(verdictCard).not.toContainText('-s');
     await expect(page.getByTestId('result-metric-assignment')).toContainText('Parameters changed');
-    await expect(page.getByTestId('assignment-changed')).toBeVisible();
+    await expect(
+      page.getByTestId('tasks-flat-table').locator('.chip-success, .chip-danger').first(),
+    ).toBeVisible();
+    await expect(
+      page.getByTestId('resources-table').locator('.chip-success, .chip-danger').first(),
+    ).toBeVisible();
+    await expect(page.getByTestId('assignment-changed')).toHaveCount(0);
+    await expect(page.getByTestId('assigned-model-details')).toHaveCount(0);
+    await expect(page.getByTestId('analysis-global')).not.toContainText('MAST log');
+    // Assignment details are shown in a popup opened from the Assignment metric card.
+    await page.getByTestId('result-metric-assignment').click();
+    const assignmentModal = page.getByTestId('assignment-details-modal');
+    await expect(assignmentModal).toBeVisible();
+    await expect(assignmentModal).toContainText('Simulated annealing');
+    await expect(page.getByTestId('assignment-details-status')).toContainText(
+      'Scheduling parameters changed',
+    );
+    await expect(page.getByTestId('assignment-summary')).toContainText(
+      'servers changed of',
+    );
+    await expect(page.getByTestId('assignment-diff-table')).toBeVisible();
+    await expect(page.getByTestId('assigned-model-output')).toContainText(
+      'Fixed_Priority_Policy',
+    );
+    await page.getByTestId('assignment-details-close').click();
+    await expect(assignmentModal).toHaveCount(0);
     // Assignment before/after parameters are integrated into the task tables.
     const flatTasksWithAssignment = page.getByTestId('tasks-flat-table');
     await expect(flatTasksWithAssignment.locator('tbody tr')).toHaveCount(5);
@@ -2961,10 +3001,9 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     ]);
     expect(download.suggestedFilename()).toBe('caseva_example-assigned.txt');
 
-    await page.getByTestId('assigned-model-details').locator('summary').click();
-    await expect(page.getByTestId('assigned-model-output')).toContainText('Fixed_Priority_Policy');
-
-    await page.click('[data-testid="save-assigned-system-button"]');
+    const createFromAssigned = page.getByTestId('save-assigned-system-button');
+    await expect(createFromAssigned).toHaveText('Create from assigned');
+    await createFromAssigned.click();
     await expect(page.getByTestId('status-active-case')).toContainText(
       'caseva_example (assigned)',
     );
@@ -2987,12 +3026,17 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await page.click('[data-testid="run-button"]');
     await waitForRunToFinish(page);
     await expect(page.getByTestId('result-status-badge')).toContainText('Schedulable');
-    await expect(page.getByTestId('overview-assignment-no-change')).toContainText(
+    await expect(page.getByTestId('assignment-no-change')).toHaveCount(0);
+    await expect(page.getByTestId('result-metric-assignment')).toContainText(
       'No parameters changed',
     );
-    await expect(page.getByTestId('assignment-no-change')).toContainText(
+    await page.getByTestId('result-metric-assignment').click();
+    await expect(page.getByTestId('assignment-details-modal')).toBeVisible();
+    await expect(page.getByTestId('assignment-details-status')).toContainText(
       'No parameters changed',
     );
+    await page.getByTestId('assignment-details-footer-close').click();
+    await expect(page.getByTestId('assignment-details-modal')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 

@@ -9559,23 +9559,228 @@ select:disabled {
   font-size: 10.5px;
 }
 
-.analysis-assignment-block {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.metric-card-button {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 
-.analysis-assignment-actions {
-  display: flex;
+.metric-card-button:hover {
+  border-color: var(--accent);
+  background: var(--surface-3);
+  box-shadow: 0 0 0 1px var(--accent-soft);
+}
+
+.metric-card-link {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 2px;
+  color: var(--accent-strong);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.util-range {
+  display: block;
+  width: 100%;
+  margin: 3px 0 1px;
+}
+
+.util-range-track {
+  position: relative;
+  display: block;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+}
+
+.util-range-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+}
+
+.util-range-fill.bar-ok {
+  background: linear-gradient(90deg, var(--accent), var(--success));
+}
+
+.util-range-fill.bar-warning {
+  background: var(--amber);
+}
+
+.util-range-fill.bar-danger {
+  background: var(--danger);
+}
+
+.util-range-marker {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--surface);
+  border: 2px solid var(--accent-strong);
+  box-shadow: 0 0 0 1px var(--surface);
+}
+
+.util-range-large .util-range-track {
+  height: 10px;
+}
+
+.util-range-large .util-range-marker {
+  width: 14px;
+  height: 14px;
+}
+
+.util-range-legend {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.util-range-legend > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+}
+
+.util-range-legend strong {
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-weight: 650;
 }
 
 .assignment-cell .param-cell {
   gap: 1px;
   font-size: 9.5px;
   white-space: nowrap;
+}
+
+.assignment-details-modal {
+  width: min(840px, 94vw);
+  max-height: min(780px, 88vh);
+}
+
+.assignment-details-body {
+  gap: 10px;
+}
+
+.assignment-summary-grid,
+.utilization-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+
+.assignment-summary-item,
+.utilization-summary-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-2);
+}
+
+.assignment-summary-label,
+.utilization-summary-label {
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.assignment-summary-item strong,
+.utilization-summary-item strong {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.utilization-details-modal {
+  width: min(780px, 94vw);
+  max-height: min(780px, 88vh);
+}
+
+.utilization-details-body {
+  gap: 10px;
+}
+
+.utilization-range-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-2);
+}
+
+.utilization-details-table {
+  font-size: 11px;
+}
+
+.utilization-details-table th,
+.utilization-details-table td {
+  padding: 5px 8px;
+}
+
+.assignment-summary-hint {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.assignment-modal-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.assignment-modal-title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.assignment-diff-table {
+  font-size: 11px;
+}
+
+.assignment-diff-table th,
+.assignment-diff-table td {
+  padding: 5px 8px;
+}
+
+.assignment-model-output {
+  max-height: 280px;
+  font-size: 11px;
+}
+
+.assignment-log-output {
+  max-height: 140px;
 }
 
 .snapshot-modal .result-tabs-root {

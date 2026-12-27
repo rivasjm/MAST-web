@@ -19,6 +19,7 @@ import {
   type AssignedParameter,
   type ParameterChange,
   type ParameterDiffRow,
+  type ParameterField,
   type ParsedRun,
   type ResponseTime,
   type ResultItem,
@@ -30,7 +31,7 @@ import {
   parseModelStructure,
   type TaskRow,
 } from '../lib/modelStructure';
-import { getTechniqueLabel, getToolInfo } from '../lib/tools';
+import { getTechniqueInfo, getTechniqueLabel, getToolInfo } from '../lib/tools';
 import { slugifyModelName } from '../lib/mastModel';
 import { copyToClipboard, downloadTextFile } from '../lib/download';
 import type { RunView } from '../lib/run';
@@ -223,6 +224,51 @@ function utilTone(value: string | undefined): 'ok' | 'warning' | 'danger' {
   return 'ok';
 }
 
+function formatUtilizationValue(value: number): string {
+  return `${Number(value.toFixed(2))}%`;
+}
+
+function clampPercent(value: number): number {
+  return Math.min(100, Math.max(0, value));
+}
+
+function UtilizationRange({
+  min,
+  average,
+  max,
+  large = false,
+}: {
+  min: number;
+  average: number;
+  max: number;
+  large?: boolean;
+}) {
+  const minPos = clampPercent(min);
+  const maxPos = clampPercent(max);
+  const avgPos = clampPercent(average);
+  const tone = utilTone(formatUtilizationValue(max));
+  return (
+    <span className={`util-range ${large ? 'util-range-large' : ''}`} aria-hidden="true">
+      <span className="util-range-track">
+        <span
+          className={`util-range-fill bar-${tone}`}
+          style={{
+            left: `${minPos}%`,
+            width: `${Math.max(0, maxPos - minPos)}%`,
+          }}
+        />
+        <span className="util-range-marker" style={{ left: `${avgPos}%` }} />
+      </span>
+    </span>
+  );
+}
+
+function SlackChip({ value }: { value?: string }) {
+  if (!value) return <span className="muted">—</span>;
+  const tone = (parsePercent(value) ?? 0) < 0 ? 'chip-danger' : 'chip-success';
+  return <span className={`chip ${tone}`}>{value}</span>;
+}
+
 function rawOutputText(run: RunView): string {
   const parts: string[] = [];
   if (run.outcome.stdout) parts.push(run.outcome.stdout.replace(/\s+$/, ''));
@@ -302,6 +348,13 @@ function displayValue(value: string | undefined): string {
   if (isUnboundedValue(value)) return '∞';
   return value;
 }
+
+const PARAMETER_FIELD_LABELS: Record<ParameterField, string> = {
+  policy: 'Policy',
+  priority: 'Priority',
+  deadline: 'Deadline',
+  preassigned: 'Preassigned',
+};
 
 type SortKey =
   | 'flow'
@@ -614,7 +667,7 @@ function TaskTable({
                   )}
                 </td>
                 <td data-label="Slack" className="num">
-                  {row.slack ?? <span className="muted">—</span>}
+                  <SlackChip value={row.slack} />
                 </td>
                 <td data-label="Utilization" className="num">
                   {row.utilizationPercent !== undefined
@@ -658,10 +711,25 @@ export function ResultsTabs({
   const [expandedTransactions, setExpandedTransactions] = useState<Set<number>>(
     () => new Set(),
   );
+  const [assignmentDetailsOpen, setAssignmentDetailsOpen] = useState(false);
+  const [utilizationDetailsOpen, setUtilizationDetailsOpen] = useState(false);
   useEffect(() => {
     setMode('visual');
     setExpandedTransactions(new Set());
+    setAssignmentDetailsOpen(false);
+    setUtilizationDetailsOpen(false);
   }, [run.id]);
+  useEffect(() => {
+    if (!assignmentDetailsOpen && !utilizationDetailsOpen) return;
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAssignmentDetailsOpen(false);
+        setUtilizationDetailsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [assignmentDetailsOpen, utilizationDetailsOpen]);
 
   const rawText = useMemo(() => rawOutputText(run), [run]);
   const assignedModel = run.outcome.files?.['assigned_model.txt'];
@@ -701,6 +769,43 @@ export function ResultsTabs({
       : 'default');
   const noParametersChanged = diff.compared && !diff.hasChanges;
   const showAssignment = assignmentRequested || Boolean(assignedModel);
+  const techniqueId = technique ?? 'default';
+  const techniqueInfo = getTechniqueInfo(techniqueId);
+  const changedRows = diff.rows.filter((row) => row.changed);
+  const assignedModelStatus = !assignedModel
+    ? 'No assigned model'
+    : !diff.compared
+      ? 'Not comparable'
+      : noParametersChanged
+        ? 'No parameters changed'
+        : 'Parameters changed';
+  const assignmentStatus = !assignedModel
+    ? {
+        title: 'No assigned model was produced',
+        tone: 'warning' as const,
+        icon: 'alertTriangle' as IconName,
+        text: 'Assignment was requested, but MAST did not write an assigned model file. Check the MAST text view for errors or restrictions.',
+      }
+    : !diff.compared
+      ? {
+          title: 'Parameters could not be compared',
+          tone: 'info' as const,
+          icon: 'info' as IconName,
+          text: 'The original model or the assigned model did not contain recognizable Scheduling_Server parameters.',
+        }
+      : noParametersChanged
+        ? {
+            title: 'No parameters changed',
+            tone: 'info' as const,
+            icon: 'info' as IconName,
+            text: 'Assignment ran, but the scheduling parameters in the original model are identical. Check whether tasks are marked Fixed (Preassigned => YES) or try another technique.',
+          }
+        : {
+            title: 'Scheduling parameters changed',
+            tone: 'success' as const,
+            icon: 'checkCircle' as IconName,
+            text: 'The assigned model differs from the original parameters. Changed values are highlighted in the Before/After columns of the transaction and task tables below.',
+          };
   const assignmentContext = useMemo<AssignmentContext>(
     () => ({
       requested: assignmentRequested,
@@ -736,7 +841,21 @@ export function ResultsTabs({
     (parsed.status === 'DONE' ||
       parsed.status === 'NOT_SCHEDULABLE' ||
       structured);
-  const utilResources = parsed.resources.filter((resource) => resource.utilization);
+  const utilizationEntries = parsed.resources.flatMap((resource) => {
+    const numeric = parsePercent(resource.utilization);
+    return numeric === null ? [] : [{ resource, numeric }];
+  });
+  const utilizationStats =
+    utilizationEntries.length === 0
+      ? null
+      : {
+          count: utilizationEntries.length,
+          average:
+            utilizationEntries.reduce((sum, item) => sum + item.numeric, 0) /
+            utilizationEntries.length,
+          min: Math.min(...utilizationEntries.map((item) => item.numeric)),
+          max: Math.max(...utilizationEntries.map((item) => item.numeric)),
+        };
   const totalTimingResults = parsed.transactions.reduce(
     (count, tx) => count + tx.timingResults.length,
     0,
@@ -866,6 +985,18 @@ export function ResultsTabs({
             >
               <Icon name="download" size={13} />
               Assigned .txt
+            </button>
+          )}
+          {assignedModel && onSaveAssigned && (
+            <button
+              type="button"
+              className="btn btn-primary btn-small"
+              onClick={() => onSaveAssigned(assignedModel, run.modelName)}
+              title="Create a new system from the assigned model"
+              data-testid="save-assigned-system-button"
+            >
+              <Icon name="save" size={13} />
+              Create from assigned
             </button>
           )}
         </div>
@@ -1030,22 +1161,6 @@ export function ResultsTabs({
               </div>
             )}
 
-            {assignmentRequested && assignedModel && noParametersChanged && (
-              <div className="alert alert-info" role="status" data-testid="assignment-no-change">
-                <Icon name="info" size={20} />
-                <div>
-                  <p className="alert-title" data-testid="overview-assignment-no-change">
-                    No parameters changed
-                  </p>
-                  <p className="alert-text">
-                    Assignment ran, but the scheduling parameters in the original model
-                    are identical. Check whether tasks are marked Fixed (Preassigned =&gt;
-                    YES) or try another technique.
-                  </p>
-                </div>
-              </div>
-            )}
-
             {showMetrics && (
               <>
                 <div className="metrics-grid">
@@ -1058,49 +1173,53 @@ export function ResultsTabs({
                         : 'Enable Slacks (-s) to calculate it'}
                     </span>
                   </div>
-                  {utilResources.length === 0 ? (
+                  {!utilizationStats ? (
                     <div className="metric-card" data-testid="result-metric-utilization">
                       <span className="metric-label">Utilization</span>
                       <span className="metric-value">—</span>
                       <span className="metric-sub">No utilization data</span>
                     </div>
                   ) : (
-                    utilResources.map((resource, index) => {
-                      const tone = utilTone(resource.utilization);
-                      const numeric = parsePercent(resource.utilization);
-                      return (
-                        <div
-                          className="metric-card"
-                          key={resource.name}
-                          data-testid={
-                            index === 0
-                              ? 'result-metric-utilization'
-                              : `result-utilization-${resource.name}`
-                          }
-                        >
-                          <span className="metric-label">
-                            Utilization · {resource.name}
-                          </span>
-                          <span className="metric-value">
-                            {resource.utilization ?? '—'}
-                          </span>
-                          <div className="bar bar-thin">
-                            <div
-                              className={`bar-fill bar-${tone}`}
-                              style={{
-                                width: `${Math.min(100, Math.max(0, numeric ?? 0))}%`,
-                              }}
-                            />
-                          </div>
-                          <span className="metric-sub">
-                            Processor {resource.name}
-                            {parsed.resources.length > 1
-                              ? ` (${index + 1} of ${utilResources.length} processors with utilization)`
-                              : ''}
-                          </span>
-                        </div>
-                      );
-                    })
+                    <button
+                      type="button"
+                      className="metric-card metric-card-button utilization-metric-card"
+                      onClick={() => setUtilizationDetailsOpen(true)}
+                      title="View utilization by processor"
+                      aria-haspopup="dialog"
+                      data-testid="result-metric-utilization"
+                    >
+                      <span className="metric-label">Utilization</span>
+                      <span className="metric-value">
+                        {formatUtilizationValue(utilizationStats.average)}
+                      </span>
+                      <UtilizationRange
+                        min={utilizationStats.min}
+                        average={utilizationStats.average}
+                        max={utilizationStats.max}
+                      />
+                      <span className="util-range-legend">
+                        <span>
+                          Min <strong>{formatUtilizationValue(utilizationStats.min)}</strong>
+                        </span>
+                        <span>
+                          Avg{' '}
+                          <strong>
+                            {formatUtilizationValue(utilizationStats.average)}
+                          </strong>
+                        </span>
+                        <span>
+                          Max <strong>{formatUtilizationValue(utilizationStats.max)}</strong>
+                        </span>
+                      </span>
+                      <span className="metric-sub">
+                        Average across {utilizationStats.count} processor
+                        {utilizationStats.count === 1 ? '' : 's'}
+                      </span>
+                      <span className="metric-card-link">
+                        View details
+                        <Icon name="chevronRight" size={11} />
+                      </span>
+                    </button>
                   )}
                   <div className="metric-card">
                     <span className="metric-label">Transactions</span>
@@ -1113,21 +1232,26 @@ export function ResultsTabs({
                     <span className="metric-sub">Maximum over all events</span>
                   </div>
                   {assignmentRequested && (
-                    <div className="metric-card" data-testid="result-metric-assignment">
+                    <button
+                      type="button"
+                      className="metric-card metric-card-button"
+                      onClick={() => setAssignmentDetailsOpen(true)}
+                      title="View assignment details"
+                      aria-haspopup="dialog"
+                      data-testid="result-metric-assignment"
+                    >
                       <span className="metric-label">Assignment</span>
                       <span className="metric-value metric-value-small">
-                        {!assignedModel
-                          ? 'No assigned model'
-                          : !diff.compared
-                            ? 'Not comparable'
-                            : noParametersChanged
-                              ? 'No parameters changed'
-                              : 'Parameters changed'}
+                        {assignedModelStatus}
                       </span>
                       <span className="metric-sub">
                         {technique ? getTechniqueLabel(technique) : 'Assignment (-p)'}
                       </span>
-                    </div>
+                      <span className="metric-card-link">
+                        View details
+                        <Icon name="chevronRight" size={11} />
+                      </span>
+                    </button>
                   )}
                 </div>
 
@@ -1168,74 +1292,7 @@ export function ResultsTabs({
               </div>
             )}
 
-            {assignedModel && (
-              <div className="analysis-assignment-block" data-testid="analysis-assignment">
-                {noParametersChanged ? (
-                  <div className="alert alert-info" role="status">
-                    <Icon name="info" size={20} />
-                    <div>
-                      <p className="alert-title">Assignment parameters</p>
-                      <p className="alert-text">
-                        MAST returned the same scheduling parameters as in the original
-                        model; before/after columns below are unchanged.
-                      </p>
-                    </div>
-                  </div>
-                ) : diff.compared ? (
-                  <div className="alert alert-success" role="status" data-testid="assignment-changed">
-                    <Icon name="checkCircle" size={20} />
-                    <div>
-                      <p className="alert-title">Scheduling parameters changed</p>
-                      <p className="alert-text">
-                        The assigned model differs from the original parameters. Changed
-                        values are highlighted in the Before/After columns of the
-                        transaction and task tables below.
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="alert alert-info" role="status">
-                    <Icon name="info" size={20} />
-                    <div>
-                      <p className="alert-title">Parameters could not be compared</p>
-                      <p className="alert-text">
-                        The original model or the assigned model did not contain
-                        recognizable Scheduling_Server parameters.
-                      </p>
-                    </div>
-                  </div>
-                )}
-                <div className="analysis-assignment-actions">
-                  {onSaveAssigned && (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-small"
-                      onClick={() => onSaveAssigned(assignedModel, run.modelName)}
-                      data-testid="save-assigned-system-button"
-                    >
-                      <Icon name="save" size={14} />
-                      Create system from assigned model
-                    </button>
-                  )}
-                  <span className="field-hint">
-                    {diff.rows.filter((row) => row.changed).length} server
-                    {diff.rows.filter((row) => row.changed).length === 1 ? '' : 's'}{' '}
-                    changed of {assignedParams.length} assigned.
-                  </span>
-                </div>
-                <details className="details-box" data-testid="assigned-model-details">
-                  <summary>
-                    <Icon name="fileText" size={15} />
-                    Assigned model (.txt)
-                  </summary>
-                  <pre className="raw-output" data-testid="assigned-model-output">
-                    {assignedModel}
-                  </pre>
-                </details>
-              </div>
-            )}
-
-            {extraMessages.length > 0 && (
+            {extraMessages.length > 0 && !showAssignment && (
               <details className="details-box">
                 <summary>
                   <Icon name="list" size={15} />
@@ -1248,7 +1305,7 @@ export function ResultsTabs({
 
           <section className="analysis-results-section" data-testid="analysis-processors">
             <h3 className="analysis-section-title">
-              By processor
+              Processors
               <span className="count-pill">{parsed.resources.length}</span>
             </h3>
             {parsed.resources.length === 0 ? (
@@ -1294,7 +1351,7 @@ export function ResultsTabs({
                             </div>
                           </td>
                           <td data-label="Slack" className="num">
-                            {resource.slack ?? <span className="muted">—</span>}
+                            <SlackChip value={resource.slack} />
                           </td>
                           <td data-label="Other" className="small">
                             {resource.extra.length > 0
@@ -1312,7 +1369,7 @@ export function ResultsTabs({
 
           <section className="analysis-results-section" data-testid="analysis-transactions">
             <h3 className="analysis-section-title">
-              By transaction
+              Transactions
               <span className="count-pill">{parsed.transactions.length}</span>
             </h3>
             {parsed.transactions.length === 0 ? (
@@ -1380,19 +1437,7 @@ export function ResultsTabs({
                         <span>{txWorst.value}</span>
                         <span>{displayValue(deadline)}</span>
                         <span className="analysis-slack-cell">
-                          {tx.slack !== undefined ? (
-                            <span
-                              className={`chip ${
-                                (parsePercent(tx.slack) ?? 0) < 0
-                                  ? 'chip-danger'
-                                  : 'chip-success'
-                              }`}
-                            >
-                              {tx.slack}
-                            </span>
-                          ) : (
-                            '—'
-                          )}
+                          <SlackChip value={tx.slack} />
                         </span>
                         <div className="analysis-tree-ratio">
                           <ResponseDeadlineBar
@@ -1576,6 +1621,324 @@ export function ResultsTabs({
               <pre className="raw-output">{parserLis}</pre>
             </details>
           )}
+        </div>
+      )}
+
+      {utilizationDetailsOpen && utilizationStats && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setUtilizationDetailsOpen(false);
+          }}
+        >
+          <div
+            className="modal utilization-details-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Utilization by processor"
+            data-testid="utilization-details-modal"
+          >
+            <div className="modal-head">
+              <div>
+                <p className="eyebrow">Utilization by processor</p>
+                <h2>
+                  {formatUtilizationValue(utilizationStats.average)}
+                  <span className="badge tone-info">
+                    {utilizationStats.count} processor
+                    {utilizationStats.count === 1 ? '' : 's'}
+                  </span>
+                </h2>
+                <p className="modal-subtitle">
+                  Model: {run.modelName} · Tool: {run.tool}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon btn-small"
+                onClick={() => setUtilizationDetailsOpen(false)}
+                aria-label="Close utilization details"
+                data-testid="utilization-details-close"
+              >
+                <Icon name="x" size={15} />
+              </button>
+            </div>
+            <div className="modal-body utilization-details-body">
+              <div className="utilization-summary-grid" data-testid="utilization-summary">
+                <div className="utilization-summary-item">
+                  <span className="utilization-summary-label">Average</span>
+                  <strong>{formatUtilizationValue(utilizationStats.average)}</strong>
+                </div>
+                <div className="utilization-summary-item">
+                  <span className="utilization-summary-label">Minimum</span>
+                  <strong data-testid="utilization-min">
+                    {formatUtilizationValue(utilizationStats.min)}
+                  </strong>
+                </div>
+                <div className="utilization-summary-item">
+                  <span className="utilization-summary-label">Maximum</span>
+                  <strong data-testid="utilization-max">
+                    {formatUtilizationValue(utilizationStats.max)}
+                  </strong>
+                </div>
+              </div>
+              <div className="utilization-range-panel">
+                <UtilizationRange
+                  min={utilizationStats.min}
+                  average={utilizationStats.average}
+                  max={utilizationStats.max}
+                  large
+                />
+                <div className="util-range-legend">
+                  <span>
+                    Min <strong>{formatUtilizationValue(utilizationStats.min)}</strong>
+                  </span>
+                  <span>
+                    Avg <strong>{formatUtilizationValue(utilizationStats.average)}</strong>
+                  </span>
+                  <span>
+                    Max <strong>{formatUtilizationValue(utilizationStats.max)}</strong>
+                  </span>
+                </div>
+              </div>
+              <section
+                className="assignment-modal-section"
+                data-testid="utilization-processors-section"
+              >
+                <h3 className="assignment-modal-title">
+                  Processors ({parsed.resources.length})
+                </h3>
+                <div className="table-scroll">
+                  <table
+                    className="data-table utilization-details-table"
+                    data-testid="utilization-processor-table"
+                  >
+                    <thead>
+                      <tr>
+                        <th>Processor</th>
+                        <th>Utilization</th>
+                        <th>Slack</th>
+                        <th>Other</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {parsed.resources.map((resource, index) => {
+                        const tone = utilTone(resource.utilization);
+                        const numeric = parsePercent(resource.utilization);
+                        return (
+                          <tr
+                            key={resource.name}
+                            data-testid={`utilization-processor-row-${index}`}
+                          >
+                            <td className="mono">{resource.name}</td>
+                            <td data-label="Utilization">
+                              <div className="util-cell">
+                                <div className="bar bar-thin">
+                                  <div
+                                    className={`bar-fill bar-${tone}`}
+                                    style={{
+                                      width: `${clampPercent(numeric ?? 0)}%`,
+                                    }}
+                                  />
+                                </div>
+                                <span className="num">
+                                  {resource.utilization ?? '—'}
+                                </span>
+                              </div>
+                            </td>
+                            <td data-label="Slack" className="num">
+                              <SlackChip value={resource.slack} />
+                            </td>
+                            <td data-label="Other" className="small">
+                              {resource.extra.length > 0
+                                ? extraItems(resource.extra)
+                                : '—'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                onClick={() => setUtilizationDetailsOpen(false)}
+                data-testid="utilization-details-footer-close"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {assignmentDetailsOpen && assignmentRequested && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setAssignmentDetailsOpen(false);
+          }}
+        >
+          <div
+            className="modal assignment-details-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Assignment details"
+            data-testid="assignment-details-modal"
+          >
+            <div className="modal-head">
+              <div>
+                <p className="eyebrow">Assignment details</p>
+                <h2>
+                  {techniqueInfo.label}
+                  <span className={`badge tone-${assignmentStatus.tone}`}>
+                    {assignedModelStatus}
+                  </span>
+                </h2>
+                <p className="modal-subtitle">
+                  Model: {run.modelName} · Tool: {run.tool}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon btn-small"
+                onClick={() => setAssignmentDetailsOpen(false)}
+                aria-label="Close assignment details"
+                data-testid="assignment-details-close"
+              >
+                <Icon name="x" size={15} />
+              </button>
+            </div>
+            <div className="modal-body assignment-details-body">
+              <div
+                className={`alert alert-${assignmentStatus.tone}`}
+                role="status"
+                data-testid="assignment-details-status"
+              >
+                <Icon name={assignmentStatus.icon} size={20} />
+                <div>
+                  <p className="alert-title">{assignmentStatus.title}</p>
+                  <p className="alert-text">{assignmentStatus.text}</p>
+                </div>
+              </div>
+
+              <div className="assignment-summary-grid" data-testid="assignment-summary">
+                <div className="assignment-summary-item">
+                  <span className="assignment-summary-label">Technique</span>
+                  <strong>{techniqueInfo.label}</strong>
+                  <span className="assignment-summary-hint">
+                    {techniqueInfo.description}
+                  </span>
+                </div>
+                <div className="assignment-summary-item">
+                  <span className="assignment-summary-label">Servers changed</span>
+                  <strong data-testid="assignment-changed-count">
+                    {changedRows.length}
+                  </strong>
+                  <span className="assignment-summary-hint">
+                    server{changedRows.length === 1 ? '' : 's'} changed of{' '}
+                    {assignedParams.length} assigned
+                  </span>
+                </div>
+                <div className="assignment-summary-item">
+                  <span className="assignment-summary-label">Model</span>
+                  <strong>{run.modelName}</strong>
+                  <span className="assignment-summary-hint">Tool: {run.tool}</span>
+                </div>
+              </div>
+
+              {changedRows.length > 0 && (
+                <section
+                  className="assignment-modal-section"
+                  data-testid="assignment-changes-section"
+                >
+                  <h3 className="assignment-modal-title">Changed parameters</h3>
+                  <div className="table-scroll">
+                    <table
+                      className="data-table assignment-diff-table"
+                      data-testid="assignment-diff-table"
+                    >
+                      <thead>
+                        <tr>
+                          <th>Server</th>
+                          <th>Parameter</th>
+                          <th>Before</th>
+                          <th>After</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {changedRows.flatMap((row) =>
+                          row.changes.map((change) => (
+                            <tr
+                              key={`${row.server}-${change.field}`}
+                              data-testid={`assignment-change-row-${row.server}-${change.field}`}
+                            >
+                              <td className="mono">{row.server}</td>
+                              <td>{PARAMETER_FIELD_LABELS[change.field]}</td>
+                              <td className="mono">{change.before}</td>
+                              <td className="mono diff-changed">{change.after}</td>
+                            </tr>
+                          )),
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+
+              {assignedModel && (
+                <section
+                  className="assignment-modal-section"
+                  data-testid="assigned-model-section"
+                >
+                  <h3 className="assignment-modal-title">
+                    <Icon name="fileText" size={14} />
+                    Assigned model (.txt)
+                  </h3>
+                  <pre
+                    className="raw-output assignment-model-output"
+                    data-testid="assigned-model-output"
+                  >
+                    {assignedModel}
+                  </pre>
+                </section>
+              )}
+
+              {extraMessages.length > 0 && (
+                <section
+                  className="assignment-modal-section"
+                  data-testid="assignment-log-section"
+                >
+                  <h3 className="assignment-modal-title">
+                    <Icon name="list" size={14} />
+                    MAST log ({extraMessages.length}{' '}
+                    {extraMessages.length === 1 ? 'line' : 'lines'})
+                  </h3>
+                  <pre
+                    className="log-output assignment-log-output"
+                    data-testid="assignment-log-output"
+                  >
+                    {extraMessages.join('\n')}
+                  </pre>
+                </section>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                onClick={() => setAssignmentDetailsOpen(false)}
+                data-testid="assignment-details-footer-close"
+              >
+                Close
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
