@@ -7,16 +7,16 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { SimpleTaskProjection } from '../lib/simpleTasks';
 import {
   defaultTimelineHorizon,
   hyperperiodTimelineHorizon,
   MAX_TIMELINE_HORIZON,
-  simulateTimeline,
+  simulateTimelineSystem,
   type TimelineJob,
-  type TimelinePolicy,
+  type TimelineProcessorMeta,
   type TimelineResult,
   type TimelineSlice,
+  type TimelineSystemProjection,
   type TimelineTaskMeta,
   type TimelineView,
 } from '../lib/timeline';
@@ -53,8 +53,7 @@ export interface TimelineSimulationSnapshot {
 }
 
 interface TimelineEditorProps {
-  projection: SimpleTaskProjection;
-  policy: TimelinePolicy;
+  projection: TimelineSystemProjection;
   systemName: string;
   dirty: boolean;
   simulation: TimelineSimulationSnapshot | null;
@@ -101,7 +100,6 @@ function safeFilename(value: string): string {
 
 export function TimelineEditor({
   projection,
-  policy,
   systemName,
   dirty,
   simulation,
@@ -124,7 +122,9 @@ export function TimelineEditor({
   );
   const [horizonError, setHorizonError] = useState('');
   const [view, setView] = useState<TimelineView>('processor');
-  const [processorExpanded, setProcessorExpanded] = useState(false);
+  const [expandedProcessorIds, setExpandedProcessorIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [statsOpen, setStatsOpen] = useState(false);
   const [statsHeight, setStatsHeight] = useState(240);
   const [statsResizing, setStatsResizing] = useState(false);
@@ -161,7 +161,9 @@ export function TimelineEditor({
   const emptyResult = useMemo<TimelineResult>(
     () => ({
       horizon: defaultHorizon,
-      policy,
+      policy: projection.processors[0]?.policy ?? 'fixed_priority',
+      mixedPolicies: false,
+      processors: [],
       tasks: [],
       resources: [],
       jobs: [],
@@ -170,7 +172,7 @@ export function TimelineEditor({
       events: 0,
       finishCount: 0,
     }),
-    [defaultHorizon, policy],
+    [defaultHorizon, projection.processors],
   );
   // The simulator only runs when the user presses Simulate (or Enter in Until).
   const result = simulatedResult ?? emptyResult;
@@ -229,9 +231,23 @@ export function TimelineEditor({
         ? `Job release: ${formatTime(job.release)} · deadline: ${formatTime(job.deadline)}`
         : '',
       task
-        ? result.policy === 'edf'
-          ? `WCET ${task.wcet} · Period ${task.period} · Task deadline ${task.deadline} · Scheduling deadline ${task.schedulingDeadline}`
-          : `WCET ${task.wcet} · Period ${task.period} · Task deadline ${task.deadline} · Priority ${task.priority}`
+        ? task.policy === 'edf'
+          ? `WCET ${task.wcet} · ${
+              task.eventKind === 'sporadic' ? 'Min interarrival' : 'Period'
+            } ${task.period}${
+              task.eventKind === 'periodic' && task.phase > 0
+                ? ` · Phase ${task.phase}`
+                : ''
+            } · Task deadline ${task.deadline} · Scheduling deadline ${task.schedulingDeadline}`
+          : `WCET ${task.wcet} · ${
+              task.eventKind === 'sporadic' ? 'Min interarrival' : 'Period'
+            } ${task.period}${
+              task.eventKind === 'periodic' && task.phase > 0
+                ? ` · Phase ${task.phase}`
+                : ''
+            } · Task deadline ${task.deadline} · Priority ${task.priority}${
+              task.serverPolicy === 'non_preemptive_fp' ? ' (non-preemptive)' : ''
+            }`
         : '',
       task && task.resourceNames.length > 0
         ? `Locks: ${task.resourceNames.join(', ')}`
@@ -343,7 +359,7 @@ export function TimelineEditor({
       capped ? `Horizon is capped at ${MAX_TIMELINE_HORIZON}.` : '',
     );
     setTooltip(null);
-    const nextResult = simulateTimeline(projection, policy, value);
+    const nextResult = simulateTimelineSystem(projection, value);
     setSimulatedResult(nextResult);
     onSimulate(nextResult);
   };
@@ -451,7 +467,7 @@ export function TimelineEditor({
       view,
       from,
       to,
-      processorExpanded,
+      expandedProcessorIds: [...expandedProcessorIds],
     });
     const filename = `${safeFilename(systemName)}-timeline-${formatTime(from)}-${formatTime(to)}.${format}`;
     if (format === 'png') {
@@ -483,10 +499,35 @@ export function TimelineEditor({
     return entry.unbounded ? '∞' : entry.value;
   };
 
-  const policySummary = (task: TimelineTaskMeta): string =>
-    result.policy === 'edf'
-      ? `C ${task.wcet} · T ${task.period} · D ${task.deadline} · SD ${task.schedulingDeadline}`
-      : `C ${task.wcet} · T ${task.period} · D ${task.deadline} · P ${task.priority}`;
+  const policySummary = (task: TimelineTaskMeta): string => {
+    const periodLabel = task.eventKind === 'sporadic' ? 'Tmin' : 'T';
+    const phaseSuffix =
+      task.eventKind === 'periodic' && task.phase > 0 ? ` · Ph ${task.phase}` : '';
+    const processorSuffix =
+      result.processors.length > 1 ? ` · ${task.processorName}` : '';
+    const base =
+      task.policy === 'edf'
+        ? `C ${task.wcet} · ${periodLabel} ${task.period}${phaseSuffix} · D ${task.deadline} · SD ${task.schedulingDeadline}`
+        : `C ${task.wcet} · ${periodLabel} ${task.period}${phaseSuffix} · D ${task.deadline} · P ${task.priority}${
+            task.serverPolicy === 'non_preemptive_fp' ? ' · NP' : ''
+          }`;
+    return `${base}${processorSuffix}`;
+  };
+
+  const toggleProcessor = (processorId: string) => {
+    setExpandedProcessorIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(processorId)) next.delete(processorId);
+      else next.add(processorId);
+      return next;
+    });
+  };
+
+  const processorTestId = (
+    base: string,
+    index: number,
+    total: number,
+  ): string => (total === 1 || index === 0 ? base : `${base}-${index}`);
 
   const renderTaskRow = (task: TimelineTaskMeta, treeChild = false) => (
     <div
@@ -602,6 +643,15 @@ export function TimelineEditor({
 
   const taskLanes = result.tasks;
   const resourcesById = new Map(result.resources.map((resource) => [resource.id, resource.name]));
+  const policyLabel = result.mixedPolicies
+    ? 'Per-processor'
+    : result.policy === 'edf'
+      ? 'EDF'
+      : 'Fixed Priority';
+  const tasksForProcessor = (processor: TimelineProcessorMeta) =>
+    processor.taskIndexes
+      .map((index) => result.tasks[index])
+      .filter((task): task is TimelineTaskMeta => Boolean(task));
 
   return (
     <div
@@ -736,7 +786,7 @@ export function TimelineEditor({
           data-testid="timeline-toolbar-hint"
         >
           {hasSimulation
-            ? `${result.policy === 'edf' ? 'EDF' : 'Fixed Priority'} · ${result.jobs.length} jobs · ${result.slices.length} execution slices${
+            ? `${policyLabel} · ${result.jobs.length} jobs · ${result.slices.length} execution slices${
                 outdated ? ' · Outdated' : ''
               }`
             : 'Not simulated yet · set Until and press Simulate'}
@@ -791,8 +841,8 @@ export function TimelineEditor({
         <div className="timeline-empty" data-testid="timeline-empty">
           <Icon name="timeline" size={26} />
           <p>
-            The saved model has no periodic tasks. Add tasks in the Simple editor and save to
-            simulate them.
+            The saved model has no simulatable tasks. Add periodic or sporadic tasks and save
+            the model to simulate it.
           </p>
         </div>
       ) : (
@@ -826,54 +876,86 @@ export function TimelineEditor({
 
             {view === 'processor' ? (
               <>
-                <div className="timeline-row timeline-processor-row">
-                  <div className="timeline-label-cell timeline-processor-label">
-                    <button
-                      type="button"
-                      className="timeline-tree-toggle"
-                      onClick={() => setProcessorExpanded((value) => !value)}
-                      aria-expanded={processorExpanded}
-                      aria-controls="timeline-processor-children"
-                      aria-label={
-                        processorExpanded
-                          ? 'Collapse task timelines'
-                          : 'Expand task timelines'
-                      }
-                      title={
-                        processorExpanded
-                          ? 'Hide individual task timelines'
-                          : 'Show individual task timelines'
-                      }
-                      data-testid="timeline-processor-toggle"
-                    >
-                      <Icon
-                        name={processorExpanded ? 'chevronDown' : 'chevronRight'}
-                        size={13}
-                      />
-                    </button>
-                    <span className="timeline-label-icon">
-                      <Icon name="cpu" size={13} />
-                    </span>
-                    <span className="timeline-label-text">
-                      <strong>Processor</strong>
-                      <small>{systemName}</small>
-                    </span>
-                  </div>
-                  <div className="timeline-track" style={{ width: timeWidth }}>
-                    {renderTrackGrid()}
-                    {result.slices.map((slice, index) =>
-                      renderSlice(slice, index),
-                    )}
-                  </div>
-                </div>
-                <div
-                  id="timeline-processor-children"
-                  className="timeline-processor-children"
-                  data-testid="timeline-processor-children"
-                >
-                  {processorExpanded &&
-                    taskLanes.map((task) => renderTaskRow(task, true))}
-                </div>
+                {result.processors.map((processor) => {
+                  const expanded = expandedProcessorIds.has(processor.id);
+                  const procTasks = tasksForProcessor(processor);
+                  const total = result.processors.length;
+                  const toggleId = processorTestId(
+                    'timeline-processor-toggle',
+                    processor.index,
+                    total,
+                  );
+                  const childrenId =
+                    total === 1
+                      ? 'timeline-processor-children'
+                      : `timeline-processor-children-${processor.index}`;
+                  return (
+                    <div className="timeline-processor-group" key={processor.id}>
+                      <div className="timeline-row timeline-processor-row">
+                        <div className="timeline-label-cell timeline-processor-label">
+                          <button
+                            type="button"
+                            className="timeline-tree-toggle"
+                            onClick={() => toggleProcessor(processor.id)}
+                            aria-expanded={expanded}
+                            aria-controls={childrenId}
+                            aria-label={
+                              expanded
+                                ? 'Collapse task timelines'
+                                : 'Expand task timelines'
+                            }
+                            title={
+                              expanded
+                                ? 'Hide individual task timelines'
+                                : 'Show individual task timelines'
+                            }
+                            data-testid={toggleId}
+                          >
+                            <Icon
+                              name={expanded ? 'chevronDown' : 'chevronRight'}
+                              size={13}
+                            />
+                          </button>
+                          <span className="timeline-label-icon">
+                            <Icon name="cpu" size={13} />
+                          </span>
+                          <span className="timeline-label-text">
+                            <strong>{processor.name}</strong>
+                            <small>
+                              {processor.name === 'Processor'
+                                ? systemName
+                                : `${processor.schedulerName} · ${
+                                    processor.policy === 'edf'
+                                      ? 'EDF'
+                                      : 'Fixed Priority'
+                                  }`}
+                            </small>
+                          </span>
+                        </div>
+                        <div className="timeline-track" style={{ width: timeWidth }}>
+                          {renderTrackGrid()}
+                          {result.slices.map((slice, index) =>
+                            slice.processorIndex === processor.index
+                              ? renderSlice(slice, index)
+                              : null,
+                          )}
+                        </div>
+                      </div>
+                      <div
+                        id={childrenId}
+                        className="timeline-processor-children"
+                        data-testid={
+                          total === 1
+                            ? 'timeline-processor-children'
+                            : `timeline-processor-children-${processor.index}`
+                        }
+                      >
+                        {expanded &&
+                          procTasks.map((task) => renderTaskRow(task, true))}
+                      </div>
+                    </div>
+                  );
+                })}
               </>
             ) : (
               taskLanes.map((task) => renderTaskRow(task))
@@ -1051,53 +1133,82 @@ export function TimelineEditor({
                           <span>Unfinished</span>
                           <span>Worst obs.</span>
                         </div>
-                        <div
-                          className="timeline-stats-row"
-                          data-testid="timeline-processor-stats-row"
-                        >
-                          <span className="timeline-stats-col-name timeline-stats-name-cell">
-                            <span className="timeline-label-icon">
-                              <Icon name="cpu" size={13} />
-                            </span>
-                            <span className="timeline-stats-task-name">
-                              <strong>Processor</strong>
-                              <small>{systemName}</small>
-                            </span>
-                          </span>
-                          <span data-testid="timeline-proc-utilization">
-                            {stats.processor.busyPercent.toFixed(1)}%
-                          </span>
-                          <span>{formatTime(stats.processor.busy)}</span>
-                          <span>{formatTime(stats.processor.idle)}</span>
-                          <span>{stats.processor.slices}</span>
-                          <span data-testid="timeline-proc-jobs">
-                            {stats.processor.jobs}
-                          </span>
-                          <span>{stats.processor.completed}</span>
-                          <span
-                            className={
-                              stats.processor.missed > 0
-                                ? 'timeline-stats-missed'
-                                : undefined
-                            }
+                        {stats.processors.map((processorStats, index, list) => (
+                          <div
+                            className="timeline-stats-row"
+                            key={processorStats.id}
+                            data-testid={processorTestId(
+                              'timeline-processor-stats-row',
+                              index,
+                              list.length,
+                            )}
                           >
-                            {stats.processor.missed}
-                          </span>
-                          <span>{stats.processor.unfinished}</span>
-                          <span
-                            className="timeline-worst-value"
-                            title={
-                              stats.globalWorst
-                                ? `${stats.globalWorst.taskName} #${stats.globalWorst.jobNumber}`
-                                : 'No completed jobs'
-                            }
-                            data-testid="timeline-proc-worst"
-                          >
-                            {stats.processor.worstResponse !== null
-                              ? `★ ${formatTime(stats.processor.worstResponse)}`
-                              : '—'}
-                          </span>
-                        </div>
+                            <span className="timeline-stats-col-name timeline-stats-name-cell">
+                              <span className="timeline-label-icon">
+                                <Icon name="cpu" size={13} />
+                              </span>
+                              <span className="timeline-stats-task-name">
+                                <strong>{processorStats.name}</strong>
+                                <small>
+                                  {processorStats.name === 'Processor'
+                                    ? systemName
+                                    : processorStats.policy === 'edf'
+                                      ? 'EDF'
+                                      : 'Fixed Priority'}
+                                </small>
+                              </span>
+                            </span>
+                            <span
+                              data-testid={processorTestId(
+                                'timeline-proc-utilization',
+                                index,
+                                list.length,
+                              )}
+                            >
+                              {processorStats.busyPercent.toFixed(1)}%
+                            </span>
+                            <span>{formatTime(processorStats.busy)}</span>
+                            <span>{formatTime(processorStats.idle)}</span>
+                            <span>{processorStats.slices}</span>
+                            <span
+                              data-testid={processorTestId(
+                                'timeline-proc-jobs',
+                                index,
+                                list.length,
+                              )}
+                            >
+                              {processorStats.jobs}
+                            </span>
+                            <span>{processorStats.completed}</span>
+                            <span
+                              className={
+                                processorStats.missed > 0
+                                  ? 'timeline-stats-missed'
+                                  : undefined
+                              }
+                            >
+                              {processorStats.missed}
+                            </span>
+                            <span>{processorStats.unfinished}</span>
+                            <span
+                              className="timeline-worst-value"
+                              title={
+                                processorStats.worstTaskName
+                                  ? `${processorStats.worstTaskName} #${processorStats.worstJobNumber}`
+                                  : 'No completed jobs'
+                              }
+                              data-testid={processorTestId(
+                                'timeline-proc-worst',
+                                index,
+                                list.length,
+                              )}
+                            >
+                              {processorStats.worstResponse !== null
+                                ? `★ ${formatTime(processorStats.worstResponse)}`
+                                : '—'}
+                            </span>
+                          </div>
+                        ))}
                       </div>
                     </div>
                   </section>

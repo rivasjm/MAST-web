@@ -12,6 +12,7 @@ export interface TimelineExportOptions {
   from: number;
   to: number;
   processorExpanded?: boolean;
+  expandedProcessorIds?: string[];
 }
 
 export interface TimelineExportCanvas {
@@ -80,13 +81,29 @@ export function renderTimelineExport({
   from,
   to,
   processorExpanded = false,
+  expandedProcessorIds,
 }: TimelineExportOptions): TimelineExportCanvas {
   const range = Math.max(0.01, to - from);
   const taskRows = result.tasks.length;
-  const expandedProcessor = view === 'processor' && processorExpanded;
+  const isProcessorExpanded = (processorId: string) =>
+    view === 'processor' &&
+    (expandedProcessorIds
+      ? expandedProcessorIds.includes(processorId)
+      : processorExpanded);
+  const processorChildRows = (processorId: string) => {
+    if (!isProcessorExpanded(processorId)) return 0;
+    const count = result.tasks.filter(
+      (task) => task.processorId === processorId,
+    ).length;
+    return count > 0 ? CHILD_GAP + count * ROW_H : 0;
+  };
   const rowsHeight =
     view === 'processor'
-      ? ROW_H + (expandedProcessor ? CHILD_GAP + taskRows * ROW_H : 0)
+      ? result.processors.reduce(
+          (sum, processor) =>
+            sum + ROW_H + processorChildRows(processor.id),
+          0,
+        )
       : taskRows * ROW_H;
   const logicalWidth = LABEL_W + TIME_W + MARGIN;
   const logicalHeight = HEADER_H + AXIS_H + rowsHeight + 34;
@@ -112,10 +129,15 @@ export function renderTimelineExport({
   ctx.fillText(`MAST-web timeline · ${systemName}`, MARGIN, 22);
   ctx.fillStyle = '#5c6878';
   ctx.font = '10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
+  const policyLabel = result.mixedPolicies
+    ? 'Per-processor policies'
+    : result.policy === 'edf'
+      ? 'EDF'
+      : 'Fixed Priority';
   ctx.fillText(
-    `${result.policy === 'edf' ? 'EDF' : 'Fixed Priority'} · ${
+    `${policyLabel} · ${
       view === 'processor' ? 'Processor view' : 'Task view'
-    } · time ${formatTime(from)}..${formatTime(to)} · synchronous release, WCET execution`,
+    } · time ${formatTime(from)}..${formatTime(to)} · WCET execution`,
     MARGIN,
     42,
   );
@@ -209,10 +231,11 @@ export function renderTimelineExport({
   };
 
   const drawTaskLane = (task: TimelineTaskMeta, y: number) => {
+    const periodLabel = task.eventKind === 'sporadic' ? 'Tmin' : 'T';
     const extra =
-      result.policy === 'edf'
-        ? `C=${task.wcet} T=${task.period} D=${task.deadline} S=${task.schedulingDeadline}`
-        : `C=${task.wcet} T=${task.period} D=${task.deadline} P=${task.priority}`;
+      task.policy === 'edf'
+        ? `C=${task.wcet} ${periodLabel}=${task.period} D=${task.deadline} S=${task.schedulingDeadline}`
+        : `C=${task.wcet} ${periodLabel}=${task.period} D=${task.deadline} P=${task.priority}`;
     drawRowLabel(y, ROW_H, task.name, task.color, extra);
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(LABEL_W, y + 4, TIME_W, ROW_H - 8);
@@ -240,21 +263,38 @@ export function renderTimelineExport({
   };
 
   if (view === 'processor') {
-    const y = rowsY;
-    drawRowLabel(y, ROW_H, 'Processor', undefined, 'single processor');
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(LABEL_W, y + 4, TIME_W, ROW_H - 8);
-    ctx.strokeStyle = '#cfd7e0';
-    ctx.strokeRect(LABEL_W + 0.5, y + 4.5, TIME_W - 1, ROW_H - 9);
-    for (const slice of result.slices) {
-      drawSliceBlock(slice, y + 7, ROW_H - 14);
-    }
-    if (expandedProcessor) {
-      let childY = y + ROW_H + CHILD_GAP;
-      for (const task of result.tasks) {
-        drawTaskLane(task, childY);
-        childY += ROW_H;
+    let y = rowsY;
+    for (const processor of result.processors) {
+      drawRowLabel(
+        y,
+        ROW_H,
+        processor.name,
+        undefined,
+        `${processor.schedulerName} · ${
+          processor.policy === 'edf' ? 'EDF' : 'Fixed Priority'
+        }`,
+      );
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(LABEL_W, y + 4, TIME_W, ROW_H - 8);
+      ctx.strokeStyle = '#cfd7e0';
+      ctx.strokeRect(LABEL_W + 0.5, y + 4.5, TIME_W - 1, ROW_H - 9);
+      for (const slice of result.slices) {
+        if (slice.processorIndex !== processor.index) continue;
+        drawSliceBlock(slice, y + 7, ROW_H - 14);
       }
+      if (isProcessorExpanded(processor.id)) {
+        const procTasks = result.tasks.filter(
+          (task) => task.processorId === processor.id,
+        );
+        if (procTasks.length > 0) {
+          let childY = y + ROW_H + CHILD_GAP;
+          for (const task of procTasks) {
+            drawTaskLane(task, childY);
+            childY += ROW_H;
+          }
+        }
+      }
+      y += ROW_H + processorChildRows(processor.id);
     }
   } else {
     let y = rowsY;
@@ -277,7 +317,7 @@ export function renderTimelineExport({
     .map((task) => `${task.name}${task.resourceNames.length ? ` [${task.resourceNames.join(', ')}]` : ''}`)
     .join('   ·   ');
   ctx.fillText(
-    legend || 'No periodic tasks',
+    legend || 'No simulatable tasks',
     MARGIN,
     logicalHeight - 8,
   );

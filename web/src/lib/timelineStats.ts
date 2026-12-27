@@ -62,6 +62,9 @@ export interface TimelineGlobalWorst {
 }
 
 export interface TimelineProcessorStats {
+  id: string;
+  name: string;
+  policy: 'fixed_priority' | 'edf';
   busy: number;
   idle: number;
   busyPercent: number;
@@ -77,7 +80,9 @@ export interface TimelineProcessorStats {
 }
 
 export interface TimelineStats {
+  /** Aggregate across all processors (equals the only processor for uniprocessor systems). */
   processor: TimelineProcessorStats;
+  processors: TimelineProcessorStats[];
   transactions: TimelineTransactionStats[];
   tasks: TimelineTaskStats[];
   globalWorst: TimelineGlobalWorst | null;
@@ -222,6 +227,65 @@ export function computeTimelineStats(result: TimelineResult): TimelineStats {
     }
   }
 
+  const taskStatsByIndex = new Map(
+    tasks.map((taskStats) => [taskStats.task.index, taskStats]),
+  );
+  const processors: TimelineProcessorStats[] = result.processors.map((processor) => {
+    const procTasks = processor.taskIndexes
+      .map((index) => taskStatsByIndex.get(index))
+      .filter((entry): entry is TimelineTaskStats => Boolean(entry));
+    const procSlices = result.slices.filter(
+      (slice) => slice.processorIndex === processor.index,
+    );
+    const procJobs = result.jobs.filter(
+      (job) => job.processorIndex === processor.index,
+    );
+    const busy = procSlices.reduce(
+      (sum, slice) => sum + Math.max(0, slice.end - slice.start),
+      0,
+    );
+    const completed = procJobs.filter((job) => job.finish !== null).length;
+    const procWorst = procTasks.reduce<{
+      response: number | null;
+      taskName: string | null;
+      jobNumber: number | null;
+      jobId: string | null;
+    }>(
+      (worst, item) => {
+        if (
+          item.worstResponse !== null &&
+          (worst.response === null || item.worstResponse > worst.response)
+        ) {
+          return {
+            response: item.worstResponse,
+            taskName: item.task.name,
+            jobNumber: item.worstJobNumber,
+            jobId: item.worstJobId,
+          };
+        }
+        return worst;
+      },
+      { response: null, taskName: null, jobNumber: null, jobId: null },
+    );
+    return {
+      id: processor.id,
+      name: processor.name,
+      policy: processor.policy,
+      busy,
+      idle: Math.max(0, result.horizon - busy),
+      busyPercent: (busy / horizon) * 100,
+      slices: procSlices.length,
+      jobs: procJobs.length,
+      completed,
+      missed: procJobs.filter((job) => job.missed).length,
+      unfinished: procJobs.length - completed,
+      worstResponse: procWorst.response,
+      worstTaskName: procWorst.taskName,
+      worstJobNumber: procWorst.jobNumber,
+      worstJobId: procWorst.jobId,
+    };
+  });
+
   const busy = result.slices.reduce(
     (sum, slice) => sum + Math.max(0, slice.end - slice.start),
     0,
@@ -229,12 +293,17 @@ export function computeTimelineStats(result: TimelineResult): TimelineStats {
   const completed = result.jobs.filter((job) => job.finish !== null).length;
   const unfinished = result.jobs.length - completed;
   const missed = result.jobs.filter((job) => job.missed).length;
+  const processorCount = Math.max(1, result.processors.length);
+  const policy = result.processors[0]?.policy ?? result.policy;
 
   return {
     processor: {
+      id: 'all',
+      name: 'Processor',
+      policy,
       busy,
-      idle: Math.max(0, result.horizon - busy),
-      busyPercent: (busy / horizon) * 100,
+      idle: Math.max(0, result.horizon * processorCount - busy),
+      busyPercent: (busy / (horizon * processorCount)) * 100,
       slices: result.slices.length,
       jobs: result.jobs.length,
       completed,
@@ -245,6 +314,7 @@ export function computeTimelineStats(result: TimelineResult): TimelineStats {
       worstJobNumber: globalWorst?.jobNumber ?? null,
       worstJobId: globalWorst?.jobId ?? null,
     },
+    processors,
     transactions,
     tasks,
     globalWorst,

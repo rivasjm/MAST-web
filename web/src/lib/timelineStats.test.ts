@@ -219,5 +219,12 @@ function fakeTask(task: {
     schedulingDeadline: task.schedulingDeadline,
     resourceIds: task.sharedResources,
     resourceNames: [],
+    processorId: 'processor-0',
+    processorIndex: 0,
+    processorName: 'Processor',
+    policy: 'fixed_priority' as const,
+    serverPolicy: 'fixed_priority' as const,
+    eventKind: 'periodic' as const,
+    phase: 0,
   };
 }

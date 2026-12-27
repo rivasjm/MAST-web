@@ -24,11 +24,9 @@ import {
 import { parseMastOutput, type ParsedRun, type RawRunResult } from './lib/mastOutput';
 import { normalisePolicy, parseModelStructure, summarizeModelStructure } from './lib/modelStructure';
 import { parseMastToVisual } from './lib/mastToVisual';
-import {
-  projectSimpleTasks,
-  type SimpleTaskProjection,
-} from './lib/simpleTasks';
-import type { TimelinePolicy } from './lib/timeline';
+import { projectSimpleTasks } from './lib/simpleTasks';
+import { projectTimelineModel } from './lib/timelineModel';
+import type { TimelineSystemProjection } from './lib/timeline';
 import { analysisWcrtByTask } from './lib/timelineStats';
 import { MastRunner } from './lib/mastRunner';
 import { buildToolOptions, TIMEOUT_OPTIONS, TOOLS, type RunOptionsState } from './lib/tools';
@@ -177,9 +175,10 @@ function defaultPageForRecord(record: SavedSystemRecord): EditorPage {
   return isSimpleRecordEligible(record) ? 'simple' : 'visual';
 }
 
-const EMPTY_TIMELINE_PROJECTION: SimpleTaskProjection = {
+const EMPTY_TIMELINE_PROJECTION: TimelineSystemProjection = {
   eligible: false,
   reasons: ['No system is open.'],
+  processors: [],
   tasks: [],
   resources: [],
 };
@@ -188,10 +187,7 @@ const EMPTY_TIMELINE_PROJECTION: SimpleTaskProjection = {
  * The Timeline page always simulates the last saved version of the system,
  * independently of unsaved edits in the Visual/Simple/Text editors.
  */
-function projectSavedTimeline(record: SavedSystemRecord): {
-  projection: SimpleTaskProjection;
-  policy: TimelinePolicy;
-} {
+function projectSavedTimeline(record: SavedSystemRecord): TimelineSystemProjection {
   let model: VisualModel | null = null;
   let parseReason = '';
   if (record.source === 'visual') {
@@ -202,25 +198,20 @@ function projectSavedTimeline(record: SavedSystemRecord): {
       model = parsed.model;
     } else {
       parseReason = parsed.parsed
-        ? 'The saved text model contains constructs not supported by the simple periodic-task subset.'
+        ? 'The saved text model contains constructs not supported by the Timeline visual model.'
         : 'The saved text model could not be parsed as MAST text.';
     }
   }
   if (!model) {
     return {
-      projection: {
-        eligible: false,
-        reasons: [parseReason],
-        tasks: [],
-        resources: [],
-      },
-      policy: 'fixed_priority',
+      eligible: false,
+      reasons: [parseReason],
+      processors: [],
+      tasks: [],
+      resources: [],
     };
   }
-  return {
-    projection: projectSimpleTasks(model),
-    policy: model.schedulers[0]?.policy === 'edf' ? 'edf' : 'fixed_priority',
-  };
+  return projectTimelineModel(model);
 }
 
 function stableConfigKey(config: RunConfig): string {
@@ -565,10 +556,7 @@ export default function App() {
     () => (activeCaseRecord ? projectSavedTimeline(activeCaseRecord) : null),
     [activeCaseRecord],
   );
-  const timelineProjection =
-    savedTimeline?.projection ?? EMPTY_TIMELINE_PROJECTION;
-  const timelinePolicy: TimelinePolicy =
-    savedTimeline?.policy ?? 'fixed_priority';
+  const timelineProjection = savedTimeline ?? EMPTY_TIMELINE_PROJECTION;
   const parsedTextViewable =
     textVisualResult?.parsed === true &&
     (textVisualResult.model.processors.length > 0 ||
@@ -2677,7 +2665,7 @@ export default function App() {
   const timelineDisabledReason = timelineProjection.eligible
     ? undefined
     : [
-        'Timeline unavailable for this system (only Simple editor-compatible models are simulated for now):',
+        'Timeline unavailable for this system:',
         ...Array.from(new Set(timelineProjection.reasons)).map(
           (reason) => `• ${reason}`,
         ),
@@ -3271,7 +3259,6 @@ export default function App() {
                         <TimelineEditor
                           key={activeCaseId ?? 'timeline'}
                           projection={timelineProjection}
-                          policy={timelinePolicy}
                           systemName={activeCaseRecord.name}
                           dirty={hasUnsavedChanges}
                           simulation={activeTimelineSimulation}
