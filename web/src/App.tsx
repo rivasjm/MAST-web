@@ -232,6 +232,40 @@ function comparableModelText(text: string): string {
     .trim();
 }
 
+interface AppHistoryState {
+  mastWeb: true;
+  caseId: string | null;
+  page: EditorPage | null;
+}
+
+const EDITOR_PAGES: EditorPage[] = [
+  'visual',
+  'simple',
+  'text',
+  'analysis',
+  'timeline',
+];
+
+function parseAppHistoryState(value: unknown): AppHistoryState | null {
+  if (!value || typeof value !== 'object') return null;
+  const state = value as Partial<AppHistoryState>;
+  if (state.mastWeb !== true) return null;
+  const caseId = typeof state.caseId === 'string' ? state.caseId : null;
+  const page =
+    typeof state.page === 'string' &&
+    EDITOR_PAGES.includes(state.page as EditorPage)
+      ? (state.page as EditorPage)
+      : null;
+  return { mastWeb: true, caseId, page };
+}
+
+function appHistoryState(
+  caseId: string | null,
+  page: EditorPage | null,
+): AppHistoryState {
+  return { mastWeb: true, caseId, page: caseId ? page : null };
+}
+
 function latestAnalysisSnapshots(
   snapshots: RunSnapshotRecord[],
 ): Map<string, RunSnapshotRecord> {
@@ -368,6 +402,7 @@ export default function App() {
   const textDirtyRef = useRef(false);
   const visualDirtyRef = useRef(false);
   const initializedRef = useRef(false);
+  const historyReadyRef = useRef(false);
   const globalImportInputRef = useRef<HTMLInputElement | null>(null);
   const workspaceImportInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -910,6 +945,59 @@ export default function App() {
     },
     [flushDraft, loadCaseState],
   );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = (event: PopStateEvent) => {
+      if (!historyReadyRef.current) return;
+      const next = parseAppHistoryState(event.state);
+      if (!next) return;
+      if (!next.caseId) {
+        activeCaseIdRef.current = null;
+        setActiveCaseId(null);
+        setSelectedCaseId(null);
+        return;
+      }
+      const system = systemsRef.current.find((item) => item.id === next.caseId);
+      if (!system) {
+        const fallback = appHistoryState(null, null);
+        window.history.replaceState(fallback, '', window.location.href);
+        activeCaseIdRef.current = null;
+        setActiveCaseId(null);
+        setSelectedCaseId(null);
+        return;
+      }
+      const resolvedPage = next.page ?? defaultPageForRecord(system);
+      setOpenCaseIds((previous) =>
+        previous.includes(system.id) ? previous : [...previous, system.id],
+      );
+      if (activeCaseIdRef.current === system.id) {
+        setSelectedCaseId(system.id);
+        setCasePages((previous) => ({
+          ...previous,
+          [system.id]: resolvedPage,
+        }));
+        return;
+      }
+      activateCase(system.id, resolvedPage);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [activateCase]);
+
+  useEffect(() => {
+    if (!historyReadyRef.current || typeof window === 'undefined') return;
+    const next = appHistoryState(activeCaseId, activeCaseId ? activePage : null);
+    const current = parseAppHistoryState(window.history.state);
+    if (
+      current &&
+      current.caseId === next.caseId &&
+      current.page === next.page
+    ) {
+      return;
+    }
+    window.history.pushState(next, '', window.location.href);
+  }, [activeCaseId, activePage]);
 
   const openCaseRecord = useCallback(
     (caseRecord: SavedSystemRecord, pageOverride?: EditorPage) => {
@@ -1565,6 +1653,8 @@ export default function App() {
         openIds = [activeId, ...openIds];
       }
       setOpenCaseIds(openIds);
+      let initialHistoryCaseId: string | null = null;
+      let initialHistoryPage: EditorPage | null = null;
       if (activeId) {
         const system = systems.find((item) => item.id === activeId);
         if (system) {
@@ -1577,11 +1667,21 @@ export default function App() {
           setActiveCaseId(system.id);
           setSelectedCaseId(system.id);
           setCasePages((previous) => ({ ...previous, [system.id]: page }));
+          initialHistoryCaseId = system.id;
+          initialHistoryPage = page;
         }
       } else {
         setActiveCaseId(null);
         activeCaseIdRef.current = null;
       }
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(
+          appHistoryState(initialHistoryCaseId, initialHistoryPage),
+          '',
+          window.location.href,
+        );
+      }
+      historyReadyRef.current = true;
     })();
     return () => {
       cancelled = true;

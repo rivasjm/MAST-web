@@ -114,7 +114,7 @@ The **Timeline** page is a deterministic browser-side simulator, not a MAST resu
 
 | File | Responsibility |
 | --- | --- |
-| `web/src/App.tsx` | Workbench state: systems, open editor tabs, system pages (including saved-model Timeline projection/gating), unified Visual/Text editing, Save/Discard unsaved changes, Text Save validation, metadata autosave/conflicts, menu actions, collapsible sidebar, seeding built-in systems, Reset, runs tied to system IDs, results/problems/log, snapshots, preferences |
+| `web/src/App.tsx` | Workbench state: systems, open editor tabs, system pages (including saved-model Timeline projection/gating), unified Visual/Text editing, Save/Discard unsaved changes, Text Save validation, metadata autosave/conflicts, menu actions, collapsible sidebar, seeding built-in systems, Reset, runs tied to system IDs, results/problems/log, snapshots, preferences, browser history sync (`history.pushState`/`popstate`) for active system/page |
 | `web/src/components/Header.tsx`, `MenuBar.tsx` | Title/menu bar (File, Analysis, View, Help), status chips, engine info popup trigger, two-state theme toggle, GitHub link, preferences |
 | `web/src/components/Explorer.tsx` | Systems view: unified list, filter, New system/Import `.txt`, collapse arrow, context menu, inline rename, double-click/Enter open |
 | `web/src/components/VisualEditor.tsx` | GMastEditor-style visual notebook (Resources, Servers, Shared, Operations, Transactions canvases), shared top editor toolbar (Save/Discard/Copy/Download), draggable nodes, toolbar creation, empty-canvas context menu, Properties inspector, read-only mode for models with unsupported constructs |

@@ -1342,6 +1342,60 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     expect(errors).toEqual([]);
   });
 
+  test('browser Back and Forward restore previous editor pages and systems', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openPage(page, 'visual');
+    await openPage(page, 'text');
+    await openPage(page, 'analysis');
+
+    await page.evaluate(() => window.history.back());
+    await expect(page.getByTestId('page-tab-text')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.getByTestId('page-tab-analysis')).toHaveAttribute(
+      'aria-selected',
+      'false',
+    );
+    await page.evaluate(() => window.history.back());
+    await expect(page.getByTestId('page-tab-visual')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await page.evaluate(() => window.history.forward());
+    await expect(page.getByTestId('page-tab-text')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await page.evaluate(() => window.history.forward());
+    await expect(page.getByTestId('page-tab-analysis')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+
+    await openCase(page, 'edf_example');
+    await expect(page.getByTestId('status-active-case')).toContainText(
+      'edf_example',
+    );
+    await page.evaluate(() => window.history.back());
+    await expect(page.getByTestId('status-active-case')).toContainText(
+      'single_processor_example',
+    );
+    await expect(page.getByTestId('page-tab-analysis')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await page.evaluate(() => window.history.forward());
+    await expect(page.getByTestId('status-active-case')).toContainText(
+      'edf_example',
+    );
+    expect(errors).toEqual([]);
+  });
+
   test('linear_transactions_only is editable with system timers, Fixed_Priority_Network and network servers', async ({
     page,
   }) => {
@@ -1530,8 +1584,12 @@ test.describe('MAST-web Eclipse-style workbench', () => {
       'Trans_2.Comunic_21',
     );
 
-    // Statistics include RED_1 processor/resource row and both transaction chains.
-    await page.getByTestId('timeline-stats-toggle').click();
+    // Statistics expand automatically after Simulate and include the RED_1
+    // processor/resource row and both transaction chains.
+    await expect(page.getByTestId('timeline-stats-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
     await expect(page.getByTestId('timeline-stats-body')).toBeVisible();
     const processorStats = page.locator(
       '[data-testid^="timeline-processor-stats-row"]',
@@ -1663,8 +1721,12 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.locator('.timeline-task-row').nth(0)).toContainText('tr1.t1');
     await expect(page.locator('.timeline-task-row').nth(3)).toContainText('tr1.t4');
 
-    // Statistics show end-to-end transaction jobs and per-handler task detail.
-    await page.getByTestId('timeline-stats-toggle').click();
+    // Statistics expand automatically after Simulate and show end-to-end
+    // transaction jobs and per-handler task detail.
+    await expect(page.getByTestId('timeline-stats-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
     await expect(page.getByTestId('timeline-stats-body')).toBeVisible();
     await expect(
       page.locator('[data-testid^="timeline-processor-stats-row"]'),
@@ -1723,7 +1785,10 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.getByTestId('timeline-legend-chain-0')).toContainText(
       'Delay',
     );
-    await page.getByTestId('timeline-stats-toggle').click();
+    await expect(page.getByTestId('timeline-stats-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
     await expect(
       page.getByTestId('timeline-stats-transactions').locator('.timeline-stats-tree-item'),
     ).toHaveCount(3);
@@ -3741,9 +3806,10 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
       db.close();
       return { names, version, systems, snapshots };
     });
-    expect(dbInfo.version).toBe(2);
+    expect(dbInfo.version).toBe(3);
     expect(dbInfo.names).toContain('systems');
     expect(dbInfo.names).toContain('snapshots');
+    expect(dbInfo.names).toContain('timelineSimulations');
     const legacy = dbInfo.systems.find((item) => item.name === 'legacy_model');
     expect(legacy).toBeTruthy();
     expect(legacy!.id).toMatch(
