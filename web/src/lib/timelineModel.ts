@@ -71,9 +71,12 @@ function mapServerPolicy(
  * fixed-priority servers), multiple processors, Periodic/Sporadic/Bursty/
  * Unbounded events (including deterministic worst-case Max_Jitter and burst
  * clustering conventions), transaction handler graphs,
- * Simple or atomic Enclosing operations, Fixed Priority / Non-preemptible FP /
- * EDF servers, phases, processor speed factors, System_Timer metadata and
- * Immediate Ceiling, Priority Inheritance and SRP resources at operation level.
+ * Simple or atomic Enclosing operations with Shared_Resources_To_Lock/Unlock
+ * (or legacy shared resources), Fixed Priority / Non-preemptible FP / EDF /
+ * Polling / Sporadic Server / Interrupt FP servers, phases, processor speed
+ * factors, System_Timer Ticker overhead metadata, scheduler context-switch and
+ * processor ISR-switch overhead metadata, and Immediate Ceiling, Priority
+ * Inheritance and SRP resources at operation level.
  */
 export function projectTimelineModel(
   input: VisualModel,
@@ -158,6 +161,43 @@ export function projectTimelineModel(
           })(),
         }
       : undefined;
+    const parseSwitches = (
+      label: string,
+      worstText: string,
+      avgText: string,
+      bestText: string,
+    ): { worst: number; avg: number; best: number } => {
+      const values: number[] = [];
+      for (const [name, text] of [
+        ['worst', worstText],
+        ['avg', avgText],
+        ['best', bestText],
+      ] as const) {
+        const trimmed = text.trim();
+        const value = trimmed === '' ? 0 : numeric(trimmed);
+        if (!Number.isFinite(value) || value < 0) {
+          reasons.push(
+            `${label} ${name} overhead must be a non-negative number.`,
+          );
+          values.push(0);
+        } else {
+          values.push(value);
+        }
+      }
+      return { worst: values[0], avg: values[1], best: values[2] };
+    };
+    const contextSwitch = parseSwitches(
+      `Scheduler "${scheduler?.name ?? ''}" context switch`,
+      scheduler?.worstContextSwitch ?? '',
+      scheduler?.avgContextSwitch ?? '',
+      scheduler?.bestContextSwitch ?? '',
+    );
+    const isrSwitch = parseSwitches(
+      `Processor "${processor.name}" ISR switch`,
+      processor.worstIsrSwitch,
+      processor.avgIsrSwitch,
+      processor.bestIsrSwitch,
+    );
     const spec: TimelineProcessorSpec = {
       id: processor.id,
       name: processor.name,
@@ -166,6 +206,8 @@ export function projectTimelineModel(
       policy,
       speedFactor: Number.isFinite(speed) && speed > 0 ? speed : 1,
       kind: 'processor',
+      contextSwitch,
+      isrSwitch,
       ...(systemTimer ? { systemTimer } : {}),
     };
     processors.push(spec);

@@ -115,8 +115,10 @@ export interface TimelineProcessorSpec {
   speedFactor: number;
   /** 'network' marks a Fixed_Priority_Network scheduled as a resource lane. */
   kind?: 'processor' | 'network';
-  /** Metadata only; System_Timer overhead is not simulated yet. */
+  /** Processor System_Timer (Ticker Worst_Overhead/Period simulated as overhead). */
   systemTimer?: TimelineSystemTimerSpec;
+  contextSwitch?: { worst: number; avg: number; best: number };
+  isrSwitch?: { worst: number; avg: number; best: number };
   network?: TimelineNetworkSpec;
 }
 
@@ -220,6 +222,8 @@ export interface TimelineProcessorMeta {
   speedFactor: number;
   kind?: 'processor' | 'network';
   systemTimer?: TimelineSystemTimerSpec;
+  contextSwitch?: { worst: number; avg: number; best: number };
+  isrSwitch?: { worst: number; avg: number; best: number };
   network?: TimelineNetworkSpec;
   taskIndexes: number[];
 }
@@ -793,6 +797,9 @@ interface SimJob extends TimelineJob {
   serverKey: string;
   lockResourceIds: string[];
   unlockResourceIds: string[];
+  pendingOverhead: number;
+  pendingOverheadKind?: TimelineOverheadKind;
+  pendingOverheadLabel?: string;
   isOverhead?: boolean;
   overheadKind?: TimelineOverheadKind;
   overheadLabel?: string;
@@ -811,7 +818,12 @@ interface SimTransactionJob extends TimelineTransactionJob {
 }
 
 interface EventQueueEntry {
-  kind: 'external' | 'internal' | 'polling' | 'sporadic_replenishment';
+  kind:
+    | 'external'
+    | 'internal'
+    | 'polling'
+    | 'sporadic_replenishment'
+    | 'system_timer';
   time: number;
   order: number;
   txIndex?: number;
@@ -820,6 +832,7 @@ interface EventQueueEntry {
   nominalTime?: number;
   serverKey?: string;
   entryId?: number;
+  processorIndex?: number;
 }
 
 class EventQueue {
@@ -894,6 +907,7 @@ interface ProcessorState {
   resourceRelativeDeadline: Map<string, number>;
   current: SimJob | null;
   preemptedNonPreemptive: SimJob | null;
+  lastNormalJob: SimJob | null;
 }
 
 interface PollingServerState {
@@ -967,6 +981,12 @@ export function simulateTimelineSystem(
       ...(processor.kind ? { kind: processor.kind } : {}),
       ...(processor.systemTimer
         ? { systemTimer: { ...processor.systemTimer } }
+        : {}),
+      ...(processor.contextSwitch
+        ? { contextSwitch: { ...processor.contextSwitch } }
+        : {}),
+      ...(processor.isrSwitch
+        ? { isrSwitch: { ...processor.isrSwitch } }
         : {}),
       ...(processor.network ? { network: { ...processor.network } } : {}),
       taskIndexes: tasks
@@ -1117,6 +1137,7 @@ export function simulateTimelineSystem(
       resourceRelativeDeadline,
       current: null,
       preemptedNonPreemptive: null,
+      lastNormalJob: null,
     };
   });
   const stateByProcessorId = new Map<string, ProcessorState>(
@@ -1236,27 +1257,46 @@ export function simulateTimelineSystem(
     });
   };
 
+  const appendOverheadInterval = (
+    processorIndex: number,
+    kind: TimelineOverheadKind,
+    label: string,
+    start: number,
+    end: number,
+    serverName?: string,
+    taskId?: string,
+  ) => {
+    if (end <= start + 1e-9) return;
+    const slice: TimelineOverheadSlice = {
+      id: `overhead-slice-${overheadSliceSeq}`,
+      processorIndex,
+      kind,
+      start,
+      end,
+      amount: end - start,
+      label,
+      ...(serverName ? { serverName } : {}),
+      ...(taskId ? { taskId } : {}),
+    };
+    overheadSliceSeq += 1;
+    allOverheadSlices.push(slice);
+  };
+
   const closeSlice = (job: SimJob, endTime: number) => {
     if (job.sliceStart === null || endTime <= job.sliceStart + 1e-9) {
       job.sliceStart = null;
       return;
     }
     if (job.isOverhead) {
-      const overheadSlice: TimelineOverheadSlice = {
-        id: `overhead-slice-${overheadSliceSeq}`,
-        processorIndex: job.processorIndex,
-        kind: job.overheadKind ?? 'polling',
-        start: job.sliceStart,
-        end: endTime,
-        amount: endTime - job.sliceStart,
-        label: job.overheadLabel ?? job.taskName,
-        ...(job.overheadServerName
-          ? { serverName: job.overheadServerName }
-          : {}),
-        ...(job.overheadTaskId ? { taskId: job.overheadTaskId } : {}),
-      };
-      overheadSliceSeq += 1;
-      allOverheadSlices.push(overheadSlice);
+      appendOverheadInterval(
+        job.processorIndex,
+        job.overheadKind ?? 'polling',
+        job.overheadLabel ?? job.taskName,
+        job.sliceStart,
+        endTime,
+        job.overheadServerName,
+        job.overheadTaskId,
+      );
       job.sliceStart = null;
       return;
     }
@@ -1688,6 +1728,7 @@ export function simulateTimelineSystem(
       resourceNames: [...task.resourceNames],
       lockResourceIds: [...(task.lockResourceIds ?? task.resourceIds)],
       unlockResourceIds: [...(task.unlockResourceIds ?? task.resourceIds)],
+      pendingOverhead: 0,
       transactionId: txJob.transactionId,
       transactionJobId: txJob.id,
       handlerId: handler.id,
@@ -1757,6 +1798,7 @@ export function simulateTimelineSystem(
       resourceNames: [],
       lockResourceIds: [],
       unlockResourceIds: [],
+      pendingOverhead: 0,
       remaining: wallAmount,
       priorityValue,
       taskMeta: meta,
@@ -2043,7 +2085,36 @@ export function simulateTimelineSystem(
       const top = queue.peek()!;
       if (top.time > now + 1e-9) break;
       const item = queue.pop()!;
-      if (item.kind === 'polling') {
+      if (item.kind === 'system_timer') {
+        const state =
+          item.processorIndex !== undefined
+            ? procStates[item.processorIndex]
+            : undefined;
+        const timer = state?.meta.systemTimer;
+        if (state && timer) {
+          const speed =
+            Number.isFinite(state.meta.speedFactor) && state.meta.speedFactor > 0
+              ? state.meta.speedFactor
+              : 1;
+          createOverheadJob(
+            state,
+            'system_timer',
+            `Ticker ${state.meta.name}`,
+            timer.worstOverhead / speed,
+            1e9,
+            -1e300,
+          );
+          const nextTick = item.time + timer.period;
+          if (timer.period > 0 && nextTick < horizon - 1e-9) {
+            queue.push({
+              kind: 'system_timer',
+              time: nextTick,
+              order: queueOrder++,
+              processorIndex: state.meta.index,
+            });
+          }
+        }
+      } else if (item.kind === 'polling') {
         const polling = item.serverKey
           ? pollingStates.get(item.serverKey)
           : undefined;
@@ -2140,6 +2211,22 @@ export function simulateTimelineSystem(
       });
     }
   }
+  for (const state of procStates) {
+    const timer = state.meta.systemTimer;
+    if (
+      timer &&
+      timer.type.trim().toLowerCase() === 'ticker' &&
+      timer.worstOverhead > 1e-12 &&
+      timer.period > 0
+    ) {
+      queue.push({
+        kind: 'system_timer',
+        time: 0,
+        order: queueOrder++,
+        processorIndex: state.meta.index,
+      });
+    }
+  }
 
   let now = 0;
   let loopGuard = 0;
@@ -2148,9 +2235,33 @@ export function simulateTimelineSystem(
     if (truncated) break;
     for (const state of procStates) {
       const next = pickNext(state, now);
+      const speed =
+        Number.isFinite(state.meta.speedFactor) && state.meta.speedFactor > 0
+          ? state.meta.speedFactor
+          : 1;
       if (next !== state.current) {
         if (state.current) closeSlice(state.current, now);
         state.current = next;
+        if (next && !next.isOverhead) {
+          if (next.isInterrupt) {
+            const isrWorst = state.meta.isrSwitch?.worst ?? 0;
+            if (isrWorst > 1e-12 && next.pendingOverhead <= 1e-12) {
+              next.pendingOverhead = isrWorst / speed;
+              next.pendingOverheadKind = 'isr_switch';
+              next.pendingOverheadLabel = `ISR switch ${next.taskName}`;
+            }
+          } else {
+            if (state.lastNormalJob !== next) {
+              const ctxWorst = state.meta.contextSwitch?.worst ?? 0;
+              if (ctxWorst > 1e-12 && next.pendingOverhead <= 1e-12) {
+                next.pendingOverhead = ctxWorst / speed;
+                next.pendingOverheadKind = 'context_switch';
+                next.pendingOverheadLabel = `Context switch ${next.taskName}`;
+              }
+            }
+            state.lastNormalJob = next;
+          }
+        }
         if (next && !next.started) {
           next.started = true;
           for (const id of next.lockResourceIds) {
@@ -2159,11 +2270,19 @@ export function simulateTimelineSystem(
               state.lockedBy.set(id, next);
             }
           }
-          next.sliceStart = now;
-        } else if (next && next.sliceStart === null) {
+          if (next.pendingOverhead <= 1e-12) next.sliceStart = now;
+        } else if (
+          next &&
+          next.sliceStart === null &&
+          next.pendingOverhead <= 1e-12
+        ) {
           next.sliceStart = now;
         }
-      } else if (state.current && state.current.sliceStart === null) {
+      } else if (
+        state.current &&
+        state.current.sliceStart === null &&
+        state.current.pendingOverhead <= 1e-12
+      ) {
         state.current.sliceStart = now;
       }
     }
@@ -2191,6 +2310,11 @@ export function simulateTimelineSystem(
     for (const state of procStates) {
       if (!state.current) continue;
       hasRunning = true;
+      if (state.current.pendingOverhead > 1e-9) {
+        const overheadEnd = now + state.current.pendingOverhead;
+        if (overheadEnd < nextStop) nextStop = overheadEnd;
+        continue;
+      }
       const finishAt = now + state.current.remaining;
       if (finishAt < nextStop) nextStop = finishAt;
       if (
@@ -2242,19 +2366,46 @@ export function simulateTimelineSystem(
     }
     for (const state of procStates) {
       if (!state.current) continue;
-      if (
-        !state.current.isOverhead &&
-        state.current.taskMeta.serverPolicy === 'sporadic_server'
-      ) {
-        consumeSporadicBudget(state, state.current, now, delta);
+      const job = state.current;
+      let executionDelta = delta;
+      if (job.pendingOverhead > 1e-9) {
+        const overheadDelta = Math.min(delta, job.pendingOverhead);
+        appendOverheadInterval(
+          state.meta.index,
+          job.pendingOverheadKind ?? 'context_switch',
+          job.pendingOverheadLabel ?? `Overhead ${job.taskName}`,
+          now,
+          now + overheadDelta,
+          undefined,
+          job.taskId,
+        );
+        job.pendingOverhead -= overheadDelta;
+        if (job.pendingOverhead <= 1e-9) job.pendingOverhead = 0;
+        executionDelta = Math.max(0, delta - overheadDelta);
       }
-      state.current.remaining -= delta;
-      if (Math.abs(state.current.remaining) <= 1e-9) {
-        state.current.remaining = 0;
+      if (executionDelta > 1e-9) {
+        if (
+          !job.isOverhead &&
+          job.taskMeta.serverPolicy === 'sporadic_server'
+        ) {
+          consumeSporadicBudget(state, job, now + (delta - executionDelta), executionDelta);
+        }
+        job.remaining -= executionDelta;
+        if (Math.abs(job.remaining) <= 1e-9) {
+          job.remaining = 0;
+        }
       }
     }
     now = nextStop;
     for (const state of procStates) {
+      if (
+        state.current &&
+        state.current.pendingOverhead <= 1e-12 &&
+        state.current.sliceStart === null &&
+        state.current.remaining > 1e-9
+      ) {
+        state.current.sliceStart = now;
+      }
       if (state.current && state.current.remaining <= 1e-9) {
         const job = state.current;
         state.current = null;

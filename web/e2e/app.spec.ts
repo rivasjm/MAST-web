@@ -1503,6 +1503,50 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     expect(errors).toEqual([]);
   });
 
+  test('timeline simulates Polling, Sporadic Server, Interrupt_FP and Bursty examples with policy tooltips', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+
+    const checkTaskTooltip = async (
+      example: string,
+      taskLabel: string,
+      expectedText: string,
+    ) => {
+      await openCase(page, example);
+      const timelineTab = page.getByTestId('page-tab-timeline');
+      await expect(timelineTab).toBeEnabled();
+      await timelineTab.click();
+      await page.getByTestId('timeline-simulate-button').click();
+      await expect(page.getByTestId('timeline-scroll')).toBeVisible();
+      await page.getByTestId('timeline-view-task').click();
+      const row = page
+        .locator('.timeline-task-row')
+        .filter({ hasText: taskLabel })
+        .first();
+      await expect(row).toBeVisible();
+      await row.locator('.timeline-block').first().hover({ force: true });
+      const tooltip = page.getByTestId('timeline-tooltip');
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toContainText(expectedText);
+      await page.mouse.move(4, 4);
+    };
+
+    await checkTaskTooltip('polling_server_example', 't4', 'Polling');
+    await checkTaskTooltip(
+      'sporadic_server_example',
+      'trans4',
+      'Sporadic Server',
+    );
+    await checkTaskTooltip('example_5_3_5_4', 't_1.i1', 'Interrupt FP');
+    await checkTaskTooltip('example_5_3_5_4', 't_1.s1', 'Sporadic Server');
+    await checkTaskTooltip('example_5_3_6_4', 'T_2.i2', 'Bursty');
+
+    expect(errors).toEqual([]);
+  });
+
   test('timeline simulates linear_transactions_only with RED_1 lanes, chains, jitter stats and export', async ({
     page,
   }) => {
@@ -1527,8 +1571,25 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(processorRows.nth(0)).toContainText('System timer Ticker');
     await expect(processorRows.nth(0)).toHaveAttribute(
       'title',
-      /System_Timer Ticker.*not simulated/,
+      /System_Timer Ticker.*simulated as worst-case overhead slices/,
     );
+    await expect(processorRows.nth(0)).toHaveAttribute(
+      'title',
+      /Scheduler context switch worst 150/,
+    );
+    const tickerBlock = processorRows
+      .nth(0)
+      .locator('.timeline-overhead-block')
+      .first();
+    await expect(tickerBlock).toBeVisible();
+    await tickerBlock.hover();
+    const tickerTooltip = page.getByTestId('timeline-tooltip');
+    await expect(tickerTooltip).toBeVisible();
+    await expect(tickerTooltip).toContainText('Ticker CPU_1');
+    await expect(tickerTooltip).toContainText(
+      'System_Timer Ticker Worst_Overhead',
+    );
+    await page.mouse.move(4, 4);
     await expect(processorRows.nth(1)).toContainText('CPU_2');
     await expect(processorRows.nth(2)).toContainText('RED_1');
     await expect(processorRows.nth(2)).toContainText('Fixed_Priority_Network');
@@ -1601,6 +1662,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(networkStats).toContainText('RED_1');
     await expect(networkStats).toContainText('Fixed_Priority_Network');
     await expect(page.getByTestId('timeline-proc-jobs-2')).toHaveText('10');
+    await expect(page.getByTestId('timeline-proc-overhead')).not.toHaveText('0');
     const transactionSection = page.getByTestId('timeline-stats-transactions');
     const transactionRows = transactionSection.locator('.timeline-stats-tree-item');
     await expect(transactionRows).toHaveCount(2);
@@ -1608,12 +1670,12 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(transactionRows.nth(0)).toContainText(
       '3 tasks · 3 handlers · end-to-end · J 50',
     );
-    await expect(transactionRows.nth(0)).toContainText('★ 2650');
+    await expect(transactionRows.nth(0)).toContainText('★ 3450');
     await expect(transactionRows.nth(1)).toContainText('Trans_2');
     await expect(transactionRows.nth(1)).toContainText(
       '5 tasks · 5 handlers · end-to-end',
     );
-    await expect(transactionRows.nth(1)).toContainText('★ 2450');
+    await expect(transactionRows.nth(1)).toContainText('★ 2950');
     await page.getByTestId('timeline-transaction-stats-toggle-0').click();
     const trans1Jobs = page.getByTestId('timeline-transaction-stats-jobs-0');
     await expect(trans1Jobs).toBeVisible();

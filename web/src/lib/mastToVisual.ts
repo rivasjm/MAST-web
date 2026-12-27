@@ -410,6 +410,10 @@ export function parseMastToVisual(text: string): MastToVisualResult {
     layout: {},
   };
   const rawServers: Array<{ record: MastRecord; server: VisualServer }> = [];
+  const legacyContextSwitchByProcessor = new Map<
+    string,
+    { worst: string; avg: string; best: string }
+  >();
 
   for (const element of elements) {
     const record = asRecord(element.value);
@@ -455,6 +459,11 @@ export function parseMastToVisual(text: string): MastToVisualResult {
         unsupported.push(`Processing_Resource "${name}": unsupported type "${type}"`);
       }
       const timerRecord = asRecord(field(record, 'system_timer'));
+      legacyContextSwitchByProcessor.set(name.trim().toLowerCase(), {
+        worst: numField(record, 'worst_context_switch', '0.00'),
+        avg: numField(record, 'avg_context_switch', '0.00'),
+        best: numField(record, 'best_context_switch', '0.00'),
+      });
       model.processors.push(
         createVisualProcessor({
           name,
@@ -757,6 +766,9 @@ export function parseMastToVisual(text: string): MastToVisualResult {
       (item) => item.name.toLowerCase() === ref.toLowerCase(),
     );
     if (processor) {
+      const legacySwitch = legacyContextSwitchByProcessor.get(
+        processor.name.trim().toLowerCase(),
+      );
       model.schedulers.push(
         createVisualScheduler(processor.name, {
           name: processor.name,
@@ -764,6 +776,9 @@ export function parseMastToVisual(text: string): MastToVisualResult {
           policy: 'fixed_priority',
           maxPriority: processor.maxPriority || '1000',
           minPriority: processor.minPriority || '1',
+          worstContextSwitch: legacySwitch?.worst ?? '0.00',
+          avgContextSwitch: legacySwitch?.avg ?? '0.00',
+          bestContextSwitch: legacySwitch?.best ?? '0.00',
           implicit: true,
         }),
       );
@@ -777,6 +792,9 @@ export function parseMastToVisual(text: string): MastToVisualResult {
         server.scheduler = existingScheduler.name;
       } else if (fallbackProcessor) {
         const name = fallbackProcessor.name;
+        const legacySwitch = legacyContextSwitchByProcessor.get(
+          fallbackProcessor.name.trim().toLowerCase(),
+        );
         model.schedulers.push(
           createVisualScheduler(fallbackProcessor.name, {
             name,
@@ -784,6 +802,9 @@ export function parseMastToVisual(text: string): MastToVisualResult {
             policy: 'fixed_priority',
             maxPriority: fallbackProcessor.maxPriority || '1000',
             minPriority: fallbackProcessor.minPriority || '1',
+            worstContextSwitch: legacySwitch?.worst ?? '0.00',
+            avgContextSwitch: legacySwitch?.avg ?? '0.00',
+            bestContextSwitch: legacySwitch?.best ?? '0.00',
             implicit: true,
           }),
         );
@@ -802,6 +823,9 @@ export function parseMastToVisual(text: string): MastToVisualResult {
   // synthesize an implicit one for viewing.
   if (model.schedulers.length === 0) {
     for (const processor of model.processors) {
+      const legacySwitch = legacyContextSwitchByProcessor.get(
+        processor.name.trim().toLowerCase(),
+      );
       model.schedulers.push(
         createVisualScheduler(processor.name, {
           name: processor.name,
@@ -810,6 +834,9 @@ export function parseMastToVisual(text: string): MastToVisualResult {
           policy: 'fixed_priority',
           maxPriority: processor.maxPriority || '1000',
           minPriority: processor.minPriority || '1',
+          worstContextSwitch: legacySwitch?.worst ?? '0.00',
+          avgContextSwitch: legacySwitch?.avg ?? '0.00',
+          bestContextSwitch: legacySwitch?.best ?? '0.00',
           implicit: processor.type === 'Fixed_Priority_Processor',
         }),
       );

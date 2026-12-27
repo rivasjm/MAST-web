@@ -161,6 +161,9 @@ describe('MAST text to visual model parser', () => {
     expect(generated.text).toContain('Period             => 2000.00');
     expect(generated.text).toContain('Server_Processing_Resource => RED_1');
     expect(generated.text).toContain('Max_Jitter => 50.00');
+    expect(generated.text).toContain('Worst_Context_Switch   => 150.00');
+    expect(generated.text).toContain('Avg_Context_Switch     => 100.00');
+    expect(generated.text).toContain('Best_Context_Switch    => 50.00');
 
     const reparsed = parseMastToVisual(generated.text);
     expect(reparsed.parsed).toBe(true);
@@ -189,6 +192,13 @@ describe('MAST text to visual model parser', () => {
       reparsed.model.transactions.find((tx) => tx.name === 'Trans_1')
         ?.externalEvents[0].maxJitter,
     ).toBe('50.00');
+    expect(
+      reparsed.model.schedulers.find((scheduler) => scheduler.name === 'CPU_1'),
+    ).toMatchObject({
+      worstContextSwitch: '150.00',
+      avgContextSwitch: '100.00',
+      bestContextSwitch: '50.00',
+    });
     expect(validateVisualModel(reparsed.model).errors).toEqual([]);
 
     if (existsSync(WASM)) {

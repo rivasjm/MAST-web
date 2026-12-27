@@ -153,7 +153,23 @@ export function renderTimelineExport({
             transactions.length === 1 ? '' : 's'
           }`
         : ''
-    }${(result.overheadSlices?.length ?? 0) > 0 ? ' · overheads included' : ''}`,
+    }${
+      (result.overheadSlices?.length ?? 0) > 0
+        ? ` · overheads: ${Array.from(
+            new Set((result.overheadSlices ?? []).map((slice) => slice.kind)),
+          )
+            .map((kind) =>
+              kind === 'context_switch'
+                ? 'context switch'
+                : kind === 'isr_switch'
+                  ? 'ISR switch'
+                  : kind === 'system_timer'
+                    ? 'ticker'
+                    : kind,
+            )
+            .join(', ')}`
+        : ''
+    }`,
     MARGIN,
     42,
   );
@@ -380,7 +396,15 @@ export function renderTimelineExport({
           ? `${processor.schedulerName} · non-preemptive FP`
           : `${processor.schedulerName} · ${
               processor.policy === 'edf' ? 'EDF' : 'Fixed Priority'
-            }${processor.systemTimer ? ` · Timer ${processor.systemTimer.type}` : ''}`,
+            }${processor.systemTimer ? ` · Timer ${processor.systemTimer.type}` : ''}${
+              processor.contextSwitch && processor.contextSwitch.worst > 0
+                ? ` · CS ${formatTime(processor.contextSwitch.worst)}`
+                : ''
+            }${
+              processor.isrSwitch && processor.isrSwitch.worst > 0
+                ? ` · ISR ${formatTime(processor.isrSwitch.worst)}`
+                : ''
+            }`,
       );
       ctx.fillStyle = '#f8fafc';
       ctx.fillRect(LABEL_W, y + 4, TIME_W, ROW_H - 8);

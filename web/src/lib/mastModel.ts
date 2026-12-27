@@ -1654,6 +1654,28 @@ Model (
         `   Max_Priority           => ${fmtInt(processor.maxPriority, 1000)},`,
         `   Min_Priority           => ${fmtInt(processor.minPriority, 1)},`,
       );
+      const implicitScheduler = model.schedulers.find(
+        (scheduler) =>
+          scheduler.implicit &&
+          scheduler.hostProcessor.trim().toLowerCase() ===
+            processor.name.trim().toLowerCase(),
+      );
+      if (implicitScheduler) {
+        lines.push(
+          `   Worst_Context_Switch   => ${fmtField(
+            implicitScheduler.worstContextSwitch,
+            0,
+          )},`,
+          `   Avg_Context_Switch     => ${fmtField(
+            implicitScheduler.avgContextSwitch,
+            0,
+          )},`,
+          `   Best_Context_Switch    => ${fmtField(
+            implicitScheduler.bestContextSwitch,
+            0,
+          )},`,
+        );
+      }
     }
     lines.push(
       `   Max_Interrupt_Priority => ${fmtInt(processor.maxInterruptPriority, 32767)},`,

@@ -270,6 +270,13 @@ interface GeneralModelSpec {
     name: string;
     policy?: 'fixed_priority' | 'edf';
     speedFactor?: string;
+    worstContextSwitch?: string;
+    avgContextSwitch?: string;
+    bestContextSwitch?: string;
+    worstIsrSwitch?: string;
+    avgIsrSwitch?: string;
+    bestIsrSwitch?: string;
+    systemTimer?: { type: string; worstOverhead: string; period: string };
   }>;
   resources?: Array<{ name: string; type: SharedResourceType }>;
   tasks: GeneralTaskSpec[];
@@ -282,6 +289,18 @@ function buildGeneralModel(spec: GeneralModelSpec): VisualModel {
       createVisualProcessor({
         name: processor.name,
         speedFactor: processor.speedFactor ?? '1.00',
+        ...(processor.worstIsrSwitch !== undefined
+          ? { worstIsrSwitch: processor.worstIsrSwitch }
+          : {}),
+        ...(processor.avgIsrSwitch !== undefined
+          ? { avgIsrSwitch: processor.avgIsrSwitch }
+          : {}),
+        ...(processor.bestIsrSwitch !== undefined
+          ? { bestIsrSwitch: processor.bestIsrSwitch }
+          : {}),
+        ...(processor.systemTimer
+          ? { systemTimer: processor.systemTimer }
+          : {}),
       }),
     ),
     schedulers: spec.processors.map((processor) =>
@@ -289,6 +308,15 @@ function buildGeneralModel(spec: GeneralModelSpec): VisualModel {
         name: `sched_${processor.name}`,
         hostProcessor: processor.name,
         policy: processor.policy ?? 'fixed_priority',
+        ...(processor.worstContextSwitch !== undefined
+          ? { worstContextSwitch: processor.worstContextSwitch }
+          : {}),
+        ...(processor.avgContextSwitch !== undefined
+          ? { avgContextSwitch: processor.avgContextSwitch }
+          : {}),
+        ...(processor.bestContextSwitch !== undefined
+          ? { bestContextSwitch: processor.bestContextSwitch }
+          : {}),
       }),
     ),
     sharedResources: (spec.resources ?? []).map((resource) =>
@@ -1170,6 +1198,151 @@ describe('general timeline model and simulator', () => {
       ['high', 6, 7],
       ['low', 7, 8],
     ]);
+  });
+
+  it('charges worst-case scheduler context switch, ISR switch and ticker overheads', () => {
+    const contextModel = buildGeneralModel({
+      processors: [
+        {
+          name: 'cpu',
+          worstContextSwitch: '1',
+          avgContextSwitch: '0.5',
+          bestContextSwitch: '0.2',
+        },
+      ],
+      tasks: [
+        {
+          name: 'task',
+          processor: 'cpu',
+          wcet: '2',
+          period: '20',
+          deadline: '20',
+          priority: '1',
+        },
+      ],
+    });
+    const contextProjection = projectTimelineModel(contextModel);
+    expect(contextProjection.eligible).toBe(true);
+    expect(contextProjection.processors[0].contextSwitch).toEqual({
+      worst: 1,
+      avg: 0.5,
+      best: 0.2,
+    });
+    const contextResult = simulateTimelineSystem(contextProjection, 6);
+    expect(flatSlices(contextResult)).toEqual([['task', 1, 3]]);
+    expect(
+      contextResult.overheadSlices?.map((slice) => [
+        slice.kind,
+        slice.start,
+        slice.end,
+        slice.amount,
+        slice.taskId,
+      ]),
+    ).toEqual([['context_switch', 0, 1, 1, contextProjection.tasks[0].id]]);
+    expect(contextResult.overheadSlices?.[0].label).toBe('Context switch task');
+    expect(contextResult.jobs[0]).toMatchObject({ release: 0, finish: 3 });
+
+    const isrModel = buildGeneralModel({
+      processors: [
+        {
+          name: 'cpu',
+          worstIsrSwitch: '2',
+          avgIsrSwitch: '1',
+          bestIsrSwitch: '0.5',
+        },
+      ],
+      tasks: [
+        {
+          name: 'task',
+          processor: 'cpu',
+          wcet: '6',
+          period: '20',
+          deadline: '20',
+          priority: '1',
+        },
+        {
+          name: 'isr',
+          processor: 'cpu',
+          wcet: '1',
+          period: '20',
+          phase: '4',
+          deadline: '20',
+          priority: '101',
+          serverPolicy: 'interrupt_fp',
+          interruptPriority: '101',
+        },
+      ],
+    });
+    const isrProjection = projectTimelineModel(isrModel);
+    expect(isrProjection.eligible).toBe(true);
+    expect(isrProjection.processors[0].isrSwitch).toEqual({
+      worst: 2,
+      avg: 1,
+      best: 0.5,
+    });
+    const isrResult = simulateTimelineSystem(isrProjection, 12);
+    expect(flatSlices(isrResult)).toEqual([
+      ['task', 0, 4],
+      ['isr', 6, 7],
+      ['task', 7, 9],
+    ]);
+    expect(
+      isrResult.overheadSlices?.map((slice) => [
+        slice.kind,
+        slice.start,
+        slice.end,
+      ]),
+    ).toEqual([['isr_switch', 4, 6]]);
+    expect(isrResult.overheadSlices?.[0].label).toBe('ISR switch isr');
+
+    const tickerModel = buildGeneralModel({
+      processors: [
+        {
+          name: 'cpu',
+          speedFactor: '2',
+          systemTimer: { type: 'Ticker', worstOverhead: '4', period: '5' },
+        },
+      ],
+      tasks: [
+        {
+          name: 'task',
+          processor: 'cpu',
+          wcet: '2',
+          period: '20',
+          phase: '1',
+          deadline: '20',
+          priority: '1',
+        },
+      ],
+    });
+    const tickerProjection = projectTimelineModel(tickerModel);
+    expect(tickerProjection.eligible).toBe(true);
+    expect(tickerProjection.processors[0].systemTimer).toEqual({
+      type: 'Ticker',
+      worstOverhead: 4,
+      period: 5,
+    });
+    const tickerResult = simulateTimelineSystem(tickerProjection, 12);
+    // Speed factor 2 turns Worst_Overhead 4 into 2 wall-clock units (same
+    // scale as WCET/speed). The task releases at t=1 and waits for the t=0..2
+    // ticker; its 2-unit normalized WCET takes 1 wall-clock unit.
+    expect(
+      tickerResult.overheadSlices?.map((slice) => [
+        slice.kind,
+        slice.start,
+        slice.end,
+      ]),
+    ).toEqual([
+      ['system_timer', 0, 2],
+      ['system_timer', 5, 7],
+      ['system_timer', 10, 12],
+    ]);
+    expect(tickerResult.overheadSlices?.[0].label).toBe('Ticker cpu');
+    expect(flatSlices(tickerResult)).toEqual([['task', 2, 3]]);
+    expect(tickerResult.jobs[0]).toMatchObject({
+      release: 1,
+      finish: 3,
+    });
   });
 
   it('reports unsupported constructs with failing reasons', () => {
@@ -2135,17 +2308,24 @@ describe('general timeline model and simulator', () => {
       'utf8',
     );
     const projection = projectTimelineModel(parseMastToVisual(text).model);
-    const result = simulateTimelineSystem(projection, 3000);
+    expect(projection.processors[0].contextSwitch).toEqual({
+      worst: 150,
+      avg: 100,
+      best: 50,
+    });
+    const result = simulateTimelineSystem(projection, 5000);
+    // CPU ticker overhead (200 at t=0 and t=2000, plus 150 worst-case
+    // context switch per dispatch) shifts task execution; RED_1 has no
+    // overheads and executes non-preemptive network jobs.
     expect(flatSlices(result)).toEqual([
-      ['Trans_2.Proc_21', 0, 250],
-      ['Trans_1.Proc_11', 250, 500],
-      ['Trans_2.Comunic_21', 250, 1000],
-      ['Trans_2.Proc_22', 1000, 1500],
-      ['Trans_1.Comunic_11', 1000, 1700],
-      ['Trans_2.Comunic_22', 1700, 1950],
-      ['Trans_1.Proc_12', 1700, 1950],
-      ['Trans_2.Proc_22#2', 1950, 2450],
-      ['Trans_1.Proc_12', 2450, 2700],
+      ['Trans_2.Proc_21', 350, 600],
+      ['Trans_1.Proc_11', 750, 1000],
+      ['Trans_2.Comunic_21', 600, 1350],
+      ['Trans_2.Proc_22', 1500, 2000],
+      ['Trans_1.Comunic_11', 1350, 2050],
+      ['Trans_2.Comunic_22', 2050, 2300],
+      ['Trans_2.Proc_22#2', 2450, 2950],
+      ['Trans_1.Proc_12', 3000, 3500],
     ]);
 
     const taskByName = new Map(
@@ -2161,25 +2341,25 @@ describe('general timeline model and simulator', () => {
     expect(jobFor('Trans_1.Proc_11')).toMatchObject({
       release: 50,
       deadline: 10000,
-      finish: 500,
+      finish: 1000,
       missed: false,
       handlerType: 'Activity',
     });
     expect(taskByName.get('Trans_1.Proc_11')?.maxJitter).toBe(50);
     expect(jobFor('Trans_1.Comunic_11')).toMatchObject({
-      release: 500,
-      finish: 1700,
+      release: 1000,
+      finish: 2050,
       processorIndex: 2,
       handlerType: 'Activity',
     });
     expect(jobFor('Trans_2.Comunic_21')).toMatchObject({
-      release: 250,
-      finish: 1000,
+      release: 600,
+      finish: 1350,
       processorIndex: 2,
     });
     expect(jobFor('Trans_2.Proc_22#2')).toMatchObject({
-      release: 1950,
-      finish: 2450,
+      release: 2300,
+      finish: 2950,
       processorIndex: 1,
     });
 
@@ -2195,8 +2375,24 @@ describe('general timeline model and simulator', () => {
     expect(networkJobs).toHaveLength(3);
     for (const job of networkJobs) {
       expect(job.slices).toHaveLength(1);
-      expect(job.slices[0].end - job.slices[0].start).toBe( job.taskName.includes('Comunic_11') ? 700 : job.taskName.includes('Comunic_21') ? 750 : 250);
+      expect(job.slices[0].end - job.slices[0].start).toBe(
+        job.taskName.includes('Comunic_11')
+          ? 700
+          : job.taskName.includes('Comunic_21')
+            ? 750
+            : 250,
+      );
     }
+
+    // Ticker and context-switch overheads are recorded as overhead slices.
+    const overheadKinds = result.overheadSlices?.map((slice) => slice.kind);
+    expect(overheadKinds).toContain('system_timer');
+    expect(overheadKinds).toContain('context_switch');
+    expect(
+      result.overheadSlices?.filter(
+        (slice) => slice.kind === 'system_timer' && slice.start === 0,
+      ),
+    ).toHaveLength(2);
 
     // End-to-end transaction jobs aggregate both chains across CPUs and RED_1.
     expect(result.transactions?.map((tx) => tx.name)).toEqual([
@@ -2214,13 +2410,13 @@ describe('general timeline model and simulator', () => {
     expect(trans1Jobs?.[0]).toMatchObject({
       release: 50,
       deadline: 10000,
-      finish: 2700,
+      finish: 3500,
       missed: false,
     });
     expect(trans2Jobs?.[0]).toMatchObject({
       release: 0,
       deadline: 40000,
-      finish: 2450,
+      finish: 2950,
       missed: false,
     });
     expect(trans1Jobs?.[0].handlerJobIds).toHaveLength(3);
@@ -2238,15 +2434,25 @@ describe('general timeline model and simulator', () => {
     expect(networkStats).toMatchObject({
       kind: 'network',
       busy: 1700,
-      idle: 1300,
+      idle: 3300,
       slices: 3,
       jobs: 3,
       completed: 3,
       missed: 0,
       unfinished: 0,
-      worstResponse: 1200,
+      worstResponse: 1050,
     });
-    expect(networkStats.busyPercent).toBeCloseTo((1700 / 3000) * 100, 5);
+    expect(networkStats.busyPercent).toBeCloseTo((1700 / 5000) * 100, 5);
+    const cpu1Stats = stats.processors.find(
+      (processor) => processor.name === 'CPU_1',
+    )!;
+    expect(cpu1Stats).toMatchObject({
+      busy: 1400,
+      overhead: 900,
+      slices: 2,
+      jobs: 2,
+    });
+    expect(cpu1Stats.overheadSlices).toBe(5);
     expect(stats.transactions.map((tx) => tx.name)).toEqual([
       'Trans_1',
       'Trans_2',
@@ -2259,7 +2465,7 @@ describe('general timeline model and simulator', () => {
       jobs: 1,
       completed: 1,
       missed: 0,
-      worstResponse: 2650,
+      worstResponse: 3450,
     });
     expect(stats.transactions[0].taskNames).toEqual([
       'Trans_1.Proc_11',
@@ -2273,14 +2479,14 @@ describe('general timeline model and simulator', () => {
       jobs: 1,
       completed: 1,
       missed: 0,
-      worstResponse: 2450,
+      worstResponse: 2950,
     });
     expect(stats.transactions[1].jobStats[0]).toMatchObject({
       release: 0,
       deadline: 40000,
-      start: 0,
-      finish: 2450,
-      response: 2450,
+      start: 350,
+      finish: 2950,
+      response: 2950,
       execution: 2250,
       sliceCount: 5,
       missed: false,
@@ -2288,11 +2494,11 @@ describe('general timeline model and simulator', () => {
     expect(stats.transactions[0].jobStats[0]).toMatchObject({
       release: 50,
       deadline: 10000,
-      start: 250,
-      finish: 2700,
-      response: 2650,
+      start: 750,
+      finish: 3500,
+      response: 3450,
       execution: 1450,
-      sliceCount: 4,
+      sliceCount: 3,
       missed: false,
     });
     expect(stats.tasks).toHaveLength(8);

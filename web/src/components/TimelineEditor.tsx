@@ -257,6 +257,7 @@ export function TimelineEditor({
       jobs: [],
       transactionJobs: [],
       slices: [],
+      overheadSlices: [],
       truncated: false,
       events: 0,
       finishCount: 0,
@@ -465,7 +466,13 @@ export function TimelineEditor({
               : '',
             overhead.kind === 'polling'
               ? 'Worst-case Polling_Worst_Overhead per poll instant'
-              : '',
+              : overhead.kind === 'context_switch'
+                ? 'Worst-case Worst_Context_Switch charged on dispatch'
+                : overhead.kind === 'isr_switch'
+                  ? 'Worst-case Worst_ISR_Switch charged on interrupt dispatch'
+                  : overhead.kind === 'system_timer'
+                    ? 'System_Timer Ticker Worst_Overhead per timer activation'
+                    : '',
           ].filter(Boolean))
         }
         onMouseLeave={() => setTooltip(null)}
@@ -473,7 +480,11 @@ export function TimelineEditor({
           overhead.start,
         )} to ${formatTime(overhead.end)}`}
       >
-        {width >= 54 ? `poll ${overhead.serverName ?? overhead.label}` : ''}
+        {width >= 54
+          ? overhead.kind === 'polling'
+            ? `poll ${overhead.serverName ?? overhead.label}`
+            : overhead.label
+          : ''}
       </button>
     );
   };
@@ -1204,12 +1215,53 @@ export function TimelineEditor({
                             processor.systemTimer
                               ? ` · System timer ${processor.systemTimer.type}`
                               : ''
+                          }${
+                            processor.contextSwitch &&
+                            processor.contextSwitch.worst > 0
+                              ? ` · CS ${formatTime(processor.contextSwitch.worst)}`
+                              : ''
+                          }${
+                            processor.isrSwitch && processor.isrSwitch.worst > 0
+                              ? ` · ISR ${formatTime(processor.isrSwitch.worst)}`
+                              : ''
                           }`;
-                  const processorTitle = processor.systemTimer
-                    ? `${processor.name} · System_Timer ${processor.systemTimer.type}: Worst_Overhead ${formatTime(processor.systemTimer.worstOverhead)}, Period ${formatTime(processor.systemTimer.period)} (ticker overhead is not simulated)`
-                    : processor.kind === 'network'
-                      ? `${processor.name} · Fixed_Priority_Network (non-preemptive FP packet servers)`
-                      : processor.name;
+                  const tickerSimulated =
+                    processor.systemTimer !== undefined &&
+                    processor.systemTimer.type.trim().toLowerCase() ===
+                      'ticker' &&
+                    processor.systemTimer.worstOverhead > 0 &&
+                    processor.systemTimer.period > 0;
+                  const processorTitle = [
+                    processor.systemTimer
+                      ? `${processor.name} · System_Timer ${processor.systemTimer.type}: Worst_Overhead ${formatTime(processor.systemTimer.worstOverhead)}, Period ${formatTime(processor.systemTimer.period)} ${
+                          tickerSimulated
+                            ? '(ticker overhead simulated as worst-case overhead slices)'
+                            : '(metadata only)'
+                        }`
+                      : processor.kind === 'network'
+                        ? `${processor.name} · Fixed_Priority_Network (non-preemptive FP packet servers)`
+                        : processor.name,
+                    processor.contextSwitch
+                      ? `Scheduler context switch worst ${formatTime(
+                          processor.contextSwitch.worst,
+                        )} / avg ${formatTime(
+                          processor.contextSwitch.avg,
+                        )} / best ${formatTime(
+                          processor.contextSwitch.best,
+                        )} (worst-case charged)`
+                      : '',
+                    processor.isrSwitch
+                      ? `Processor ISR switch worst ${formatTime(
+                          processor.isrSwitch.worst,
+                        )} / avg ${formatTime(
+                          processor.isrSwitch.avg,
+                        )} / best ${formatTime(
+                          processor.isrSwitch.best,
+                        )} (worst-case charged)`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
                   return (
                     <div
                       className="timeline-processor-group"
