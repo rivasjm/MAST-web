@@ -20,7 +20,35 @@ const EXAMPLES = [
   'np_example1_mast',
   'np_table_16',
   'aperiodic_example',
+  'example_5_1_2_2',
+  'lehoczky_example_3',
+  'edf_uni_processor_3_tasks',
+  'example_5_3_5_1',
+  'example_5_3_5_3',
+  'example_5_3_6_4',
+  'example_5_3_7_1',
+  'polling_server_example',
+  'sporadic_server_example',
+  'example_5_2_4_2',
+  'controller',
+  'caseva_multi',
+  'example_EDF_3Proc_6Tran',
+  'example_EDF_5Proc_8Tran',
+  'di_natale_preemptible',
+  'di_natale_non_preemptible',
+  'di_natale_w_shared_resource',
+  'simple_fork_join_3proc',
+  'simple_fork_merge_3proc',
+  'example_with_offsets',
+  'example_with_delays',
+  'example_rate_divisor_1',
+  'simple_fork',
+  'simple_fork_join',
+  'example_8_3_1',
+  'example_9_3_4',
 ];
+
+const READ_ONLY_EXAMPLES = ['simple_message', 'linear_transactions_only', 'scada_dist'];
 
 describe('MAST text to visual model parser', () => {
   it.each(EXAMPLES)('parses bundled example %s into a valid graphical model', (example) => {
@@ -43,6 +71,22 @@ describe('MAST text to visual model parser', () => {
     expect(generated.validation.errors).toEqual([]);
     expect(generated.text).toContain('Transaction (');
   });
+
+  it.each(READ_ONLY_EXAMPLES)(
+    'keeps network constructs in %s as unsupported read-only items',
+    (example) => {
+      const text = readFileSync(
+        path.resolve(process.cwd(), '..', 'third_party', 'mast', 'examples', `${example}.txt`),
+        'utf8',
+      );
+      const result = parseMastToVisual(text);
+      expect(result.parsed).toBe(true);
+      expect(result.error).toBeUndefined();
+      expect(result.unsupported.length).toBeGreaterThan(0);
+      expect(result.model.processors.length).toBeGreaterThan(0);
+      expect(result.model.transactions.length).toBeGreaterThan(0);
+    },
+  );
 
   it.skipIf(!existsSync(WASM))(
     'generates text that the real MAST parser accepts for every bundled example',
@@ -69,6 +113,7 @@ describe('MAST text to visual model parser', () => {
         }
       }
     },
+    120_000,
   );
 
   const HANDLER_EXAMPLES = [

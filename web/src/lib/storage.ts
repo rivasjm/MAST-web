@@ -121,6 +121,8 @@ export interface DraftState {
 
 export const PREFS_KEY = 'mast-web.prefs';
 export const SEED_KEY = 'mast-web.seed.v1';
+/** Fallback marker used only when the example catalog cannot be fetched. */
+export const SEED_VERSION = '3';
 export const DRAFT_KEY = 'mast-web.draft';
 const DB_NAME = 'mast-web';
 const DB_VERSION = 2;

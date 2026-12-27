@@ -1,20 +1,59 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const APP_URL = '/MAST-web/';
-const SEEDED_CASES = 11;
+const SEEDED_CASES = 40;
+const EXAMPLE_CATEGORIES = [
+  'templates',
+  'fixed-priority',
+  'edf',
+  'scheduling-servers',
+  'shared-resources',
+  'non-preemptive',
+  'multiprocessor',
+  'distributed',
+  'timing-handlers',
+  'large-models',
+];
 
 function caseRow(page: Page, name: string) {
   const escaped = name.replace(/"/g, '\\"');
   return page.locator(`[data-testid="case-item"][data-case-name="${escaped}"]`);
 }
 
-async function waitForSeededCases(page: Page): Promise<void> {
-  await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES, {
+async function expandAllExampleDirs(page: Page): Promise<void> {
+  const rootToggle = page.getByTestId('example-dir-toggle-root');
+  if ((await rootToggle.getAttribute('aria-expanded')) === 'false') {
+    await rootToggle.click();
+  }
+  for (const category of EXAMPLE_CATEGORIES) {
+    const toggle = page.getByTestId(`example-dir-toggle-${category}`);
+    if ((await toggle.getAttribute('aria-expanded')) === 'false') {
+      await toggle.click();
+    }
+  }
+}
+
+async function waitForSeededCases(
+  page: Page,
+  options: { expandExamples?: boolean } = {},
+): Promise<void> {
+  const { expandExamples = true } = options;
+  await expect(page.getByTestId('examples-directory')).toBeVisible({
     timeout: 15_000,
   });
+  await expect(page.getByTestId('example-dir-toggle-root')).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+  await expect(
+    page.getByTestId('example-dir-toggle-root').locator('.count-pill'),
+  ).toHaveText(String(SEEDED_CASES));
   await expect(page.getByTestId('status-active-case')).toContainText(
     'single_processor_example',
   );
+  if (!expandExamples) return;
+  await expandAllExampleDirs(page);
+  await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES);
 }
 
 async function openCase(page: Page, name: string): Promise<void> {
@@ -2185,8 +2224,34 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
       'np_example1_mast',
       'np_table_16',
       'aperiodic_example',
+      'example_5_1_2_2',
+      'lehoczky_example_3',
+      'edf_uni_processor_3_tasks',
+      'example_5_3_5_1',
+      'example_5_3_5_3',
+      'example_5_3_6_4',
+      'example_5_3_7_1',
+      'polling_server_example',
+      'sporadic_server_example',
+      'example_5_2_4_2',
+      'controller',
+      'caseva_multi',
+      'example_EDF_3Proc_6Tran',
+      'example_EDF_5Proc_8Tran',
+      'di_natale_preemptible',
+      'di_natale_non_preemptible',
+      'di_natale_w_shared_resource',
+      'simple_fork_join_3proc',
+      'simple_fork_merge_3proc',
+      'example_with_offsets',
+      'example_with_delays',
+      'example_rate_divisor_1',
+      'simple_fork',
+      'simple_fork_join',
+      'example_8_3_1',
+      'example_9_3_4',
     ];
-    const eligibleSimpleExamples = new Set(['edf_example']);
+    const eligibleSimpleExamples = new Set(['edf_example', 'lehoczky_example_3']);
     for (const example of examples) {
       await openCase(page, example);
       // Double-clicking a system opens the Simple editor when eligible,
@@ -2228,6 +2293,16 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
       expect((await editorText(page)).length).toBeGreaterThan(20);
       await expect(page.getByTestId('copy-mast-button')).toBeVisible();
       await expect(page.getByTestId('download-mast-button')).toBeVisible();
+    }
+    // Distributed examples with network/message constructs remain readable and
+    // show an explicit read-only unsupported-construct notice on the Visual page.
+    for (const example of ['simple_message', 'linear_transactions_only', 'scada_dist']) {
+      await openCase(page, example);
+      await openPage(page, 'visual');
+      await expect(page.getByTestId('text-visual-unsupported')).toBeVisible();
+      await expect(
+        page.locator('[data-testid="visual-editor"] [data-node-kind="processor"]').first(),
+      ).toBeVisible();
     }
     await expect(page.getByTestId('problem-row').filter({ hasText: 'not found' })).toHaveCount(0);
 
@@ -2603,7 +2678,7 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await expect(page.getByTestId('history-empty')).toBeVisible();
     await page.click('[data-testid="dock-tab-log"]');
     await expect(page.getByTestId('log-table')).toContainText(
-      'Reset to 11 initial systems',
+      `Reset to ${SEEDED_CASES} initial systems`,
     );
     expect(errors).toEqual([]);
   });
@@ -2659,8 +2734,73 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await expect(page.getByTestId('history-snapshot-row')).toHaveCount(1);
     await page.click('[data-testid="dock-tab-log"]');
     await expect(page.getByTestId('log-table')).toContainText(
-      'Restored 11 built-in systems to their initial state',
+      `Restored ${SEEDED_CASES} built-in systems to their initial state`,
     );
+    expect(errors).toEqual([]);
+  });
+
+  test('Systems explorer groups built-in examples in a collapsed examples directory tree', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page, { expandExamples: false });
+
+    // Initially the examples root and every category folder start collapsed.
+    await expect(page.getByTestId('examples-directory')).toBeVisible();
+    await expect(
+      page.locator('.explorer-examples-section .explorer-dir-root .explorer-dir-label'),
+    ).toHaveText('examples');
+    const rootToggle = page.getByTestId('example-dir-toggle-root');
+    await expect(rootToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('case-item')).toHaveCount(0);
+    await expect(page.locator('.explorer-examples-section .explorer-dir')).toHaveCount(0);
+
+    // Expanding the root reveals all category folders still collapsed.
+    await rootToggle.click();
+    await expect(rootToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('.explorer-examples-section .explorer-dir')).toHaveCount(10);
+    for (const category of EXAMPLE_CATEGORIES) {
+      await expect(page.getByTestId(`example-dir-toggle-${category}`)).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      );
+      await expect(page.getByTestId(`example-dir-list-${category}`)).toHaveCount(0);
+    }
+    await expect(page.getByTestId('case-item')).toHaveCount(0);
+
+    // Expanding a category shows only its rows.
+    await page.getByTestId('example-dir-toggle-edf').click();
+    await expect(page.getByTestId('example-dir-toggle-edf')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await expect(caseRow(page, 'edf_example')).toBeVisible();
+    await expect(page.getByTestId('example-dir-edf')).toContainText('e1');
+    await expect(caseRow(page, 'caseva_example')).toHaveCount(0);
+    await expect(page.getByTestId('example-dir-list-edf')).toContainText('edf_example');
+
+    // Collapsing a category hides its rows without affecting the root.
+    await page.getByTestId('example-dir-toggle-edf').click();
+    await expect(page.getByTestId('example-dir-list-edf')).toHaveCount(0);
+    await expect(page.getByTestId('case-item')).toHaveCount(0);
+
+    // Filtering forces collapsed folders open, then restores the collapsed state.
+    await page.getByTestId('explorer-search-input').fill('edf_example');
+    await expect(caseRow(page, 'edf_example')).toBeVisible();
+    await expect(caseRow(page, 'caseva_example')).toHaveCount(0);
+    await page.getByTestId('explorer-search-clear').click();
+    await expect(caseRow(page, 'edf_example')).toHaveCount(0);
+    await expect(rootToggle).toHaveAttribute('aria-expanded', 'true');
+
+    // Filtering also works when the examples root itself is collapsed.
+    await rootToggle.click();
+    await expect(rootToggle).toHaveAttribute('aria-expanded', 'false');
+    await page.getByTestId('explorer-search-input').fill('caseva_multi');
+    await expect(caseRow(page, 'caseva_multi')).toBeVisible();
+    await page.getByTestId('explorer-search-clear').click();
+    await expect(rootToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('case-item')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
@@ -3090,6 +3230,10 @@ Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Sc
     await holder.close();
 
     await page.goto(APP_URL, { waitUntil: 'networkidle' });
+    await expect(page.getByTestId('examples-directory')).toBeVisible({
+      timeout: 15_000,
+    });
+    await expandAllExampleDirs(page);
     await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES + 1, {
       timeout: 15_000,
     });
@@ -3233,7 +3377,9 @@ test.describe('Cancellation and PWA', () => {
     await context.setOffline(true);
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('connection-chip')).toContainText('Offline');
-    await expect(page.getByTestId('case-item').first()).toBeAttached();
+    await expect(page.getByTestId('examples-directory')).toBeVisible();
+    await expandAllExampleDirs(page);
+    await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES);
     const row = caseRow(page, 'caseva_example');
     await expect(row).toBeVisible();
     await row.locator('.explorer-row-main').dblclick();

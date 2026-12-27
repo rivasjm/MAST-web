@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ExampleCatalog } from '../lib/examples';
 import type { SavedSystemRecord } from '../lib/storage';
 import { Icon } from './Icon';
 
 interface ExplorerProps {
   cases: SavedSystemRecord[];
+  exampleCatalog: ExampleCatalog;
   selectedCaseId: string | null;
   activeCaseId: string | null;
   problemCounts?: Record<string, { errors: number; warnings: number }>;
@@ -17,6 +19,10 @@ interface ExplorerProps {
   onDeleteCase: (caseRecord: SavedSystemRecord) => void;
   onDownloadCase: (caseRecord: SavedSystemRecord) => void;
   onCollapse?: () => void;
+}
+
+function isBuiltInCase(caseRecord: SavedSystemRecord): boolean {
+  return Boolean(caseRecord.origin?.startsWith('builtin:'));
 }
 
 function modelKind(caseRecord: SavedSystemRecord): string {
@@ -43,6 +49,7 @@ function modelKind(caseRecord: SavedSystemRecord): string {
 
 export function Explorer({
   cases,
+  exampleCatalog,
   selectedCaseId,
   activeCaseId,
   problemCounts,
@@ -61,6 +68,7 @@ export function Explorer({
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set());
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -92,6 +100,53 @@ export function Explorer({
     });
   }, [cases, query]);
 
+  const userCases = useMemo(
+    () => filteredCases.filter((caseRecord) => !isBuiltInCase(caseRecord)),
+    [filteredCases],
+  );
+
+  const exampleGroups = useMemo(() => {
+    const grouped = new Map<
+      string,
+      { id: string; label: string; cases: SavedSystemRecord[] }
+    >();
+    for (const caseRecord of filteredCases) {
+      if (!isBuiltInCase(caseRecord)) continue;
+      const meta = exampleCatalog.byOrigin[caseRecord.origin ?? ''];
+      const category = meta?.category ?? 'other';
+      const label = meta?.label ?? 'Other';
+      let entry = grouped.get(category);
+      if (!entry) {
+        entry = { id: category, label, cases: [] };
+        grouped.set(category, entry);
+      }
+      entry.cases.push(caseRecord);
+    }
+    const ordered: Array<{ id: string; label: string; cases: SavedSystemRecord[] }> = [];
+    for (const group of exampleCatalog.groups) {
+      const entry = grouped.get(group.id);
+      if (entry) {
+        ordered.push(entry);
+        grouped.delete(group.id);
+      }
+    }
+    for (const entry of grouped.values()) ordered.push(entry);
+    return ordered;
+  }, [filteredCases, exampleCatalog]);
+
+  const searching = query.length > 0;
+  const rootCollapsed = !searching && !expandedDirs.has('root');
+  const exampleCount = exampleGroups.reduce((total, group) => total + group.cases.length, 0);
+
+  const toggleDir = (key: string) => {
+    setExpandedDirs((previous) => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
   const startRename = (caseRecord: SavedSystemRecord) => {
     setRenamingId(caseRecord.id);
     setRenameValue(caseRecord.name);
@@ -102,6 +157,175 @@ export function Explorer({
     const next = renameValue.trim();
     if (next && next !== caseRecord.name) onRenameCase(caseRecord.id, next);
     setRenamingId(null);
+  };
+
+  const renderCaseRow = (caseRecord: SavedSystemRecord) => {
+    const open = caseRecord.id === activeCaseId;
+    const selected = caseRecord.id === selectedCaseId;
+    const problems = problemCounts?.[caseRecord.id];
+    return (
+      <li
+        key={caseRecord.id}
+        className={`explorer-row case-row ${open ? 'open' : ''} ${selected ? 'selected' : ''}`}
+        data-testid="case-item"
+        data-case-id={caseRecord.id}
+        data-case-name={caseRecord.name}
+      >
+        {renamingId === caseRecord.id ? (
+          <form
+            className="explorer-rename-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              commitRename(caseRecord);
+            }}
+          >
+            <input
+              type="text"
+              value={renameValue}
+              onChange={(event) => setRenameValue(event.target.value)}
+              onBlur={() => commitRename(caseRecord)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') setRenamingId(null);
+              }}
+              aria-label="System name"
+              autoFocus
+              data-testid="rename-case-input"
+            />
+          </form>
+        ) : (
+          <button
+            type="button"
+            className="explorer-row-main"
+            onClick={() => onSelectCase(caseRecord.id)}
+            onDoubleClick={() => onOpenCase(caseRecord)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              onSelectCase(caseRecord.id);
+              setMenuFor(caseRecord.id);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                onOpenCase(caseRecord);
+              } else if (event.key === 'F2') {
+                event.preventDefault();
+                startRename(caseRecord);
+              }
+            }}
+            aria-current={open ? 'true' : undefined}
+            title="Click to select · double-click (Enter) to open · F2 to rename"
+            data-testid={`open-case-${caseRecord.id}`}
+          >
+            <span className="explorer-row-name">
+              <span className="case-kind-icon" aria-hidden="true">
+                <Icon name="sliders" size={13} />
+              </span>
+              <span className="case-name-text">{caseRecord.name || 'system'}</span>
+              {open && <span className="explorer-row-open-tag">open</span>}
+            </span>
+            <span className="explorer-row-meta">
+              {modelKind(caseRecord)}
+              {problems && (problems.errors > 0 || problems.warnings > 0) && (
+                <>
+                  {' · '}
+                  {problems.errors > 0 && (
+                    <span className="case-problem-count errors">
+                      {problems.errors} err
+                    </span>
+                  )}
+                  {problems.errors > 0 && problems.warnings > 0 && ' '}
+                  {problems.warnings > 0 && (
+                    <span className="case-problem-count warnings">
+                      {problems.warnings} warn
+                    </span>
+                  )}
+                </>
+              )}
+            </span>
+          </button>
+        )}
+        <div className="explorer-row-menu-wrap">
+          <button
+            type="button"
+            className="explorer-row-menu-button"
+            onClick={() => {
+              onSelectCase(caseRecord.id);
+              setMenuFor((current) =>
+                current === caseRecord.id ? null : caseRecord.id,
+              );
+            }}
+            aria-label={`Actions for ${caseRecord.name}`}
+            aria-expanded={menuFor === caseRecord.id}
+            aria-haspopup="menu"
+            data-testid={`case-menu-button-${caseRecord.id}`}
+          >
+            <span aria-hidden="true">⋮</span>
+          </button>
+          {menuFor === caseRecord.id && (
+            <div className="explorer-row-menu" role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuFor(null);
+                  onOpenCase(caseRecord);
+                }}
+              >
+                Open
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuFor(null);
+                  onAnalyzeCase(caseRecord);
+                }}
+              >
+                Analyze
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => startRename(caseRecord)}
+              >
+                Rename
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuFor(null);
+                  onDuplicateCase(caseRecord);
+                }}
+              >
+                Duplicate
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuFor(null);
+                  onDownloadCase(caseRecord);
+                }}
+              >
+                Download .txt
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="danger-text"
+                onClick={() => {
+                  setMenuFor(null);
+                  onDeleteCase(caseRecord);
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          )}
+        </div>
+      </li>
+    );
   };
 
   return (
@@ -193,176 +417,94 @@ export function Explorer({
               : 'No systems match the filter.'}
           </div>
         ) : (
-          <ul className="explorer-list" data-testid="cases-list">
-            {filteredCases.map((caseRecord) => {
-              const open = caseRecord.id === activeCaseId;
-              const selected = caseRecord.id === selectedCaseId;
-              const problems = problemCounts?.[caseRecord.id];
-              return (
-                <li
-                  key={caseRecord.id}
-                  className={`explorer-row case-row ${open ? 'open' : ''} ${selected ? 'selected' : ''}`}
-                  data-testid="case-item"
-                  data-case-id={caseRecord.id}
-                  data-case-name={caseRecord.name}
-                >
-                  {renamingId === caseRecord.id ? (
-                    <form
-                      className="explorer-rename-form"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        commitRename(caseRecord);
-                      }}
-                    >
-                      <input
-                        type="text"
-                        value={renameValue}
-                        onChange={(event) => setRenameValue(event.target.value)}
-                        onBlur={() => commitRename(caseRecord)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Escape') setRenamingId(null);
-                        }}
-                        aria-label="System name"
-                        autoFocus
-                        data-testid="rename-case-input"
-                      />
-                    </form>
-                  ) : (
-                    <button
-                      type="button"
-                      className="explorer-row-main"
-                      onClick={() => onSelectCase(caseRecord.id)}
-                      onDoubleClick={() => onOpenCase(caseRecord)}
-                      onContextMenu={(event) => {
-                        event.preventDefault();
-                        onSelectCase(caseRecord.id);
-                        setMenuFor(caseRecord.id);
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') {
-                          event.preventDefault();
-                          onOpenCase(caseRecord);
-                        } else if (event.key === 'F2') {
-                          event.preventDefault();
-                          startRename(caseRecord);
-                        }
-                      }}
-                      aria-current={open ? 'true' : undefined}
-                      title="Click to select · double-click (Enter) to open · F2 to rename"
-                      data-testid={`open-case-${caseRecord.id}`}
-                    >
-                      <span className="explorer-row-name">
-                        <span className="case-kind-icon" aria-hidden="true">
-                          <Icon name="sliders" size={13} />
-                        </span>
-                        <span className="case-name-text">{caseRecord.name || 'system'}</span>
-                        {open && <span className="explorer-row-open-tag">open</span>}
-                      </span>
-                      <span className="explorer-row-meta">
-                        {modelKind(caseRecord)}
-                        {problems && (problems.errors > 0 || problems.warnings > 0) && (
-                          <>
-                            {' · '}
-                            {problems.errors > 0 && (
-                              <span className="case-problem-count errors">
-                                {problems.errors} err
-                              </span>
-                            )}
-                            {problems.errors > 0 && problems.warnings > 0 && ' '}
-                            {problems.warnings > 0 && (
-                              <span className="case-problem-count warnings">
-                                {problems.warnings} warn
-                              </span>
-                            )}
-                          </>
-                        )}
-                      </span>
-                    </button>
-                  )}
-                  <div className="explorer-row-menu-wrap">
-                    <button
-                      type="button"
-                      className="explorer-row-menu-button"
-                      onClick={() => {
-                        onSelectCase(caseRecord.id);
-                        setMenuFor((current) =>
-                          current === caseRecord.id ? null : caseRecord.id,
-                        );
-                      }}
-                      aria-label={`Actions for ${caseRecord.name}`}
-                      aria-expanded={menuFor === caseRecord.id}
-                      aria-haspopup="menu"
-                      data-testid={`case-menu-button-${caseRecord.id}`}
-                    >
-                      <span aria-hidden="true">⋮</span>
-                    </button>
-                    {menuFor === caseRecord.id && (
-                      <div className="explorer-row-menu" role="menu">
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setMenuFor(null);
-                            onOpenCase(caseRecord);
-                          }}
-                        >
-                          Open
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setMenuFor(null);
-                            onAnalyzeCase(caseRecord);
-                          }}
-                        >
-                          Analyze
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => startRename(caseRecord)}
-                        >
-                          Rename
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setMenuFor(null);
-                            onDuplicateCase(caseRecord);
-                          }}
-                        >
-                          Duplicate
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setMenuFor(null);
-                            onDownloadCase(caseRecord);
-                          }}
-                        >
-                          Download .txt
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="danger-text"
-                          onClick={() => {
-                            setMenuFor(null);
-                            onDeleteCase(caseRecord);
-                          }}
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    )}
+          <>
+            {(userCases.length > 0 || !query) && (
+              <section
+                className="explorer-section explorer-user-section"
+                data-testid="user-systems-section"
+              >
+                <div className="explorer-section-title">
+                  My systems <span className="count-pill">{userCases.length}</span>
+                </div>
+                {userCases.length === 0 ? (
+                  <div className="explorer-empty explorer-empty-inline">
+                    No user systems yet. Create a system or import a .txt model.
                   </div>
-                </li>
-              );
-            })}
-          </ul>
+                ) : (
+                  <ul className="explorer-list" data-testid="cases-list">
+                    {userCases.map((caseRecord) => renderCaseRow(caseRecord))}
+                  </ul>
+                )}
+              </section>
+            )}
+
+            {exampleGroups.length > 0 && (
+              <section
+                className="explorer-section explorer-examples-section"
+                data-testid="examples-directory"
+              >
+                <button
+                  type="button"
+                  className="explorer-dir-toggle explorer-dir-root"
+                  onClick={() => toggleDir('root')}
+                  aria-expanded={!rootCollapsed}
+                  data-testid="example-dir-toggle-root"
+                >
+                  <span className="explorer-dir-chevron" aria-hidden="true">
+                    <Icon name={rootCollapsed ? 'chevronRight' : 'chevronDown'} size={12} />
+                  </span>
+                  <span className="explorer-dir-icon" aria-hidden="true">
+                    <Icon name="folderOpen" size={14} />
+                  </span>
+                  <span className="explorer-dir-label">examples</span>
+                  <span className="count-pill">{exampleCount}</span>
+                </button>
+                {!rootCollapsed && (
+                  <div className="explorer-dir-children explorer-examples-children">
+                    {exampleGroups.map((group) => {
+                      const dirKey = `group:${group.id}`;
+                      const collapsed = !searching && !expandedDirs.has(dirKey);
+                      return (
+                        <div
+                          className="explorer-dir"
+                          key={group.id}
+                          data-testid={`example-dir-${group.id}`}
+                        >
+                          <button
+                            type="button"
+                            className="explorer-dir-toggle"
+                            onClick={() => toggleDir(dirKey)}
+                            aria-expanded={!collapsed}
+                            data-testid={`example-dir-toggle-${group.id}`}
+                          >
+                            <span className="explorer-dir-chevron" aria-hidden="true">
+                              <Icon
+                                name={collapsed ? 'chevronRight' : 'chevronDown'}
+                                size={12}
+                              />
+                            </span>
+                            <span className="explorer-dir-icon" aria-hidden="true">
+                              <Icon name="folderOpen" size={13} />
+                            </span>
+                            <span className="explorer-dir-label">{group.label}</span>
+                            <span className="count-pill">{group.cases.length}</span>
+                          </button>
+                          {!collapsed && (
+                            <ul
+                              className="explorer-list explorer-dir-list"
+                              data-testid={`example-dir-list-${group.id}`}
+                            >
+                              {group.cases.map((caseRecord) => renderCaseRow(caseRecord))}
+                            </ul>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
+          </>
         )}
       </div>
     </div>

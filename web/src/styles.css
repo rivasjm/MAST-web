@@ -2382,6 +2382,79 @@ select:disabled {
   font-size: 12.5px;
 }
 
+.explorer-empty-inline {
+  margin: 2px 6px 4px;
+  font-size: 11px;
+}
+
+.explorer-dir-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 5px 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+
+.explorer-dir-toggle:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.explorer-dir-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.explorer-dir-chevron,
+.explorer-dir-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.explorer-dir-chevron {
+  color: var(--muted);
+}
+
+.explorer-dir-icon {
+  color: var(--accent);
+}
+
+.explorer-dir-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-dir-toggle .count-pill {
+  flex: none;
+  font-size: 10px;
+}
+
+.explorer-dir-root {
+  margin-bottom: 2px;
+}
+
+.explorer-dir-children {
+  margin-left: 9px;
+  padding-left: 5px;
+  border-left: 1px solid var(--border);
+}
+
+.explorer-dir-list {
+  margin: 1px 0 3px 14px;
+}
+
 .explorer-list {
   list-style: none;
   margin: 0;
@@ -3708,6 +3781,45 @@ input[type='checkbox'] {
   font-size: 10px;
   color: var(--muted);
   font-style: italic;
+}
+
+.explorer-user-section {
+  margin-bottom: 10px;
+}
+
+.explorer-examples-section {
+  margin-bottom: 0;
+}
+
+.explorer-dir-toggle {
+  padding: 4px 5px;
+  font-size: 11.5px;
+}
+
+.explorer-dir-children {
+  margin-left: 8px;
+  padding-left: 4px;
+}
+
+.explorer-dir-list {
+  margin: 1px 0 3px 14px;
+  gap: 1px;
+}
+
+.explorer-dir-list .explorer-row-name {
+  font-size: 11.5px;
+  font-weight: 650;
+  gap: 5px;
+}
+
+.explorer-dir-list .case-kind-icon {
+  width: 13px;
+  justify-content: center;
+}
+
+.explorer-dir-list .case-kind-icon svg {
+  width: 12px;
+  height: 12px;
 }
 
 .explorer-list {

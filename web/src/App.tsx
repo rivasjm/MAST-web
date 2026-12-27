@@ -32,10 +32,18 @@ import type { TimelinePolicy } from './lib/timeline';
 import { analysisWcrtByTask } from './lib/timelineStats';
 import { MastRunner } from './lib/mastRunner';
 import { buildToolOptions, TIMEOUT_OPTIONS, TOOLS, type RunOptionsState } from './lib/tools';
-import type { ExampleMeta } from './lib/examples';
+import {
+  DEFAULT_EXAMPLE_CATALOG,
+  VISUAL_TEMPLATE_ORIGIN,
+  catalogFromExamplesIndex,
+  examplesIndexSignature,
+  fetchExamplesIndex,
+  type ExampleCatalog,
+} from './lib/examples';
 import {
   APP_VERSION,
   DEFAULT_OPTIONS,
+  SEED_VERSION,
   buildHistoryExport,
   clearDraft,
   clearSnapshots,
@@ -273,6 +281,8 @@ export default function App() {
 
   /* ------------------------------ workbench ------------------------------- */
   const [cases, setCases] = useState<SavedSystemRecord[]>([]);
+  const [exampleCatalog, setExampleCatalog] =
+    useState<ExampleCatalog>(DEFAULT_EXAMPLE_CATALOG);
   const [snapshots, setSnapshots] = useState<RunSnapshotRecord[]>([]);
   const [, setValidationStatuses] = useState<
     Record<string, ValidationStatusRecord>
@@ -1174,10 +1184,9 @@ export default function App() {
     ): Promise<SavedSystemRecord[]> => {
       let systems = [...existingSystems];
       try {
-        const response = await fetch(new URL('examples/index.json', document.baseURI).href);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const index = (await response.json()) as ExampleMeta[];
+        const index = await fetchExamplesIndex();
         if (!Array.isArray(index) || index.length === 0) return systems;
+        setExampleCatalog(catalogFromExamplesIndex(index));
         const contents = await Promise.all(
           index.map(async (example) => {
             const fileResponse = await fetch(
@@ -1190,7 +1199,7 @@ export default function App() {
             };
           }),
         );
-        const visualOrigin = 'builtin:visual_template';
+        const visualOrigin = VISUAL_TEMPLATE_ORIGIN;
         const definitions: Array<{
           origin: string;
           baseName: string;
@@ -1365,7 +1374,7 @@ export default function App() {
             addLog(`Loaded ${addedCount} built-in system${addedCount === 1 ? '' : 's'}.`);
           }
         }
-        saveSeedVersion('1');
+        saveSeedVersion(examplesIndexSignature(index));
         return systems;
       } catch (error) {
         addLog(
@@ -1382,12 +1391,19 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const loaded = await refreshHistory();
+      const [loaded, exampleIndex] = await Promise.all([
+        refreshHistory(),
+        fetchExamplesIndex().catch(() => null),
+      ]);
       if (cancelled || initializedRef.current) return;
       initializedRef.current = true;
+      if (exampleIndex) setExampleCatalog(catalogFromExamplesIndex(exampleIndex));
       if (!loaded) return;
       let systems = loaded.cases;
-      if (loadSeedVersion() !== '1') {
+      const seedMatches = exampleIndex
+        ? loadSeedVersion() === examplesIndexSignature(exampleIndex)
+        : loadSeedVersion() === SEED_VERSION;
+      if (!seedMatches) {
         systems = await ensureBuiltInCases(systems, 'initial');
       }
       if (cancelled) return;
@@ -1445,7 +1461,7 @@ export default function App() {
       if (openIds.length === 0 && activeId) openIds = [activeId];
       if (openIds.length === 0 && systems.length > 0) {
         const preferred =
-          systems.find((item) => item.origin === 'builtin:visual_template') ??
+          systems.find((item) => item.origin === VISUAL_TEMPLATE_ORIGIN) ??
           systems[0];
         openIds = [preferred.id];
         activeId = preferred.id;
@@ -2755,6 +2771,7 @@ export default function App() {
           >
             <Explorer
               cases={sortedCases}
+              exampleCatalog={exampleCatalog}
               selectedCaseId={selectedCaseId}
               activeCaseId={activeCaseId}
               problemCounts={problemCounts}
