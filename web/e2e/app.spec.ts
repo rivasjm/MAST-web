@@ -1167,10 +1167,10 @@ test.describe('MAST-web Eclipse-style workbench', () => {
 
     const statsPanel = page.getByTestId('timeline-stats-panel');
     await expect(statsPanel).toBeVisible();
-    // Statistics panel starts collapsed with summary badges in its header.
+    // Statistics panel expands automatically after Simulate, with summary badges in its header.
     const statsToggle = page.getByTestId('timeline-stats-toggle');
-    await expect(statsToggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(page.getByTestId('timeline-stats-body')).toHaveCount(0);
+    await expect(statsToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('timeline-stats-body')).toBeVisible();
     await expect(statsToggle).toContainText('50.0% busy');
     await expect(statsToggle).toContainText('17 jobs');
     const statsBox = await statsPanel.boundingBox();
@@ -1181,7 +1181,11 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     expect(statsBox!.y).toBeGreaterThan(scrollBox!.y);
     expect(statsBox!.y + statsBox!.height).toBeLessThanOrEqual(dockBox!.y + 1);
 
-    // Expanding it reveals the resizable vertical splitter at its top edge.
+    // It can still be collapsed and expanded from its header, revealing the
+    // resizable vertical splitter at its top edge.
+    await statsToggle.click();
+    await expect(statsToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('timeline-stats-body')).toHaveCount(0);
     await statsToggle.click();
     await expect(statsToggle).toHaveAttribute('aria-expanded', 'true');
     await expect(page.getByTestId('timeline-stats-body')).toBeVisible();
@@ -1227,13 +1231,14 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     // All three sections use the same full-width row/column format; each
     // processor has a results row, and transactions expand to their jobs.
     await expect(page.getByTestId('timeline-stats-processor')).toContainText(
-      'By processor',
+      'Processors',
     );
     await expect(page.getByTestId('timeline-processor-stats-row')).toContainText(
       '50.0%',
     );
     const transactionSection = page.getByTestId('timeline-stats-transactions');
-    await expect(transactionSection).toContainText('By transaction');
+    await expect(transactionSection).toContainText('Transactions');
+    await expect(page.getByTestId('timeline-stats-tasks')).toContainText('Tasks');
     const transactionRows = transactionSection.locator('.timeline-stats-tree-item');
     await expect(transactionRows).toHaveCount(3);
     await expect(transactionRows.nth(0)).toContainText('sensor');

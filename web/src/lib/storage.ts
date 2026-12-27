@@ -6,6 +6,7 @@
  */
 import type { RawRunResult } from './mastOutput';
 import type { VisualModel } from './mastModel';
+import type { TimelineResult } from './timeline';
 import {
   optionsFromArgs,
   TIMEOUT_OPTIONS,
@@ -63,6 +64,13 @@ export interface ValidationStatusRecord {
   systemId: string;
   ok: boolean;
   message: string;
+  updatedAt: number;
+}
+
+export interface TimelineSimulationRecord {
+  systemId: string;
+  result: TimelineResult;
+  sourceSignature: string;
   updatedAt: number;
 }
 
@@ -125,10 +133,11 @@ export const SEED_KEY = 'mast-web.seed.v1';
 export const SEED_VERSION = '3';
 export const DRAFT_KEY = 'mast-web.draft';
 const DB_NAME = 'mast-web';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const SYSTEMS_STORE = 'systems';
 const SNAPSHOTS_STORE = 'snapshots';
 const VALIDATIONS_STORE = 'validations';
+const TIMELINE_SIMULATIONS_STORE = 'timelineSimulations';
 
 export const DEFAULT_OPTIONS: RunOptionsState = {
   verbose: false,
@@ -570,6 +579,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(VALIDATIONS_STORE)) {
         db.createObjectStore(VALIDATIONS_STORE, { keyPath: 'systemId' });
+      }
+      if (!db.objectStoreNames.contains(TIMELINE_SIMULATIONS_STORE)) {
+        db.createObjectStore(TIMELINE_SIMULATIONS_STORE, { keyPath: 'systemId' });
       }
       const hasRuns = db.objectStoreNames.contains('runs');
       const hasModels = db.objectStoreNames.contains('models');
@@ -1018,6 +1030,70 @@ export async function listValidationStatuses(): Promise<ValidationStatusRecord[]
 
 export async function deleteValidationStatus(systemId: string): Promise<void> {
   await idbDelete(VALIDATIONS_STORE, systemId);
+}
+
+function isTimelineSimulationRecord(
+  value: unknown,
+): value is TimelineSimulationRecord {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Partial<TimelineSimulationRecord>;
+  if (
+    typeof item.systemId !== 'string' ||
+    typeof item.sourceSignature !== 'string' ||
+    typeof item.updatedAt !== 'number' ||
+    !item.result ||
+    typeof item.result !== 'object'
+  ) {
+    return false;
+  }
+  const result = item.result as Partial<TimelineResult>;
+  return (
+    typeof result.horizon === 'number' &&
+    typeof result.policy === 'string' &&
+    typeof result.mixedPolicies === 'boolean' &&
+    Array.isArray(result.processors) &&
+    Array.isArray(result.tasks) &&
+    Array.isArray(result.resources) &&
+    Array.isArray(result.jobs) &&
+    Array.isArray(result.slices) &&
+    typeof result.truncated === 'boolean' &&
+    typeof result.events === 'number' &&
+    typeof result.finishCount === 'number'
+  );
+}
+
+export async function getTimelineSimulation(
+  systemId: string,
+): Promise<TimelineSimulationRecord | null> {
+  const result = await wrapRequest<TimelineSimulationRecord | undefined>(
+    TIMELINE_SIMULATIONS_STORE,
+    'readonly',
+    (store) => store.get(systemId),
+  );
+  return result && isTimelineSimulationRecord(result) ? result : null;
+}
+
+export async function saveTimelineSimulation(
+  record: TimelineSimulationRecord,
+): Promise<void> {
+  await idbPut(TIMELINE_SIMULATIONS_STORE, record);
+}
+
+export async function deleteTimelineSimulation(systemId: string): Promise<void> {
+  await idbDelete(TIMELINE_SIMULATIONS_STORE, systemId);
+}
+
+export async function listTimelineSimulations(): Promise<
+  TimelineSimulationRecord[]
+> {
+  const records = await idbGetAll<unknown>(TIMELINE_SIMULATIONS_STORE);
+  return records
+    .filter(isTimelineSimulationRecord)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function clearTimelineSimulations(): Promise<void> {
+  await idbClear(TIMELINE_SIMULATIONS_STORE);
 }
 
 export async function getStorageEstimate(): Promise<{

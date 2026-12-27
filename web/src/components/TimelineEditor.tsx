@@ -149,6 +149,16 @@ export function TimelineEditor({
   const [exportError, setExportError] = useState('');
 
   useEffect(() => {
+    if (!simulation) {
+      setSimulatedResult(null);
+      return;
+    }
+    setSimulatedResult(simulation.result);
+    setHorizonInput(String(simulation.result.horizon));
+    setExportTo(String(simulation.result.horizon));
+  }, [simulation]);
+
+  useEffect(() => {
     if (!exportOpen) {
       setTooltip(null);
       return;
@@ -435,6 +445,7 @@ export function TimelineEditor({
     setTooltip(null);
     const nextResult = simulateTimelineSystem(projection, value);
     setSimulatedResult(nextResult);
+    setStatsOpen(true);
     onSimulate(nextResult);
   };
 
@@ -1333,7 +1344,7 @@ export function TimelineEditor({
                     className="timeline-stats-card"
                     data-testid="timeline-stats-processor"
                   >
-                    <h3>By processor</h3>
+                    <h3>Processors</h3>
                     <div className="timeline-stats-scroll">
                       <div className="timeline-stats-list timeline-stats-processor-grid">
                         <div className="timeline-stats-row timeline-stats-row-head">
@@ -1442,7 +1453,7 @@ export function TimelineEditor({
                     className="timeline-stats-card"
                     data-testid="timeline-stats-transactions"
                   >
-                    <h3>By transaction</h3>
+                    <h3>Transactions</h3>
                     <div className="timeline-stats-scroll">
                       <div className="timeline-stats-list timeline-stats-transaction-grid">
                         <div className="timeline-stats-row timeline-stats-row-head">
@@ -1587,7 +1598,7 @@ export function TimelineEditor({
                     className="timeline-stats-card"
                     data-testid="timeline-stats-tasks"
                   >
-                    <h3>By task</h3>
+                    <h3>Tasks</h3>
                     <div className="timeline-stats-scroll">
                       <div className="timeline-stats-list timeline-stats-task-grid">
                         <div className="timeline-stats-row timeline-stats-row-head">

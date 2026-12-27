@@ -46,15 +46,18 @@ import {
   clearDraft,
   clearSnapshots,
   clearSystems,
+  clearTimelineSimulations,
   clearValidationStatuses,
   computeResultsHash,
   deleteSnapshot,
   deleteSystem,
+  deleteTimelineSimulation,
   deleteValidationStatus,
   getStorageEstimate,
   importHistoryPayload,
   listSnapshots,
   listSystems,
+  listTimelineSimulations,
   listValidationStatuses,
   loadDraft,
   loadPreferences,
@@ -68,6 +71,7 @@ import {
   saveSeedVersion,
   saveSnapshot,
   saveSystem,
+  saveTimelineSimulation,
   saveValidationStatus,
   setSnapshotPinned,
   uniqueCopyName,
@@ -226,6 +230,21 @@ function comparableModelText(text: string): string {
     .replace(/\bModel_Date\s*=>[^,\n)]*/i, 'Model_Date =>')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function latestAnalysisSnapshots(
+  snapshots: RunSnapshotRecord[],
+): Map<string, RunSnapshotRecord> {
+  const latest = new Map<string, RunSnapshotRecord>();
+  for (const snapshot of snapshots) {
+    if (!snapshot.systemId) continue;
+    if (snapshot.reason === 'manual' || snapshot.reason === 'convert') continue;
+    const previous = latest.get(snapshot.systemId);
+    if (!previous || snapshot.createdAt > previous.createdAt) {
+      latest.set(snapshot.systemId, snapshot);
+    }
+  }
+  return latest;
 }
 
 export default function App() {
@@ -1123,8 +1142,10 @@ export default function App() {
     const relatedSnapshots = snapshots.filter(
       (snapshot) => snapshot.systemId === caseRecord.id,
     );
+    const relatedSimulation = timelineSimulations[caseRecord.id] ?? null;
     try {
       await deleteSystem(caseRecord.id);
+      await deleteTimelineSimulation(caseRecord.id);
       for (const snapshot of relatedSnapshots) {
         await deleteSnapshot(snapshot.id);
       }
@@ -1153,6 +1174,18 @@ export default function App() {
             await saveSystem(caseRecord);
             for (const snapshot of relatedSnapshots) {
               await saveSnapshot(snapshot);
+            }
+            if (relatedSimulation) {
+              await saveTimelineSimulation({
+                systemId: caseRecord.id,
+                result: relatedSimulation.result,
+                sourceSignature: relatedSimulation.sourceSignature,
+                updatedAt: Date.now(),
+              });
+              setTimelineSimulations((previous) => ({
+                ...previous,
+                [caseRecord.id]: relatedSimulation,
+              }));
             }
             systemsRef.current = [...systemsRef.current, caseRecord];
             setCases((previous) => [...previous, caseRecord]);
@@ -1344,6 +1377,7 @@ export default function App() {
           for (const id of resetIds) {
             try {
               await deleteValidationStatus(id);
+              await deleteTimelineSimulation(id);
             } catch (error) {
               handleStorageError(error, 'Could not clear built-in validation');
             }
@@ -1355,6 +1389,11 @@ export default function App() {
             return next;
           });
           setResultsByCase((previous) => {
+            const next = { ...previous };
+            for (const id of resetIds) delete next[id];
+            return next;
+          });
+          setTimelineSimulations((previous) => {
             const next = { ...previous };
             for (const id of resetIds) delete next[id];
             return next;
@@ -1416,14 +1455,46 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [loaded, exampleIndex] = await Promise.all([
+      const [loaded, exampleIndex, storedSimulations] = await Promise.all([
         refreshHistory(),
         fetchExamplesIndex().catch(() => null),
+        listTimelineSimulations().catch((error) => {
+          handleStorageError(error, 'Could not read saved timeline simulations');
+          return [];
+        }),
       ]);
       if (cancelled || initializedRef.current) return;
       initializedRef.current = true;
       if (exampleIndex) setExampleCatalog(catalogFromExamplesIndex(exampleIndex));
+      if (storedSimulations.length > 0) {
+        const restoredSimulations: Record<string, TimelineSimulationSnapshot> = {};
+        for (const record of storedSimulations) {
+          restoredSimulations[record.systemId] = {
+            result: record.result,
+            sourceSignature: record.sourceSignature,
+          };
+        }
+        setTimelineSimulations((previous) => ({
+          ...restoredSimulations,
+          ...previous,
+        }));
+      }
       if (!loaded) return;
+      const existingSystemIds = new Set(loaded.cases.map((item) => item.id));
+      const restoredResults: Record<string, CaseResult> = {};
+      for (const [systemId, snapshot] of latestAnalysisSnapshots(loaded.snapshots)) {
+        if (!existingSystemIds.has(systemId)) continue;
+        const restoredConfig = withComputedArgs(
+          normalizeRunConfig(snapshot.runConfig),
+        );
+        restoredResults[systemId] = {
+          run: snapshotToRunView(snapshot),
+          contextHash: computeResultsHash(snapshot.systemContent, restoredConfig),
+        };
+      }
+      if (Object.keys(restoredResults).length > 0) {
+        setResultsByCase((previous) => ({ ...restoredResults, ...previous }));
+      }
       let systems = loaded.cases;
       const seedMatches = exampleIndex
         ? loadSeedVersion() === examplesIndexSignature(exampleIndex)
@@ -2531,6 +2602,7 @@ export default function App() {
     try {
       await clearSystems();
       await clearSnapshots();
+      await clearTimelineSimulations();
       await clearValidationStatuses();
       clearDraft();
       await ensureBuiltInCases([], 'reset');
@@ -3269,10 +3341,22 @@ export default function App() {
                             if (!activeCaseId) return;
                             const caseId = activeCaseId;
                             const sourceSignature = activeCaseSavedSignature;
+                            const snapshot = { result: nextResult, sourceSignature };
                             setTimelineSimulations((previous) => ({
                               ...previous,
-                              [caseId]: { result: nextResult, sourceSignature },
+                              [caseId]: snapshot,
                             }));
+                            void saveTimelineSimulation({
+                              systemId: caseId,
+                              result: nextResult,
+                              sourceSignature,
+                              updatedAt: Date.now(),
+                            }).catch((error) =>
+                              handleStorageError(
+                                error,
+                                'Could not save the timeline simulation',
+                              ),
+                            );
                           }}
                           analysis={{
                             hasResult: timelineHasAnalysis,
