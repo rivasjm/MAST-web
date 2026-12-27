@@ -61,7 +61,34 @@ export interface TimelineSystemTimerSpec {
   period: number;
 }
 
+export interface TimelineNetworkDriverSpec {
+  id?: string;
+  type: string;
+  messagePartitioning?: boolean;
+  rtaOverheadModel?: string;
+  packetServer?: string;
+  packetServerProcessorId?: string;
+  packetServerPolicy?: string;
+  packetServerPriority?: number;
+  packetServerInterruptPriority?: number;
+  packetSendOperation?: string;
+  packetSendCost?: number;
+  packetReceiveOperation?: string;
+  packetReceiveCost?: number;
+  characterServer?: string;
+  characterServerProcessorId?: string;
+  characterServerPolicy?: string;
+  characterServerPriority?: number;
+  characterServerInterruptPriority?: number;
+  characterSendOperation?: string;
+  characterSendCost?: number;
+  characterReceiveOperation?: string;
+  characterReceiveCost?: number;
+  characterTransmissionTime?: number;
+}
+
 export interface TimelineNetworkSpec {
+  networkType?: 'Fixed_Priority_Network' | 'Packet_Based_Network';
   maxPriority: number;
   minPriority: number;
   packetWorstOverhead: number;
@@ -69,6 +96,13 @@ export interface TimelineNetworkSpec {
   packetBestOverhead: number;
   maxPacketTransmissionTime: number;
   minPacketTransmissionTime: number;
+  throughput?: number;
+  maxBlocking?: number;
+  maxPacketSize?: number;
+  minPacketSize?: number;
+  transmission?: 'HALF_DUPLEX' | 'FULL_DUPLEX';
+  schedulerName?: string;
+  drivers?: TimelineNetworkDriverSpec[];
 }
 
 export interface TimelineTransactionSpec {
@@ -170,6 +204,7 @@ export interface TimelineTaskSpec {
   secondaryPolicy?: TimelinePolicy;
   innerPriority?: number;
   innerSchedulingDeadline?: number;
+  networkNonPreemptive?: boolean;
   resourceIds: string[];
   resourceNames: string[];
   lockResourceIds?: string[];
@@ -211,6 +246,7 @@ export interface TimelineTaskMeta {
   secondaryPolicy?: TimelinePolicy;
   innerPriority?: number;
   innerSchedulingDeadline?: number;
+  networkNonPreemptive?: boolean;
   resourceIds: string[];
   resourceNames: string[];
   lockResourceIds?: string[];
@@ -275,7 +311,8 @@ export type TimelineOverheadKind =
   | 'polling'
   | 'context_switch'
   | 'isr_switch'
-  | 'system_timer';
+  | 'system_timer'
+  | 'network_driver';
 
 export interface TimelineOverheadSlice {
   id: string;
@@ -773,6 +810,7 @@ function taskMetaFromSystem(
       ...(task.innerSchedulingDeadline !== undefined
         ? { innerSchedulingDeadline: task.innerSchedulingDeadline }
         : {}),
+      ...(task.networkNonPreemptive ? { networkNonPreemptive: true } : {}),
       resourceIds: [...task.resourceIds],
       resourceNames: [...task.resourceNames],
       ...(task.lockResourceIds
@@ -1575,6 +1613,10 @@ export function simulateTimelineSystem(
     return Number.isFinite(min) ? min : null;
   };
 
+  const isNonPreemptiveJob = (job: SimJob): boolean =>
+    job.taskMeta.serverPolicy === 'non_preemptive_fp' ||
+    job.taskMeta.networkNonPreemptive === true;
+
   const canRun = (state: ProcessorState, job: SimJob, now: number): boolean => {
     if (job.remaining <= 1e-9 || job.aborted) return false;
     if (job.eligibleAt > now + 1e-9) return false;
@@ -1587,7 +1629,7 @@ export function simulateTimelineSystem(
       }
     }
     if (alreadyHolds) return true;
-    if (job.taskMeta.serverPolicy === 'non_preemptive_fp' && job.started) {
+    if (isNonPreemptiveJob(job) && job.started) {
       return true;
     }
     if (state.policy === 'fixed_priority') {
@@ -1679,7 +1721,7 @@ export function simulateTimelineSystem(
         state.current.started &&
         state.current.remaining > 1e-9 &&
         state.current.finish === null &&
-        state.current.taskMeta.serverPolicy === 'non_preemptive_fp'
+        isNonPreemptiveJob(state.current)
       ) {
         state.preemptedNonPreemptive = state.current;
       }
@@ -1708,7 +1750,7 @@ export function simulateTimelineSystem(
       state.current.started &&
       state.current.remaining > 1e-9 &&
       state.current.finish === null &&
-      state.current.taskMeta.serverPolicy === 'non_preemptive_fp';
+      isNonPreemptiveJob(state.current);
     if (currentIsNormalNonPreemptive && ready(state.current!)) {
       return state.current;
     }
@@ -1879,8 +1921,16 @@ export function simulateTimelineSystem(
     schedulingDeadline: number,
     serverName?: string,
     taskId?: string,
+    options?: { isInterrupt?: boolean; interruptPriority?: number },
   ): void {
     if (!(wallAmount > 1e-12)) return;
+    const isInterrupt =
+      options?.isInterrupt === true &&
+      Number.isFinite(options.interruptPriority);
+    const interruptPriority = isInterrupt
+      ? options!.interruptPriority!
+      : Number.NEGATIVE_INFINITY;
+    const effectivePriority = isInterrupt ? interruptPriority : priorityValue;
     const meta: TimelineTaskMeta = {
       id: `overhead:${kind}:${overheadSeq}`,
       index: -1,
@@ -1889,7 +1939,7 @@ export function simulateTimelineSystem(
       wcet: String(wallAmount),
       period: '',
       deadline: '',
-      priority: String(priorityValue),
+      priority: String(effectivePriority),
       schedulingDeadline: '',
       resourceIds: [],
       resourceNames: [],
@@ -1897,7 +1947,7 @@ export function simulateTimelineSystem(
       processorIndex: state.meta.index,
       processorName: state.meta.name,
       policy: state.policy,
-      serverPolicy: 'fixed_priority',
+      serverPolicy: isInterrupt ? 'interrupt_fp' : 'fixed_priority',
       eventKind: 'periodic',
       phase: 0,
     };
@@ -1920,7 +1970,7 @@ export function simulateTimelineSystem(
       unlockResourceIds: [],
       pendingOverhead: 0,
       remaining: wallAmount,
-      priorityValue,
+      priorityValue: effectivePriority,
       taskMeta: meta,
       order: -overheadSeq - 1,
       sliceStart: null,
@@ -1928,8 +1978,8 @@ export function simulateTimelineSystem(
       handlerId: '',
       handlerType: 'Activity',
       eligibleAt: 0,
-      isInterrupt: false,
-      interruptPriorityValue: Number.NEGATIVE_INFINITY,
+      isInterrupt,
+      interruptPriorityValue: interruptPriority,
       serverKey: '',
       isOverhead: true,
       overheadKind: kind,
@@ -1939,6 +1989,102 @@ export function simulateTimelineSystem(
     };
     overheadSeq += 1;
     state.jobs.push(job);
+  }
+
+  /**
+   * Deterministic network-driver convention: when an activity job executes on
+   * a network resource that has drivers, the first driver in List_of_Drivers is
+   * used; its packet (and character, for Character_Packet_Driver) send/receive
+   * operations run as overhead jobs on their packet/character server's
+   * processor at message start and completion.
+   */
+  function triggerNetworkDriverOverhead(
+    job: SimJob,
+    phase: 'send' | 'receive',
+  ): boolean {
+    if (job.isOverhead) return false;
+    const processorMeta = processors[job.processorIndex];
+    if (!processorMeta || processorMeta.kind !== 'network') return false;
+    const driver = processorMeta.network?.drivers?.[0];
+    if (!driver) return false;
+    let created = false;
+    const schedule = (
+      opName: string | undefined,
+      cost: number | undefined,
+      processorId: string | undefined,
+      serverName: string | undefined,
+      serverPolicy: string | undefined,
+      serverPriority: number | undefined,
+      serverInterruptPriority: number | undefined,
+    ) => {
+      if (!opName || !(cost && cost > 0) || !processorId) return;
+      const targetState = stateByProcessorId.get(processorId);
+      if (!targetState) return;
+      const speed =
+        Number.isFinite(targetState.meta.speedFactor) &&
+        targetState.meta.speedFactor > 0
+          ? targetState.meta.speedFactor
+          : 1;
+      const isInterrupt = serverPolicy === 'interrupt_fp';
+      const priority =
+        (isInterrupt
+          ? serverInterruptPriority ?? serverPriority
+          : serverPriority) ?? 1;
+      createOverheadJob(
+        targetState,
+        'network_driver',
+        `Driver ${opName} ${phase} @ ${job.taskName}`,
+        cost / speed,
+        priority,
+        -1e300,
+        serverName,
+        job.taskId,
+        isInterrupt && Number.isFinite(priority)
+          ? { isInterrupt: true, interruptPriority: priority }
+          : undefined,
+      );
+      created = true;
+    };
+    if (phase === 'send') {
+      schedule(
+        driver.packetSendOperation,
+        driver.packetSendCost,
+        driver.packetServerProcessorId,
+        driver.packetServer,
+        driver.packetServerPolicy,
+        driver.packetServerPriority,
+        driver.packetServerInterruptPriority,
+      );
+      schedule(
+        driver.characterSendOperation,
+        driver.characterSendCost,
+        driver.characterServerProcessorId,
+        driver.characterServer,
+        driver.characterServerPolicy,
+        driver.characterServerPriority,
+        driver.characterServerInterruptPriority,
+      );
+    } else {
+      schedule(
+        driver.packetReceiveOperation,
+        driver.packetReceiveCost,
+        driver.packetServerProcessorId,
+        driver.packetServer,
+        driver.packetServerPolicy,
+        driver.packetServerPriority,
+        driver.packetServerInterruptPriority,
+      );
+      schedule(
+        driver.characterReceiveOperation,
+        driver.characterReceiveCost,
+        driver.characterServerProcessorId,
+        driver.characterServer,
+        driver.characterServerPolicy,
+        driver.characterServerPriority,
+        driver.characterServerInterruptPriority,
+      );
+    }
+    return created;
   }
 
   function emitEvent(
@@ -2075,6 +2221,7 @@ export function simulateTimelineSystem(
       const owner = globalLockedBy.get(id);
       if (sameResourceOwner(owner, job)) globalLockedBy.delete(id);
     }
+    triggerNetworkDriverOverhead(job, 'receive');
     finishCount += 1;
     const txJob = txJobById.get(job.transactionJobId);
     if (!txJob) return;
@@ -2494,57 +2641,64 @@ export function simulateTimelineSystem(
   while (now < horizon - 1e-9 && !truncated) {
     processDueEvents(now);
     if (truncated) break;
-    for (const state of procStates) {
-      const next = pickNext(state, now);
-      const speed =
-        Number.isFinite(state.meta.speedFactor) && state.meta.speedFactor > 0
-          ? state.meta.speedFactor
-          : 1;
-      if (next !== state.current) {
-        if (state.current) closeSlice(state.current, now);
-        state.current = next;
-        if (next && !next.isOverhead) {
-          if (next.isInterrupt) {
-            const isrWorst = state.meta.isrSwitch?.worst ?? 0;
-            if (isrWorst > 1e-12 && next.pendingOverhead <= 1e-12) {
-              next.pendingOverhead = isrWorst / speed;
-              next.pendingOverheadKind = 'isr_switch';
-              next.pendingOverheadLabel = `ISR switch ${next.taskName}`;
+    let dispatchAgain = true;
+    while (dispatchAgain) {
+      dispatchAgain = false;
+      for (const state of procStates) {
+        const next = pickNext(state, now);
+        const speed =
+          Number.isFinite(state.meta.speedFactor) && state.meta.speedFactor > 0
+            ? state.meta.speedFactor
+            : 1;
+        if (next !== state.current) {
+          if (state.current) closeSlice(state.current, now);
+          state.current = next;
+          if (next && !next.isOverhead) {
+            if (next.isInterrupt) {
+              const isrWorst = state.meta.isrSwitch?.worst ?? 0;
+              if (isrWorst > 1e-12 && next.pendingOverhead <= 1e-12) {
+                next.pendingOverhead = isrWorst / speed;
+                next.pendingOverheadKind = 'isr_switch';
+                next.pendingOverheadLabel = `ISR switch ${next.taskName}`;
+              }
+            } else {
+              if (state.lastNormalJob !== next) {
+                const ctxWorst = state.meta.contextSwitch?.worst ?? 0;
+                if (ctxWorst > 1e-12 && next.pendingOverhead <= 1e-12) {
+                  next.pendingOverhead = ctxWorst / speed;
+                  next.pendingOverheadKind = 'context_switch';
+                  next.pendingOverheadLabel = `Context switch ${next.taskName}`;
+                }
+              }
+              state.lastNormalJob = next;
             }
-          } else {
-            if (state.lastNormalJob !== next) {
-              const ctxWorst = state.meta.contextSwitch?.worst ?? 0;
-              if (ctxWorst > 1e-12 && next.pendingOverhead <= 1e-12) {
-                next.pendingOverhead = ctxWorst / speed;
-                next.pendingOverheadKind = 'context_switch';
-                next.pendingOverheadLabel = `Context switch ${next.taskName}`;
+          }
+          if (next && !next.started) {
+            next.started = true;
+            for (const id of next.lockResourceIds) {
+              const owner = globalLockedBy.get(id);
+              if (!owner || sameResourceOwner(owner, next)) {
+                globalLockedBy.set(id, next);
               }
             }
-            state.lastNormalJob = next;
-          }
-        }
-        if (next && !next.started) {
-          next.started = true;
-          for (const id of next.lockResourceIds) {
-            const owner = globalLockedBy.get(id);
-            if (!owner || sameResourceOwner(owner, next)) {
-              globalLockedBy.set(id, next);
+            if (triggerNetworkDriverOverhead(next, 'send')) {
+              dispatchAgain = true;
             }
+            if (next.pendingOverhead <= 1e-12) next.sliceStart = now;
+          } else if (
+            next &&
+            next.sliceStart === null &&
+            next.pendingOverhead <= 1e-12
+          ) {
+            next.sliceStart = now;
           }
-          if (next.pendingOverhead <= 1e-12) next.sliceStart = now;
         } else if (
-          next &&
-          next.sliceStart === null &&
-          next.pendingOverhead <= 1e-12
+          state.current &&
+          state.current.sliceStart === null &&
+          state.current.pendingOverhead <= 1e-12
         ) {
-          next.sliceStart = now;
+          state.current.sliceStart = now;
         }
-      } else if (
-        state.current &&
-        state.current.sliceStart === null &&
-        state.current.pendingOverhead <= 1e-12
-      ) {
-        state.current.sliceStart = now;
       }
     }
     for (const [key, server] of sporadicStates) {

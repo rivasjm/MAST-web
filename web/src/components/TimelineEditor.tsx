@@ -351,7 +351,21 @@ export function TimelineEditor({
         : '',
       events,
       processorMeta?.kind === 'network'
-        ? `Resource: ${processorMeta.name} · Fixed_Priority_Network · non-preemptive FP`
+        ? `Resource: ${processorMeta.name} · ${
+            processorMeta.network?.networkType ?? 'Fixed_Priority_Network'
+          }${
+            processorMeta.network?.throughput !== undefined
+              ? ` · throughput ${processorMeta.network.throughput}`
+              : ''
+          }${
+            (processorMeta.network?.drivers?.length ?? 0) > 0
+              ? ` · ${processorMeta.network!.drivers!.length} driver(s)`
+              : ''
+          } · ${
+            processorMeta.network?.networkType === 'Packet_Based_Network'
+              ? 'non-preemptive packet servers'
+              : 'non-preemptive FP packet servers'
+          }`
         : '',
       `Execution: ${formatTime(slice.start)} → ${formatTime(slice.end)} (Δ ${formatTime(slice.end - slice.start)})`,
       job
@@ -499,7 +513,9 @@ export function TimelineEditor({
                   ? 'Worst-case Worst_ISR_Switch charged on interrupt dispatch'
                   : overhead.kind === 'system_timer'
                     ? 'System_Timer Ticker Worst_Overhead per timer activation'
-                    : '',
+                    : overhead.kind === 'network_driver'
+                      ? `Network driver operation overhead on ${overhead.serverName ?? 'packet server'} (worst-case operation WCET / processor speed)`
+                      : '',
           ].filter(Boolean))
         }
         onMouseLeave={() => setTooltip(null)}
@@ -1281,7 +1297,23 @@ export function TimelineEditor({
                             : '(metadata only)'
                         }`
                       : processor.kind === 'network'
-                        ? `${processor.name} · Fixed_Priority_Network (non-preemptive FP packet servers)`
+                        ? `${processor.name} · ${
+                            processor.network?.networkType ??
+                            'Fixed_Priority_Network'
+                          }${
+                            processor.network?.throughput !== undefined
+                              ? ` · throughput ${processor.network.throughput}`
+                              : ''
+                          }${
+                            (processor.network?.drivers?.length ?? 0) > 0
+                              ? ` · ${processor.network!.drivers!.length} driver(s)`
+                              : ''
+                          } · ${
+                            processor.network?.networkType ===
+                            'Packet_Based_Network'
+                              ? 'non-preemptive packet servers'
+                              : 'non-preemptive FP packet servers'
+                          }`
                         : processor.name,
                     processor.contextSwitch
                       ? `Scheduler context switch worst ${formatTime(
@@ -1624,7 +1656,7 @@ export function TimelineEditor({
                                   {processorStats.name === 'Processor'
                                     ? systemName
                                     : processorStats.kind === 'network'
-                                      ? 'Fixed_Priority_Network · non-preemptive FP'
+                                      ? `${processorStats.networkType ?? 'Fixed_Priority_Network'} · non-preemptive packet servers`
                                       : processorStats.policy === 'edf'
                                         ? 'EDF'
                                         : 'Fixed Priority'}

@@ -48,17 +48,65 @@ export interface VisualProcessor {
   systemTimer?: VisualSystemTimer;
 }
 
+export type NetworkType = 'Fixed_Priority_Network' | 'Packet_Based_Network';
+export type NetworkDriverType =
+  | 'Packet_Driver'
+  | 'Character_Packet_Driver'
+  | 'RTEP_Packet_Driver';
+
+export interface VisualNetworkDriver {
+  id: string;
+  type: NetworkDriverType;
+  messagePartitioning: boolean;
+  rtaOverheadModel: 'COUPLED' | 'DECOUPLED';
+  packetServer: string;
+  packetSendOperation: string;
+  packetReceiveOperation: string;
+  characterServer?: string;
+  characterSendOperation?: string;
+  characterReceiveOperation?: string;
+  characterTransmissionTime?: string;
+  numberOfStations?: string;
+  tokenDelay?: string;
+  failureTimeout?: string;
+  tokenTransmissionRetries?: string;
+  packetTransmissionRetries?: string;
+  packetInterruptServer?: string;
+  packetIsrOperation?: string;
+  tokenCheckOperation?: string;
+  tokenManageOperation?: string;
+  packetDiscardOperation?: string;
+  tokenRetransmissionOperation?: string;
+  packetRetransmissionOperation?: string;
+}
+
 export interface VisualNetwork {
   id: string;
   name: string;
-  type: 'Fixed_Priority_Network';
+  type: NetworkType;
   maxPriority: string;
   minPriority: string;
+  /** Fixed_Priority_Network per-packet overhead in time units. */
   packetWorstOverhead: string;
   packetAvgOverhead: string;
   packetBestOverhead: string;
+  /** Max/Min_Packet_Transmission_Time (empty for Packet_Based_Network when absent). */
   maxPacketTransmissionTime: string;
   minPacketTransmissionTime: string;
+  /** Packet_Based_Network resource fields. */
+  transmission: 'HALF_DUPLEX' | 'FULL_DUPLEX';
+  throughput: string;
+  maxBlocking: string;
+  maxPacketSize: string;
+  minPacketSize: string;
+  speedFactor: string;
+  /** Primary scheduler name for Packet_Based_Network (FP_Packet_Based). */
+  schedulerName: string;
+  /** Packet_Based_Network scheduler overhead in bit-count units. */
+  packetOverheadMaxSize: string;
+  packetOverheadAvgSize: string;
+  packetOverheadMinSize: string;
+  drivers: VisualNetworkDriver[];
 }
 
 export interface VisualScheduler {
@@ -109,7 +157,7 @@ export interface VisualSharedResource {
 export interface VisualOperation {
   id: string;
   name: string;
-  type: 'Simple' | 'Composite' | 'Enclosing';
+  type: 'Simple' | 'Composite' | 'Enclosing' | 'Message_Transmission';
   worstExecution: string;
   avgExecution: string;
   bestExecution: string;
@@ -120,6 +168,10 @@ export interface VisualOperation {
   /** Explicit Shared_Resources_To_Unlock list. */
   sharedResourcesToUnlock: string[];
   compositeOperations: string[];
+  /** Message_Transmission operation size fields (bits). */
+  maxMessageSize: string;
+  avgMessageSize: string;
+  minMessageSize: string;
 }
 
 export interface VisualExternalEvent {
@@ -274,6 +326,36 @@ export function createVisualNetwork(
     packetBestOverhead: '0.00',
     maxPacketTransmissionTime: '1.00',
     minPacketTransmissionTime: '1.00',
+    transmission: 'HALF_DUPLEX',
+    throughput: '100.00',
+    maxBlocking: '0.00',
+    maxPacketSize: '10000.00',
+    minPacketSize: '8.00',
+    speedFactor: '1.00',
+    schedulerName: '',
+    packetOverheadMaxSize: '0.00',
+    packetOverheadAvgSize: '0.00',
+    packetOverheadMinSize: '0.00',
+    drivers: [],
+    ...overrides,
+  };
+}
+
+export function createVisualNetworkDriver(
+  overrides: Partial<VisualNetworkDriver> = {},
+): VisualNetworkDriver {
+  return {
+    id: makeId('drv'),
+    type: 'Packet_Driver',
+    messagePartitioning: false,
+    rtaOverheadModel: 'COUPLED',
+    packetServer: '',
+    packetSendOperation: '',
+    packetReceiveOperation: '',
+    characterServer: '',
+    characterSendOperation: '',
+    characterReceiveOperation: '',
+    characterTransmissionTime: '',
     ...overrides,
   };
 }
@@ -349,6 +431,9 @@ export function createVisualOperation(
     sharedResourcesToLock: [],
     sharedResourcesToUnlock: [],
     compositeOperations: [],
+    maxMessageSize: '',
+    avgMessageSize: '',
+    minMessageSize: '',
     ...overrides,
   };
 }
@@ -621,7 +706,10 @@ export function normalizeVisualModel(input: unknown): VisualModel {
         ? raw.networks.map((network) => ({
             id: network.id ?? makeId('net'),
             name: network.name ?? 'network_1',
-            type: 'Fixed_Priority_Network',
+            type:
+              network.type === 'Packet_Based_Network'
+                ? 'Packet_Based_Network'
+                : 'Fixed_Priority_Network',
             maxPriority: network.maxPriority ?? '512',
             minPriority: network.minPriority ?? '1',
             packetWorstOverhead: network.packetWorstOverhead ?? '0.00',
@@ -631,6 +719,40 @@ export function normalizeVisualModel(input: unknown): VisualModel {
               network.maxPacketTransmissionTime ?? '1.00',
             minPacketTransmissionTime:
               network.minPacketTransmissionTime ?? '1.00',
+            transmission:
+              network.transmission === 'FULL_DUPLEX'
+                ? 'FULL_DUPLEX'
+                : 'HALF_DUPLEX',
+            throughput: network.throughput ?? '100.00',
+            maxBlocking: network.maxBlocking ?? '0.00',
+            maxPacketSize: network.maxPacketSize ?? '10000.00',
+            minPacketSize: network.minPacketSize ?? '8.00',
+            speedFactor: network.speedFactor ?? '1.00',
+            schedulerName: network.schedulerName ?? '',
+            packetOverheadMaxSize: network.packetOverheadMaxSize ?? '0.00',
+            packetOverheadAvgSize: network.packetOverheadAvgSize ?? '0.00',
+            packetOverheadMinSize: network.packetOverheadMinSize ?? '0.00',
+            drivers: Array.isArray(network.drivers)
+              ? network.drivers.map((driver) =>
+                  createVisualNetworkDriver({
+                    ...driver,
+                    id: driver.id ?? makeId('drv'),
+                    type:
+                      driver.type === 'Character_Packet_Driver' ||
+                      driver.type === 'RTEP_Packet_Driver'
+                        ? driver.type
+                        : 'Packet_Driver',
+                    rtaOverheadModel:
+                      driver.rtaOverheadModel === 'DECOUPLED'
+                        ? 'DECOUPLED'
+                        : 'COUPLED',
+                    messagePartitioning: driver.messagePartitioning === true,
+                    packetServer: driver.packetServer ?? '',
+                    packetSendOperation: driver.packetSendOperation ?? '',
+                    packetReceiveOperation: driver.packetReceiveOperation ?? '',
+                  }),
+                )
+              : [],
           }))
         : [],
       schedulers: raw.schedulers.map((scheduler) => ({
@@ -661,6 +783,9 @@ export function normalizeVisualModel(input: unknown): VisualModel {
         compositeOperations: Array.isArray(operation.compositeOperations)
           ? operation.compositeOperations
           : [],
+        maxMessageSize: operation.maxMessageSize ?? '',
+        avgMessageSize: operation.avgMessageSize ?? '',
+        minMessageSize: operation.minMessageSize ?? '',
       })),
       transactions: raw.transactions.map((transaction) => ({
         ...transaction,
@@ -751,6 +876,9 @@ function getOperationExecution(
   if (!operation) return Number.NaN;
   if (operation.type === 'Simple') {
     return parseNumber(operation.worstExecution);
+  }
+  if (operation.type === 'Message_Transmission') {
+    return Number.NaN;
   }
   if (operation.type === 'Enclosing') {
     const worst = parseNumber(operation.worstExecution);
@@ -988,11 +1116,21 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
           `Processor "${processor.name}": system timer worst overhead must be >= 0.`,
         );
       }
+      const isTicker = timer.type.trim().toLowerCase() === 'ticker';
+      const periodText = timer.period.trim();
       const period = parseNumber(timer.period);
-      if (!Number.isFinite(period) || period <= 0) {
-        errors.push(
-          `Processor "${processor.name}": system timer period must be positive.`,
-        );
+      if (isTicker) {
+        if (!Number.isFinite(period) || period <= 0) {
+          errors.push(
+            `Processor "${processor.name}": Ticker system timer period must be positive.`,
+          );
+        }
+      } else if (periodText !== '' && periodText !== '0' && periodText !== '0.00') {
+        if (!Number.isFinite(period) || period < 0) {
+          errors.push(
+            `Processor "${processor.name}": system timer period must be >= 0.`,
+          );
+        }
       }
     }
   }
@@ -1012,28 +1150,77 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
         `Network "${network.name}": priority range must be integers with max >= min.`,
       );
     }
-    for (const [field, value] of [
-      ['packet worst overhead', network.packetWorstOverhead],
-      ['packet avg overhead', network.packetAvgOverhead],
-      ['packet best overhead', network.packetBestOverhead],
-    ] as const) {
-      const num = parseNumber(value);
-      if (!Number.isFinite(num) || num < 0) {
-        errors.push(`Network "${network.name}": ${field} must be >= 0.`);
+    const isPacketNetwork = network.type === 'Packet_Based_Network';
+    if (isPacketNetwork) {
+      const transmission = (network.transmission || 'HALF_DUPLEX').toUpperCase();
+      if (transmission !== 'HALF_DUPLEX' && transmission !== 'FULL_DUPLEX') {
+        errors.push(
+          `Network "${network.name}": transmission must be HALF_DUPLEX or FULL_DUPLEX.`,
+        );
+      }
+      for (const [field, value, allowZero] of [
+        ['throughput', network.throughput, false],
+        ['max blocking', network.maxBlocking, true],
+        ['max packet size', network.maxPacketSize, false],
+        ['min packet size', network.minPacketSize, false],
+        ['speed factor', network.speedFactor, false],
+        ['packet overhead max size', network.packetOverheadMaxSize, true],
+        ['packet overhead avg size', network.packetOverheadAvgSize, true],
+        ['packet overhead min size', network.packetOverheadMinSize, true],
+      ] as const) {
+        const num = parseNumber(value);
+        if (!Number.isFinite(num) || (allowZero ? num < 0 : num <= 0)) {
+          errors.push(
+            `Network "${network.name}": ${field} must be ${
+              allowZero ? '>= 0' : 'positive'
+            }.`,
+          );
+        }
+      }
+      const maxSize = parseNumber(network.maxPacketSize);
+      const minSize = parseNumber(network.minPacketSize);
+      if (
+        Number.isFinite(maxSize) &&
+        Number.isFinite(minSize) &&
+        maxSize < minSize
+      ) {
+        errors.push(
+          `Network "${network.name}": max packet size must be >= min packet size.`,
+        );
+      }
+    } else {
+      for (const [field, value] of [
+        ['packet worst overhead', network.packetWorstOverhead],
+        ['packet avg overhead', network.packetAvgOverhead],
+        ['packet best overhead', network.packetBestOverhead],
+      ] as const) {
+        const num = parseNumber(value);
+        if (!Number.isFinite(num) || num < 0) {
+          errors.push(`Network "${network.name}": ${field} must be >= 0.`);
+        }
       }
     }
-    const maxTx = parseNumber(network.maxPacketTransmissionTime);
-    const minTx = parseNumber(network.minPacketTransmissionTime);
-    if (!Number.isFinite(maxTx) || maxTx <= 0) {
-      errors.push(
-        `Network "${network.name}": max packet transmission time must be positive.`,
-      );
+    const maxTxText = (network.maxPacketTransmissionTime ?? '').trim();
+    const minTxText = (network.minPacketTransmissionTime ?? '').trim();
+    const requireTx = !isPacketNetwork || maxTxText !== '' || minTxText !== '';
+    if (maxTxText !== '' || requireTx) {
+      const maxTx = parseNumber(maxTxText);
+      if (!Number.isFinite(maxTx) || maxTx <= 0) {
+        errors.push(
+          `Network "${network.name}": max packet transmission time must be positive.`,
+        );
+      }
     }
-    if (!Number.isFinite(minTx) || minTx <= 0) {
-      errors.push(
-        `Network "${network.name}": min packet transmission time must be positive.`,
-      );
+    if (minTxText !== '' || requireTx) {
+      const minTx = parseNumber(minTxText);
+      if (!Number.isFinite(minTx) || minTx <= 0) {
+        errors.push(
+          `Network "${network.name}": min packet transmission time must be positive.`,
+        );
+      }
     }
+    const maxTx = parseNumber(maxTxText);
+    const minTx = parseNumber(minTxText);
     if (
       Number.isFinite(maxTx) &&
       Number.isFinite(minTx) &&
@@ -1042,6 +1229,83 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
       errors.push(
         `Network "${network.name}": max packet transmission time must be >= min packet transmission time.`,
       );
+    }
+    const seenDrivers = new Set<string>();
+    for (const driver of network.drivers ?? []) {
+      const driverLabel = `${network.name} driver`;
+      if (
+        driver.type !== 'Packet_Driver' &&
+        driver.type !== 'Character_Packet_Driver' &&
+        driver.type !== 'RTEP_Packet_Driver'
+      ) {
+        errors.push(
+          `${driverLabel}: unsupported type "${String(driver.type)}".`,
+        );
+      }
+      if (seenDrivers.has(driver.id)) {
+        errors.push(`${driverLabel}: duplicate driver id "${driver.id}".`);
+      }
+      seenDrivers.add(driver.id);
+      if (
+        driver.rtaOverheadModel !== 'COUPLED' &&
+        driver.rtaOverheadModel !== 'DECOUPLED'
+      ) {
+        errors.push(
+          `${driverLabel}: RTA overhead model must be COUPLED or DECOUPLED.`,
+        );
+      }
+      if (!driver.packetServer.trim()) {
+        errors.push(`${driverLabel}: packet server is required.`);
+      } else if (!serverNames.has(driver.packetServer.trim().toLowerCase())) {
+        errors.push(
+          `${driverLabel}: packet server "${driver.packetServer}" does not exist.`,
+        );
+      }
+      for (const [label, value] of [
+        ['packet send operation', driver.packetSendOperation],
+        ['packet receive operation', driver.packetReceiveOperation],
+        ['character send operation', driver.characterSendOperation ?? ''],
+        ['character receive operation', driver.characterReceiveOperation ?? ''],
+        ['packet ISR operation', driver.packetIsrOperation ?? ''],
+        ['token check operation', driver.tokenCheckOperation ?? ''],
+        ['token manage operation', driver.tokenManageOperation ?? ''],
+        ['packet discard operation', driver.packetDiscardOperation ?? ''],
+        ['token retransmission operation', driver.tokenRetransmissionOperation ?? ''],
+        ['packet retransmission operation', driver.packetRetransmissionOperation ?? ''],
+      ] as const) {
+        if (value.trim() && !operationByName.has(value.trim().toLowerCase())) {
+          errors.push(
+            `${driverLabel}: ${label} "${value}" does not exist.`,
+          );
+        }
+      }
+      if (driver.type === 'Packet_Driver') {
+        if (!driver.packetSendOperation.trim()) {
+          errors.push(`${driverLabel}: packet send operation is required.`);
+        }
+        if (!driver.packetReceiveOperation.trim()) {
+          errors.push(`${driverLabel}: packet receive operation is required.`);
+        }
+      }
+      for (const [label, value] of [
+        ['character server', driver.characterServer ?? ''],
+        ['packet interrupt server', driver.packetInterruptServer ?? ''],
+      ] as const) {
+        if (value.trim() && !serverNames.has(value.trim().toLowerCase())) {
+          errors.push(`${driverLabel}: ${label} "${value}" does not exist.`);
+        }
+      }
+      if (
+        driver.type === 'Character_Packet_Driver' &&
+        (driver.characterTransmissionTime ?? '').trim() !== ''
+      ) {
+        const tx = parseNumber(driver.characterTransmissionTime ?? '');
+        if (!Number.isFinite(tx) || tx < 0) {
+          errors.push(
+            `${driverLabel}: character transmission time must be >= 0.`,
+          );
+        }
+      }
     }
   }
 
@@ -1179,6 +1443,30 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
         operation.sharedResourcesToUnlock,
         `Operation "${operation.name}" shared resources to unlock`,
       );
+    } else if (operation.type === 'Message_Transmission') {
+      const max = parseNumber(operation.maxMessageSize);
+      if (!Number.isFinite(max) || max <= 0) {
+        errors.push(
+          `Operation "${operation.name}": max message size must be positive.`,
+        );
+      }
+      for (const [label, value] of [
+        ['avg message size', operation.avgMessageSize],
+        ['min message size', operation.minMessageSize],
+      ] as const) {
+        if (value.trim() !== '') {
+          const num = parseNumber(value);
+          if (!Number.isFinite(num) || num < 0) {
+            errors.push(
+              `Operation "${operation.name}": ${label} must be >= 0.`,
+            );
+          } else if (Number.isFinite(max) && num > max) {
+            errors.push(
+              `Operation "${operation.name}": ${label} cannot exceed max message size.`,
+            );
+          }
+        }
+      }
     } else {
       if (operation.type === 'Enclosing') {
         const worst = parseNumber(operation.worstExecution);
@@ -1224,7 +1512,11 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
     if (visiting.has(name)) return true;
     if (visitedOps.has(name)) return false;
     const operation = operationByName.get(name);
-    if (!operation || operation.type === 'Simple') {
+    if (
+      !operation ||
+      operation.type === 'Simple' ||
+      operation.type === 'Message_Transmission'
+    ) {
       visitedOps.add(name);
       return false;
     }
@@ -1237,7 +1529,11 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
     return false;
   };
   for (const operation of model.operations) {
-    if (operation.type !== 'Simple' && hasCycle(operation.name)) {
+    if (
+      operation.type !== 'Simple' &&
+      operation.type !== 'Message_Transmission' &&
+      hasCycle(operation.name)
+    ) {
       errors.push(
         `${operation.type} operation "${operation.name}": operations form a cycle.`,
       );
@@ -1257,10 +1553,11 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
     if (
       network &&
       server.policy !== 'fixed_priority' &&
-      server.policy !== 'non_preemptible_fp'
+      server.policy !== 'non_preemptible_fp' &&
+      server.policy !== 'edf'
     ) {
       errors.push(
-        `Server "${server.name}": Fixed_Priority_Network servers must use Non_Preemptible_FP or Fixed Priority policy.`,
+        `Server "${server.name}": network servers must use Non_Preemptible_FP, Fixed Priority or EDF policy.`,
       );
     }
     if (server.policy === 'edf') {
@@ -1688,6 +1985,101 @@ function generateEventHandler(handler: VisualEventHandler): string {
   return lines.join('\n');
 }
 
+function generateNetworkDriver(driver: VisualNetworkDriver): string {
+  const lines = [`( Type => ${driver.type}`];
+  const addField = (field: string, value: string) => {
+    lines[lines.length - 1] += ',';
+    lines.push(`  ${field} => ${value}`);
+  };
+  addField(
+    'Message_Partitioning',
+    driver.messagePartitioning ? 'YES' : 'NO',
+  );
+  addField(
+    'RTA_Overhead_Model',
+    driver.rtaOverheadModel === 'DECOUPLED' ? 'DECOUPLED' : 'COUPLED',
+  );
+  if (driver.packetServer.trim()) addField('Packet_Server', driver.packetServer.trim());
+  if (driver.packetSendOperation.trim()) {
+    addField('Packet_Send_Operation', driver.packetSendOperation.trim());
+  }
+  if (driver.packetReceiveOperation.trim()) {
+    addField('Packet_Receive_Operation', driver.packetReceiveOperation.trim());
+  }
+  if (driver.type === 'Character_Packet_Driver') {
+    if (driver.characterServer?.trim()) {
+      addField('Character_Server', driver.characterServer.trim());
+    }
+    if (driver.characterSendOperation?.trim()) {
+      addField('Character_Send_Operation', driver.characterSendOperation.trim());
+    }
+    if (driver.characterReceiveOperation?.trim()) {
+      addField(
+        'Character_Receive_Operation',
+        driver.characterReceiveOperation.trim(),
+      );
+    }
+    if (driver.characterTransmissionTime?.trim()) {
+      addField(
+        'Character_Transmission_Time',
+        fmtField(driver.characterTransmissionTime, 0),
+      );
+    }
+  }
+  if (driver.type === 'RTEP_Packet_Driver') {
+    if (driver.numberOfStations?.trim()) {
+      addField('Number_Of_Stations', fmtInt(driver.numberOfStations, 1));
+    }
+    if (driver.tokenDelay?.trim()) {
+      addField('Token_Delay', fmtField(driver.tokenDelay, 0));
+    }
+    if (driver.failureTimeout?.trim()) {
+      addField('Failure_Timeout', fmtField(driver.failureTimeout, 0));
+    }
+    if (driver.tokenTransmissionRetries?.trim()) {
+      addField(
+        'Token_Transmission_Retries',
+        fmtInt(driver.tokenTransmissionRetries, 0),
+      );
+    }
+    if (driver.packetTransmissionRetries?.trim()) {
+      addField(
+        'Packet_Transmission_Retries',
+        fmtInt(driver.packetTransmissionRetries, 0),
+      );
+    }
+    if (driver.packetInterruptServer?.trim()) {
+      addField('Packet_Interrupt_Server', driver.packetInterruptServer.trim());
+    }
+    if (driver.packetIsrOperation?.trim()) {
+      addField('Packet_ISR_Operation', driver.packetIsrOperation.trim());
+    }
+    if (driver.tokenCheckOperation?.trim()) {
+      addField('Token_Check_Operation', driver.tokenCheckOperation.trim());
+    }
+    if (driver.tokenManageOperation?.trim()) {
+      addField('Token_Manage_Operation', driver.tokenManageOperation.trim());
+    }
+    if (driver.packetDiscardOperation?.trim()) {
+      addField('Packet_Discard_Operation', driver.packetDiscardOperation.trim());
+    }
+    if (driver.tokenRetransmissionOperation?.trim()) {
+      addField(
+        'Token_Retransmission_Operation',
+        driver.tokenRetransmissionOperation.trim(),
+      );
+    }
+    if (driver.packetRetransmissionOperation?.trim()) {
+      addField(
+        'Packet_Retransmission_Operation',
+        driver.packetRetransmissionOperation.trim(),
+      );
+    }
+  }
+  lines[lines.length - 1] += ' )';
+  return lines.join('\n');
+}
+
 export function generateMastModel(
   input: VisualModel,
   modelName: string,
@@ -1697,6 +2089,7 @@ export function generateMastModel(
   const validation = validateVisualModel(model);
   const isEmpty =
     model.processors.length === 0 &&
+    model.networks.length === 0 &&
     model.schedulers.length === 0 &&
     model.servers.length === 0 &&
     model.sharedResources.length === 0 &&
@@ -1759,20 +2152,81 @@ Model (
       }`,
     );
     if (processor.systemTimer) {
-      lines.push(
-        '   System_Timer           =>',
-        `      ( Type               => ${processor.systemTimer.type.trim() || 'Ticker'},`,
-        `        Worst_Overhead     => ${fmtField(processor.systemTimer.worstOverhead, 0)},`,
-        `        Period             => ${fmtField(processor.systemTimer.period, 1)} ));`,
-      );
+      const timerType = processor.systemTimer.type.trim() || 'Ticker';
+      const periodValue = parseNumber(processor.systemTimer.period);
+      const emitPeriod =
+        timerType.toLowerCase() === 'ticker' ||
+        (Number.isFinite(periodValue) && periodValue > 0);
+      if (emitPeriod) {
+        lines.push(
+          '   System_Timer           =>',
+          `      ( Type               => ${timerType},`,
+          `        Worst_Overhead     => ${fmtField(processor.systemTimer.worstOverhead, 0)},`,
+          `        Period             => ${fmtField(processor.systemTimer.period, 1)} ));`,
+        );
+      } else {
+        lines.push(
+          '   System_Timer           =>',
+          `      ( Type               => ${timerType},`,
+          `        Worst_Overhead     => ${fmtField(processor.systemTimer.worstOverhead, 0)} ));`,
+        );
+      }
     }
     blocks.push(lines.join('\n'));
   }
 
   for (const network of model.networks) {
-    blocks.push(`Processing_Resource (
+    const name = network.name.trim() || 'network_1';
+    if (network.type === 'Packet_Based_Network') {
+      const lines = [
+        'Processing_Resource (',
+        '   Type                          => Packet_Based_Network,',
+        `   Name                          => ${name},`,
+        `   Transmission                  => ${network.transmission === 'FULL_DUPLEX' ? 'FULL_DUPLEX' : 'HALF_DUPLEX'},`,
+        `   Throughput                    => ${fmtField(network.throughput, 100)},`,
+        `   Max_Blocking                  => ${fmtField(network.maxBlocking, 0)},`,
+        `   Max_Packet_Size               => ${fmtField(network.maxPacketSize, 10000)},`,
+        `   Min_Packet_Size               => ${fmtField(network.minPacketSize, 8)},`,
+      ];
+      if ((network.maxPacketTransmissionTime ?? '').trim() !== '') {
+        lines.push(
+          `   Max_Packet_Transmission_Time  => ${fmtField(network.maxPacketTransmissionTime, 1)},`,
+        );
+      }
+      if ((network.minPacketTransmissionTime ?? '').trim() !== '') {
+        lines.push(
+          `   Min_Packet_Transmission_Time  => ${fmtField(network.minPacketTransmissionTime, 1)},`,
+        );
+      }
+      if ((network.drivers ?? []).length > 0) {
+        lines.push(
+          '   List_of_Drivers               =>',
+          '      (',
+          network.drivers
+            .map((driver) => indentBlock(generateNetworkDriver(driver), 8))
+            .join(',\n'),
+          '      ),',
+        );
+      }
+      lines.push(`   Speed_Factor                  => ${fmtField(network.speedFactor, 1)});`);
+      blocks.push(lines.join('\n'));
+      const schedulerName =
+        network.schedulerName.trim() || `${name}_scheduler`;
+      blocks.push(`Scheduler (
+   Type            => Primary_Scheduler,
+   Name            => ${schedulerName},
+   Host            => ${name},
+   Policy =>
+      ( Type                     => FP_Packet_Based,
+        Packet_Overhead_Max_Size => ${fmtField(network.packetOverheadMaxSize, 0)},
+        Packet_Overhead_Avg_Size => ${fmtField(network.packetOverheadAvgSize, 0)},
+        Packet_Overhead_Min_Size => ${fmtField(network.packetOverheadMinSize, 0)},
+        Max_Priority             => ${fmtInt(network.maxPriority, 512)},
+        Min_Priority             => ${fmtInt(network.minPriority, 1)}));`);
+    } else {
+      blocks.push(`Processing_Resource (
    Type                          => Fixed_Priority_Network,
-   Name                          => ${network.name.trim() || 'network_1'},
+   Name                          => ${name},
    Max_Priority                  => ${fmtInt(network.maxPriority, 512)},
    Min_Priority                  => ${fmtInt(network.minPriority, 1)},
    Packet_Worst_Overhead         => ${fmtField(network.packetWorstOverhead, 0)},
@@ -1780,6 +2234,7 @@ Model (
    Packet_Best_Overhead          => ${fmtField(network.packetBestOverhead, 0)},
    Max_Packet_Transmission_Time  => ${fmtField(network.maxPacketTransmissionTime, 1)},
    Min_Packet_Transmission_Time  => ${fmtField(network.minPacketTransmissionTime, 1)});`);
+    }
   }
 
   for (const scheduler of model.schedulers) {
@@ -1889,9 +2344,16 @@ ${relationLine}
       (item) => item.name.toLowerCase() === server.scheduler.trim().toLowerCase(),
     );
     const network = model.networks.find(
-      (item) => item.name.toLowerCase() === server.scheduler.trim().toLowerCase(),
+      (item) =>
+        item.name.toLowerCase() === server.scheduler.trim().toLowerCase() ||
+        item.schedulerName.trim().toLowerCase() ===
+          server.scheduler.trim().toLowerCase(),
     );
-    if (
+    if (network && network.type === 'Packet_Based_Network') {
+      const networkSchedulerName =
+        network.schedulerName.trim() || `${network.name.trim()}_scheduler`;
+      lines.push(`   Scheduler => ${networkSchedulerName});`);
+    } else if (
       scheduler?.implicit ||
       network ||
       (server.type || 'Regular').toLowerCase() === 'fixed_priority'
@@ -1945,6 +2407,22 @@ ${relationLine}
       }
       lines[lines.length - 1] += ');';
       blocks.push(lines.join('\n'));
+    } else if (operation.type === 'Message_Transmission') {
+      const maxSize = fmtField(operation.maxMessageSize, 1);
+      const avgSize =
+        operation.avgMessageSize.trim() !== ''
+          ? fmtField(operation.avgMessageSize, 1)
+          : maxSize;
+      const minSize =
+        operation.minMessageSize.trim() !== ''
+          ? fmtField(operation.minMessageSize, 0)
+          : maxSize;
+      blocks.push(`Operation (
+   Type => Message_Transmission,
+   Name => ${name},
+   Max_Message_Size => ${maxSize},
+   Avg_Message_Size => ${avgSize},
+   Min_Message_Size => ${minSize});`);
     } else if (operation.type === 'Enclosing') {
       const lines = [
         'Operation (',

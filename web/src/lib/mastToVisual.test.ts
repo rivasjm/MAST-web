@@ -47,9 +47,9 @@ const EXAMPLES = [
   'example_8_3_1',
   'example_9_3_4',
   'linear_transactions_only',
+  'simple_message',
+  'scada_dist',
 ];
-
-const READ_ONLY_EXAMPLES = ['simple_message', 'scada_dist'];
 
 describe('MAST text to visual model parser', () => {
   it.each(EXAMPLES)('parses bundled example %s into a valid graphical model', (example) => {
@@ -73,21 +73,82 @@ describe('MAST text to visual model parser', () => {
     expect(generated.text).toContain('Transaction (');
   });
 
-  it.each(READ_ONLY_EXAMPLES)(
-    'keeps network constructs in %s as unsupported read-only items',
-    (example) => {
-      const text = readFileSync(
-        path.resolve(process.cwd(), '..', 'third_party', 'mast', 'examples', `${example}.txt`),
+  it('parses Packet_Based_Network, drivers and Message_Transmission in simple_message and scada_dist', () => {
+    const simple = parseMastToVisual(
+      readFileSync(
+        path.resolve(
+          process.cwd(),
+          '..',
+          'third_party',
+          'mast',
+          'examples',
+          'simple_message.txt',
+        ),
         'utf8',
-      );
-      const result = parseMastToVisual(text);
-      expect(result.parsed).toBe(true);
-      expect(result.error).toBeUndefined();
-      expect(result.unsupported.length).toBeGreaterThan(0);
-      expect(result.model.processors.length).toBeGreaterThan(0);
-      expect(result.model.transactions.length).toBeGreaterThan(0);
-    },
-  );
+      ),
+    );
+    expect(simple.unsupported).toEqual([]);
+    expect(simple.model.networks[0]).toMatchObject({
+      name: 'net1',
+      type: 'Packet_Based_Network',
+      transmission: 'HALF_DUPLEX',
+      throughput: '1000.0',
+      maxPacketSize: '10000.0',
+      minPacketSize: '10000.0',
+      schedulerName: 'net1',
+    });
+
+    const scada = parseMastToVisual(
+      readFileSync(
+        path.resolve(
+          process.cwd(),
+          '..',
+          'third_party',
+          'mast',
+          'examples',
+          'scada_dist.txt',
+        ),
+        'utf8',
+      ),
+    );
+    expect(scada.unsupported).toEqual([]);
+    const canBus = scada.model.networks.find((network) => network.name === 'can_bus');
+    expect(canBus).toMatchObject({
+      type: 'Packet_Based_Network',
+      throughput: '100.00',
+      maxBlocking: '0.103000',
+      maxPacketSize: '64.00',
+      minPacketSize: '8.00',
+      schedulerName: 'can_scheduler',
+      packetOverheadMaxSize: '3.00',
+    });
+    expect(canBus?.drivers).toHaveLength(2);
+    expect(canBus?.drivers[0]).toMatchObject({
+      type: 'Packet_Driver',
+      packetServer: 'can_bus_isr',
+      packetSendOperation: 'can_send',
+      packetReceiveOperation: 'can_receive',
+      rtaOverheadModel: 'COUPLED',
+    });
+    expect(
+      scada.model.operations.find((operation) => operation.name === 'temp_msg'),
+    ).toMatchObject({
+      type: 'Message_Transmission',
+      maxMessageSize: '8.00',
+      avgMessageSize: '8.00',
+      minMessageSize: '8.00',
+    });
+    expect(
+      scada.model.processors.find((processor) => processor.name === 'cpu1')
+        ?.systemTimer,
+    ).toMatchObject({ type: 'Alarm_Clock', worstOverhead: '0.003000' });
+    expect(validateVisualModel(scada.model).errors).toEqual([]);
+    // Regenerated text must be accepted by the real MAST parser (covered by the
+    // bundled-example parser test above).
+    expect(generateMastModel(scada.model, 'scada_dist').text).toContain(
+      'Type                          => Packet_Based_Network',
+    );
+  });
 
   it('round-trips the linear_transactions_only network, system timers, servers and jitter', () => {
     const text = readFileSync(

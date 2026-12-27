@@ -70,6 +70,7 @@ export interface TimelineProcessorStats {
   name: string;
   policy: 'fixed_priority' | 'edf';
   kind?: 'processor' | 'network';
+  networkType?: string;
   busy: number;
   idle: number;
   busyPercent: number;
@@ -401,6 +402,9 @@ export function computeTimelineStats(result: TimelineResult): TimelineStats {
       name: processor.name,
       policy: processor.policy,
       ...(processor.kind ? { kind: processor.kind } : {}),
+      ...(processor.network?.networkType
+        ? { networkType: processor.network.networkType }
+        : {}),
       busy,
       idle: Math.max(0, result.horizon - busy),
       busyPercent: (busy / horizon) * 100,

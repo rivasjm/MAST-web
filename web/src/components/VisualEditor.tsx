@@ -7,6 +7,7 @@ import {
   createVisualExternalEvent,
   createVisualInternalEvent,
   createVisualNetwork,
+  createVisualNetworkDriver,
   createVisualOperation,
   createVisualProcessor,
   createVisualScheduler,
@@ -161,6 +162,42 @@ const VISUAL_FIELD_HELP: Record<string, string> = {
   'Packet best overhead': 'Best-case per-packet network transmission overhead (Packet_Best_Overhead), in model time units.',
   'Max packet transmission time': 'Maximum time to transmit one packet on this network (Max_Packet_Transmission_Time), in model time units.',
   'Min packet transmission time': 'Minimum time to transmit one packet on this network (Min_Packet_Transmission_Time), in model time units.',
+  'Network type': 'Network resource class: Fixed_Priority_Network (legacy fixed-priority packet network with resource overheads) or Packet_Based_Network (general packet network with throughput, packet sizes and drivers).',
+  'Transmission': 'Network duplex mode: HALF_DUPLEX or FULL_DUPLEX.',
+  'Throughput': 'Network throughput in bits per time unit (Throughput); message transmission time is Max_Message_Size / Throughput.',
+  'Max blocking': 'Maximum blocking time of the network (Max_Blocking), retained as network metadata.',
+  'Max packet size': 'Maximum packet payload size in bits (Max_Packet_Size).',
+  'Min packet size': 'Minimum packet payload size in bits (Min_Packet_Size).',
+  'Network speed factor': 'Relative speed factor of the network resource (Speed_Factor); network execution times are divided by this factor.',
+  'Network scheduler name': 'Name of the Primary_Scheduler with FP_Packet_Based policy hosted by this Packet_Based_Network (Host => network).',
+  'Packet overhead max size': 'Worst-case packet overhead in bits (Packet_Overhead_Max_Size); Timeline converts it to time by dividing by Throughput.',
+  'Packet overhead avg size': 'Average-case packet overhead in bits (Packet_Overhead_Avg_Size).',
+  'Packet overhead min size': 'Best-case packet overhead in bits (Packet_Overhead_Min_Size).',
+  'Network driver type': 'Driver class: Packet_Driver, Character_Packet_Driver or RTEP_Packet_Driver.',
+  'Message partitioning': 'Whether the driver supports message partitioning (Message_Partitioning => YES/NO).',
+  'RTA overhead model': 'Driver response-time overhead model: COUPLED or DECOUPLED (RTA_Overhead_Model).',
+  'Driver packet server': 'Scheduling server that runs this driver\'s packet send/receive operations (Packet_Server); Timeline charges those operations on its processor.',
+  'Driver packet send operation': 'Operation executed when a packet is sent (Packet_Send_Operation).',
+  'Driver packet receive operation': 'Operation executed when a packet is received (Packet_Receive_Operation).',
+  'Driver character server': 'Scheduling server that runs character-level driver operations (Character_Server).',
+  'Driver character send operation': 'Operation executed when a character is sent (Character_Send_Operation).',
+  'Driver character receive operation': 'Operation executed when a character is received (Character_Receive_Operation).',
+  'Driver character transmission time': 'Time to transmit one character (Character_Transmission_Time).',
+  'Driver number of stations': 'Number of stations on an RTEP network (Number_Of_Stations).',
+  'Driver token delay': 'Token delay of an RTEP driver (Token_Delay).',
+  'Driver failure timeout': 'Failure timeout of an RTEP driver (Failure_Timeout).',
+  'Driver token transmission retries': 'Maximum token transmission retries (Token_Transmission_Retries).',
+  'Driver packet transmission retries': 'Maximum packet transmission retries (Packet_Transmission_Retries).',
+  'Driver packet interrupt server': 'Server handling packet interrupts (Packet_Interrupt_Server).',
+  'Driver packet ISR operation': 'ISR operation of the driver (Packet_ISR_Operation).',
+  'Driver token check operation': 'RTEP token check operation (Token_Check_Operation).',
+  'Driver token manage operation': 'RTEP token manage operation (Token_Manage_Operation).',
+  'Driver packet discard operation': 'Packet discard operation (Packet_Discard_Operation).',
+  'Driver token retransmission operation': 'Token retransmission operation (Token_Retransmission_Operation).',
+  'Driver packet retransmission operation': 'Packet retransmission operation (Packet_Retransmission_Operation).',
+  'Max message size': 'Worst-case message size in bits (Max_Message_Size) for a Message_Transmission operation; its network execution time is computed from network throughput.',
+  'Avg message size': 'Average message size in bits (Avg_Message_Size).',
+  'Min message size': 'Minimum message size in bits (Min_Message_Size).',
   'Max interrupt priority': 'Highest interrupt priority level available to ISRs on this processor; used when checking interrupt blocking and overheads.',
   'Min interrupt priority': 'Lowest interrupt priority level available to ISRs on this processor; interrupt priorities must lie within Min/Max_Interrupt_Priority.',
   'ISR switch worst': 'Worst-case interrupt-switch overhead (Worst_ISR_Switch); the Timeline simulator charges this worst-case value (divided by processor speed factor) on each interrupt dispatch.',
@@ -1941,17 +1978,25 @@ export function VisualEditor({
     const key = `resources:network:${network.id}`;
     const pos = positionOf(model, key, 24, resourceCursorY);
     resourceCursorY += 118;
+    const isPacketNetwork = network.type === 'Packet_Based_Network';
     resourceNodes.push({
       key,
       kind: 'network',
       name: network.name,
       title: network.name,
       subtitle: network.type || 'Fixed_Priority_Network',
-      meta: [
-        `Priority ${network.minPriority}..${network.maxPriority}`,
-        `Packet overhead ${network.packetBestOverhead}/${network.packetAvgOverhead}/${network.packetWorstOverhead}`,
-        `Transmission ${network.minPacketTransmissionTime}..${network.maxPacketTransmissionTime}`,
-      ],
+      meta: isPacketNetwork
+        ? [
+            `Priority ${network.minPriority}..${network.maxPriority}`,
+            `Throughput ${network.throughput}`,
+            `Packets ${network.minPacketSize}..${network.maxPacketSize}`,
+            `${network.drivers?.length ?? 0} driver${(network.drivers?.length ?? 0) === 1 ? '' : 's'}`,
+          ]
+        : [
+            `Priority ${network.minPriority}..${network.maxPriority}`,
+            `Packet overhead ${network.packetBestOverhead}/${network.packetAvgOverhead}/${network.packetWorstOverhead}`,
+            `Transmission ${network.minPacketTransmissionTime}..${network.maxPacketTransmissionTime}`,
+          ],
       icon: 'diagram',
       accent: 'amber',
       width: NODE_W + 28,
@@ -2329,9 +2374,11 @@ export function VisualEditor({
                   const memberMeta =
                     member.type === 'Simple'
                       ? `Simple · C=${member.worstExecution}`
-                      : member.type === 'Composite'
-                        ? `Composite · ${member.compositeOperations.length} members`
-                        : `Enclosing · C=${member.worstExecution} · ${member.compositeOperations.length} members`;
+                      : member.type === 'Message_Transmission'
+                        ? `Message_Transmission · max=${member.maxMessageSize}`
+                        : member.type === 'Composite'
+                          ? `Composite · ${member.compositeOperations.length} members`
+                          : `Enclosing · C=${member.worstExecution} · ${member.compositeOperations.length} members`;
                   return (
                     <button
                       type="button"
@@ -2378,7 +2425,9 @@ export function VisualEditor({
                   ]
                 : []),
             ]
-          : [`${operation.compositeOperations.length} members`],
+          : operation.type === 'Message_Transmission'
+            ? [`max=${operation.maxMessageSize} bits`]
+            : [`${operation.compositeOperations.length} members`],
       icon: 'code',
       accent: 'slate',
       width: size.width,
@@ -3402,6 +3451,33 @@ export function VisualEditor({
         </>
       );
     } else if (selectedNetwork) {
+      const isPacketNetwork = selectedNetwork.type === 'Packet_Based_Network';
+      const updateDriver = (
+        index: number,
+        patch: Partial<VisualNetwork['drivers'][number]>,
+      ) => {
+        updateNetwork(selectedNetwork.id, {
+          drivers: (selectedNetwork.drivers ?? []).map((driver, i) =>
+            i === index ? { ...driver, ...patch } : driver,
+          ),
+        });
+      };
+      const addDriver = () => {
+        updateNetwork(selectedNetwork.id, {
+          drivers: [
+            ...(selectedNetwork.drivers ?? []),
+            createVisualNetworkDriver({
+              packetServer: model.servers[0]?.name ?? '',
+              packetSendOperation:
+                model.operations.find((op) => op.type === 'Simple')?.name ?? '',
+              packetReceiveOperation:
+                model.operations.find((op) => op.type === 'Simple')?.name ?? '',
+            }),
+          ],
+        });
+      };
+      const operationNames = model.operations.map((op) => op.name);
+      const serverNames = model.servers.map((server) => server.name);
       body = (
         <>
           <Field label="Name">
@@ -3415,12 +3491,28 @@ export function VisualEditor({
               spellCheck={false}
             />
           </Field>
-          <Field label="Type">
-            <input
-              type="text"
+          <Field label="Network type">
+            <select
               value={selectedNetwork.type || 'Fixed_Priority_Network'}
-              readOnly
-            />
+              onChange={(event) => {
+                const nextType = event.target.value as VisualNetwork['type'];
+                updateNetwork(selectedNetwork.id, {
+                  type: nextType,
+                  ...(nextType === 'Packet_Based_Network' &&
+                  !selectedNetwork.schedulerName.trim()
+                    ? {
+                        schedulerName: `${selectedNetwork.name.trim()}_scheduler`,
+                      }
+                    : {}),
+                });
+              }}
+              data-testid="prop-network-type"
+            >
+              <option value="Fixed_Priority_Network">
+                Fixed_Priority_Network
+              </option>
+              <option value="Packet_Based_Network">Packet_Based_Network</option>
+            </select>
           </Field>
           <div className="visual-field-grid">
             <Field label="Max priority">
@@ -3450,50 +3542,203 @@ export function VisualEditor({
               />
             </Field>
           </div>
-          <div className="visual-field-grid visual-field-grid-3">
-            <Field label="Packet worst overhead">
-              <input
-                type="number"
-                step="any"
-                min="0"
-                value={selectedNetwork.packetWorstOverhead}
-                onChange={(event) =>
-                  updateNetwork(selectedNetwork.id, {
-                    packetWorstOverhead: event.target.value,
-                  })
-                }
-                data-testid="prop-network-packet-worst-overhead"
-              />
-            </Field>
-            <Field label="Packet avg overhead">
-              <input
-                type="number"
-                step="any"
-                min="0"
-                value={selectedNetwork.packetAvgOverhead}
-                onChange={(event) =>
-                  updateNetwork(selectedNetwork.id, {
-                    packetAvgOverhead: event.target.value,
-                  })
-                }
-                data-testid="prop-network-packet-avg-overhead"
-              />
-            </Field>
-            <Field label="Packet best overhead">
-              <input
-                type="number"
-                step="any"
-                min="0"
-                value={selectedNetwork.packetBestOverhead}
-                onChange={(event) =>
-                  updateNetwork(selectedNetwork.id, {
-                    packetBestOverhead: event.target.value,
-                  })
-                }
-                data-testid="prop-network-packet-best-overhead"
-              />
-            </Field>
-          </div>
+          {isPacketNetwork ? (
+            <>
+              <div className="visual-field-grid visual-field-grid-3">
+                <Field label="Transmission">
+                  <select
+                    value={selectedNetwork.transmission || 'HALF_DUPLEX'}
+                    onChange={(event) =>
+                      updateNetwork(selectedNetwork.id, {
+                        transmission:
+                          event.target.value === 'FULL_DUPLEX'
+                            ? 'FULL_DUPLEX'
+                            : 'HALF_DUPLEX',
+                      })
+                    }
+                    data-testid="prop-network-transmission"
+                  >
+                    <option value="HALF_DUPLEX">HALF_DUPLEX</option>
+                    <option value="FULL_DUPLEX">FULL_DUPLEX</option>
+                  </select>
+                </Field>
+                <Field label="Throughput">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={selectedNetwork.throughput}
+                    onChange={(event) =>
+                      updateNetwork(selectedNetwork.id, {
+                        throughput: event.target.value,
+                      })
+                    }
+                    data-testid="prop-network-throughput"
+                  />
+                </Field>
+                <Field label="Network speed factor">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={selectedNetwork.speedFactor}
+                    onChange={(event) =>
+                      updateNetwork(selectedNetwork.id, {
+                        speedFactor: event.target.value,
+                      })
+                    }
+                    data-testid="prop-network-speed-factor"
+                  />
+                </Field>
+              </div>
+              <div className="visual-field-grid visual-field-grid-3">
+                <Field label="Max blocking">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={selectedNetwork.maxBlocking}
+                    onChange={(event) =>
+                      updateNetwork(selectedNetwork.id, {
+                        maxBlocking: event.target.value,
+                      })
+                    }
+                    data-testid="prop-network-max-blocking"
+                  />
+                </Field>
+                <Field label="Max packet size">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={selectedNetwork.maxPacketSize}
+                    onChange={(event) =>
+                      updateNetwork(selectedNetwork.id, {
+                        maxPacketSize: event.target.value,
+                      })
+                    }
+                    data-testid="prop-network-max-packet-size"
+                  />
+                </Field>
+                <Field label="Min packet size">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={selectedNetwork.minPacketSize}
+                    onChange={(event) =>
+                      updateNetwork(selectedNetwork.id, {
+                        minPacketSize: event.target.value,
+                      })
+                    }
+                    data-testid="prop-network-min-packet-size"
+                  />
+                </Field>
+              </div>
+              <div className="visual-field-grid visual-field-grid-3">
+                <Field label="Packet overhead max size">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={selectedNetwork.packetOverheadMaxSize}
+                    onChange={(event) =>
+                      updateNetwork(selectedNetwork.id, {
+                        packetOverheadMaxSize: event.target.value,
+                      })
+                    }
+                    data-testid="prop-network-packet-overhead-max-size"
+                  />
+                </Field>
+                <Field label="Packet overhead avg size">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={selectedNetwork.packetOverheadAvgSize}
+                    onChange={(event) =>
+                      updateNetwork(selectedNetwork.id, {
+                        packetOverheadAvgSize: event.target.value,
+                      })
+                    }
+                    data-testid="prop-network-packet-overhead-avg-size"
+                  />
+                </Field>
+                <Field label="Packet overhead min size">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={selectedNetwork.packetOverheadMinSize}
+                    onChange={(event) =>
+                      updateNetwork(selectedNetwork.id, {
+                        packetOverheadMinSize: event.target.value,
+                      })
+                    }
+                    data-testid="prop-network-packet-overhead-min-size"
+                  />
+                </Field>
+              </div>
+              <Field label="Network scheduler name">
+                <input
+                  type="text"
+                  value={selectedNetwork.schedulerName}
+                  onChange={(event) =>
+                    updateNetwork(selectedNetwork.id, {
+                      schedulerName: event.target.value,
+                    })
+                  }
+                  data-testid="prop-network-scheduler-name"
+                  spellCheck={false}
+                />
+              </Field>
+            </>
+          ) : (
+            <div className="visual-field-grid visual-field-grid-3">
+              <Field label="Packet worst overhead">
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={selectedNetwork.packetWorstOverhead}
+                  onChange={(event) =>
+                    updateNetwork(selectedNetwork.id, {
+                      packetWorstOverhead: event.target.value,
+                    })
+                  }
+                  data-testid="prop-network-packet-worst-overhead"
+                />
+              </Field>
+              <Field label="Packet avg overhead">
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={selectedNetwork.packetAvgOverhead}
+                  onChange={(event) =>
+                    updateNetwork(selectedNetwork.id, {
+                      packetAvgOverhead: event.target.value,
+                    })
+                  }
+                  data-testid="prop-network-packet-avg-overhead"
+                />
+              </Field>
+              <Field label="Packet best overhead">
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={selectedNetwork.packetBestOverhead}
+                  onChange={(event) =>
+                    updateNetwork(selectedNetwork.id, {
+                      packetBestOverhead: event.target.value,
+                    })
+                  }
+                  data-testid="prop-network-packet-best-overhead"
+                />
+              </Field>
+            </div>
+          )}
           <div className="visual-field-grid">
             <Field label="Max packet transmission time">
               <input
@@ -3501,6 +3746,7 @@ export function VisualEditor({
                 step="any"
                 min="0"
                 value={selectedNetwork.maxPacketTransmissionTime}
+                placeholder={isPacketNetwork ? 'derived from max packet size' : undefined}
                 onChange={(event) =>
                   updateNetwork(selectedNetwork.id, {
                     maxPacketTransmissionTime: event.target.value,
@@ -3515,6 +3761,7 @@ export function VisualEditor({
                 step="any"
                 min="0"
                 value={selectedNetwork.minPacketTransmissionTime}
+                placeholder={isPacketNetwork ? 'derived from min packet size' : undefined}
                 onChange={(event) =>
                   updateNetwork(selectedNetwork.id, {
                     minPacketTransmissionTime: event.target.value,
@@ -3524,6 +3771,316 @@ export function VisualEditor({
               />
             </Field>
           </div>
+          {isPacketNetwork && (
+            <div className="visual-subsection" data-testid="network-drivers-section">
+              <div className="visual-subsection-head">
+                <h4>Drivers</h4>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  onClick={addDriver}
+                  data-testid="prop-network-add-driver"
+                >
+                  Add driver
+                </button>
+              </div>
+              {(selectedNetwork.drivers ?? []).length === 0 ? (
+                <p className="field-hint">No drivers configured.</p>
+              ) : (
+                (selectedNetwork.drivers ?? []).map((driver, index) => (
+                  <div
+                    className="visual-subsection"
+                    key={driver.id}
+                    data-testid={`network-driver-${index}`}
+                  >
+                    <div className="visual-subsection-head">
+                      <h4>Driver {index + 1}</h4>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-small"
+                        onClick={() =>
+                          updateNetwork(selectedNetwork.id, {
+                            drivers: (selectedNetwork.drivers ?? []).filter(
+                              (item) => item.id !== driver.id,
+                            ),
+                          })
+                        }
+                        data-testid={`prop-network-remove-driver-${index}`}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                    <Field label="Network driver type">
+                      <select
+                        value={driver.type}
+                        onChange={(event) =>
+                          updateDriver(index, {
+                            type: event.target
+                              .value as VisualNetwork['drivers'][number]['type'],
+                          })
+                        }
+                        data-testid={`prop-network-driver-type-${index}`}
+                      >
+                        <option value="Packet_Driver">Packet_Driver</option>
+                        <option value="Character_Packet_Driver">
+                          Character_Packet_Driver
+                        </option>
+                        <option value="RTEP_Packet_Driver">
+                          RTEP_Packet_Driver
+                        </option>
+                      </select>
+                    </Field>
+                    <label className="option-row">
+                      <input
+                        type="checkbox"
+                        checked={driver.messagePartitioning}
+                        onChange={(event) =>
+                          updateDriver(index, {
+                            messagePartitioning: event.target.checked,
+                          })
+                        }
+                        data-testid={`prop-network-driver-partitioning-${index}`}
+                      />
+                      <span>
+                        <span className="option-title-row">
+                          <strong>Message partitioning</strong>
+                          <HelpTip
+                            text={visualFieldHelp('Message partitioning')!}
+                            label="Message partitioning"
+                          />
+                        </span>
+                      </span>
+                    </label>
+                    <Field label="RTA overhead model">
+                      <select
+                        value={driver.rtaOverheadModel}
+                        onChange={(event) =>
+                          updateDriver(index, {
+                            rtaOverheadModel:
+                              event.target.value === 'DECOUPLED'
+                                ? 'DECOUPLED'
+                                : 'COUPLED',
+                          })
+                        }
+                        data-testid={`prop-network-driver-rta-model-${index}`}
+                      >
+                        <option value="COUPLED">COUPLED</option>
+                        <option value="DECOUPLED">DECOUPLED</option>
+                      </select>
+                    </Field>
+                    <Field label="Driver packet server">
+                      <select
+                        value={driver.packetServer}
+                        onChange={(event) =>
+                          updateDriver(index, {
+                            packetServer: event.target.value,
+                          })
+                        }
+                        data-testid={`prop-network-driver-packet-server-${index}`}
+                      >
+                        {withCurrent(serverNames, driver.packetServer).map(
+                          (name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </Field>
+                    <div className="visual-field-grid">
+                      <Field label="Driver packet send operation">
+                        <select
+                          value={driver.packetSendOperation}
+                          onChange={(event) =>
+                            updateDriver(index, {
+                              packetSendOperation: event.target.value,
+                            })
+                          }
+                          data-testid={`prop-network-driver-packet-send-${index}`}
+                        >
+                          {withCurrent(
+                            operationNames,
+                            driver.packetSendOperation,
+                          ).map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="Driver packet receive operation">
+                        <select
+                          value={driver.packetReceiveOperation}
+                          onChange={(event) =>
+                            updateDriver(index, {
+                              packetReceiveOperation: event.target.value,
+                            })
+                          }
+                          data-testid={`prop-network-driver-packet-receive-${index}`}
+                        >
+                          {withCurrent(
+                            operationNames,
+                            driver.packetReceiveOperation,
+                          ).map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                    </div>
+                    {driver.type === 'Character_Packet_Driver' && (
+                      <>
+                        <Field label="Driver character server">
+                          <select
+                            value={driver.characterServer ?? ''}
+                            onChange={(event) =>
+                              updateDriver(index, {
+                                characterServer: event.target.value,
+                              })
+                            }
+                            data-testid={`prop-network-driver-character-server-${index}`}
+                          >
+                            {withCurrent(
+                              serverNames,
+                              driver.characterServer ?? '',
+                            ).map((name) => (
+                              <option key={name} value={name}>
+                                {name}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                        <div className="visual-field-grid">
+                          <Field label="Driver character send operation">
+                            <select
+                              value={driver.characterSendOperation ?? ''}
+                              onChange={(event) =>
+                                updateDriver(index, {
+                                  characterSendOperation: event.target.value,
+                                })
+                              }
+                            >
+                              {withCurrent(
+                                operationNames,
+                                driver.characterSendOperation ?? '',
+                              ).map((name) => (
+                                <option key={name} value={name}>
+                                  {name}
+                                </option>
+                              ))}
+                            </select>
+                          </Field>
+                          <Field label="Driver character receive operation">
+                            <select
+                              value={driver.characterReceiveOperation ?? ''}
+                              onChange={(event) =>
+                                updateDriver(index, {
+                                  characterReceiveOperation:
+                                    event.target.value,
+                                })
+                              }
+                            >
+                              {withCurrent(
+                                operationNames,
+                                driver.characterReceiveOperation ?? '',
+                              ).map((name) => (
+                                <option key={name} value={name}>
+                                  {name}
+                                </option>
+                              ))}
+                            </select>
+                          </Field>
+                        </div>
+                        <Field label="Driver character transmission time">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            value={driver.characterTransmissionTime ?? ''}
+                            onChange={(event) =>
+                              updateDriver(index, {
+                                characterTransmissionTime: event.target.value,
+                              })
+                            }
+                          />
+                        </Field>
+                      </>
+                    )}
+                    {driver.type === 'RTEP_Packet_Driver' && (
+                      <div className="visual-field-grid">
+                        <Field label="Driver number of stations">
+                          <input
+                            type="number"
+                            step="1"
+                            min="1"
+                            value={driver.numberOfStations ?? ''}
+                            onChange={(event) =>
+                              updateDriver(index, {
+                                numberOfStations: event.target.value,
+                              })
+                            }
+                          />
+                        </Field>
+                        <Field label="Driver token delay">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            value={driver.tokenDelay ?? ''}
+                            onChange={(event) =>
+                              updateDriver(index, {
+                                tokenDelay: event.target.value,
+                              })
+                            }
+                          />
+                        </Field>
+                        <Field label="Driver failure timeout">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            value={driver.failureTimeout ?? ''}
+                            onChange={(event) =>
+                              updateDriver(index, {
+                                failureTimeout: event.target.value,
+                              })
+                            }
+                          />
+                        </Field>
+                        <Field label="Driver token transmission retries">
+                          <input
+                            type="number"
+                            step="1"
+                            min="0"
+                            value={driver.tokenTransmissionRetries ?? ''}
+                            onChange={(event) =>
+                              updateDriver(index, {
+                                tokenTransmissionRetries: event.target.value,
+                              })
+                            }
+                          />
+                        </Field>
+                        <Field label="Driver packet transmission retries">
+                          <input
+                            type="number"
+                            step="1"
+                            min="0"
+                            value={driver.packetTransmissionRetries ?? ''}
+                            onChange={(event) =>
+                              updateDriver(index, {
+                                packetTransmissionRetries: event.target.value,
+                              })
+                            }
+                          />
+                        </Field>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
         </>
       );
     } else if (selectedScheduler) {
@@ -4059,8 +4616,9 @@ export function VisualEditor({
       );
     } else if (selectedOperation) {
       const opType = selectedOperation.type;
-      const showsExecution = opType !== 'Composite';
-      const showsMembers = opType !== 'Simple';
+      const showsExecution = opType === 'Simple' || opType === 'Enclosing';
+      const showsMessage = opType === 'Message_Transmission';
+      const showsMembers = opType === 'Composite' || opType === 'Enclosing';
       body = (
         <>
           <Field label="Operation name">
@@ -4088,8 +4646,59 @@ export function VisualEditor({
               <option value="Simple">Simple</option>
               <option value="Composite">Composite</option>
               <option value="Enclosing">Enclosing (with execution time)</option>
+              <option value="Message_Transmission">
+                Message Transmission (sizes)
+              </option>
             </select>
           </Field>
+          {showsMessage && (
+            <div className="visual-field-grid visual-field-grid-3">
+              <Field label="Max message size">
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={selectedOperation.maxMessageSize}
+                  onChange={(event) =>
+                    updateOperation(selectedOperation.id, {
+                      maxMessageSize: event.target.value,
+                    })
+                  }
+                  data-testid="prop-operation-max-message-size"
+                />
+              </Field>
+              <Field label="Avg message size">
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={selectedOperation.avgMessageSize}
+                  placeholder="optional"
+                  onChange={(event) =>
+                    updateOperation(selectedOperation.id, {
+                      avgMessageSize: event.target.value,
+                    })
+                  }
+                  data-testid="prop-operation-avg-message-size"
+                />
+              </Field>
+              <Field label="Min message size">
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={selectedOperation.minMessageSize}
+                  placeholder="optional"
+                  onChange={(event) =>
+                    updateOperation(selectedOperation.id, {
+                      minMessageSize: event.target.value,
+                    })
+                  }
+                  data-testid="prop-operation-min-message-size"
+                />
+              </Field>
+            </div>
+          )}
           {showsExecution && (
             <div className="visual-field-grid">
               <Field label="Execution time C (worst)">

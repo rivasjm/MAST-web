@@ -15,6 +15,7 @@ import {
   createVisualInternalEvent,
   createVisualOperation,
   createVisualNetwork,
+  createVisualNetworkDriver,
   createVisualProcessor,
   createVisualScheduler,
   createVisualServer,
@@ -410,10 +411,132 @@ export function parseMastToVisual(text: string): MastToVisualResult {
     layout: {},
   };
   const rawServers: Array<{ record: MastRecord; server: VisualServer }> = [];
+  const pendingNetworkSchedulers: Array<{
+    host: string;
+    name: string;
+    record: MastRecord;
+    policyRecord?: MastRecord;
+  }> = [];
   const legacyContextSwitchByProcessor = new Map<
     string,
     { worst: string; avg: string; best: string }
   >();
+
+  const applyNetworkScheduler = (
+    network: VisualModel['networks'][number],
+    schedulerName: string,
+    policyRecord: MastRecord | undefined,
+  ) => {
+    network.schedulerName = schedulerName;
+    network.maxPriority = numField(
+      policyRecord,
+      'max_priority',
+      network.maxPriority || '512',
+    );
+    network.minPriority = numField(
+      policyRecord,
+      'min_priority',
+      network.minPriority || '1',
+    );
+    network.packetOverheadMaxSize = numField(
+      policyRecord,
+      'packet_overhead_max_size',
+      network.packetOverheadMaxSize || '0.00',
+    );
+    network.packetOverheadAvgSize = numField(
+      policyRecord,
+      'packet_overhead_avg_size',
+      network.packetOverheadAvgSize || '0.00',
+    );
+    network.packetOverheadMinSize = numField(
+      policyRecord,
+      'packet_overhead_min_size',
+      network.packetOverheadMinSize || '0.00',
+    );
+  };
+
+  const parseDriver = (driverRecord: MastRecord) => {
+    const rawType = strField(driverRecord, 'type', 'Packet_Driver');
+    const type =
+      rawType.toLowerCase() === 'character_packet_driver'
+        ? ('Character_Packet_Driver' as const)
+        : rawType.toLowerCase() === 'rtep_packet_driver'
+          ? ('RTEP_Packet_Driver' as const)
+          : ('Packet_Driver' as const);
+    if (
+      rawType.toLowerCase() !== 'packet_driver' &&
+      rawType.toLowerCase() !== 'character_packet_driver' &&
+      rawType.toLowerCase() !== 'rtep_packet_driver'
+    ) {
+      unsupported.push(`Network driver: unsupported type "${rawType}"`);
+    }
+    const rtaRaw = strField(driverRecord, 'rta_overhead_model', 'COUPLED');
+    return createVisualNetworkDriver({
+      type,
+      messagePartitioning: boolField(driverRecord, 'message_partitioning', false),
+      rtaOverheadModel:
+        rtaRaw.toLowerCase() === 'decoupled' ? 'DECOUPLED' : 'COUPLED',
+      packetServer: strField(driverRecord, 'packet_server', ''),
+      packetSendOperation: strField(driverRecord, 'packet_send_operation', ''),
+      packetReceiveOperation: strField(
+        driverRecord,
+        'packet_receive_operation',
+        '',
+      ),
+      characterServer: strField(driverRecord, 'character_server', ''),
+      characterSendOperation: strField(
+        driverRecord,
+        'character_send_operation',
+        '',
+      ),
+      characterReceiveOperation: strField(
+        driverRecord,
+        'character_receive_operation',
+        '',
+      ),
+      characterTransmissionTime: numField(
+        driverRecord,
+        'character_transmission_time',
+        '',
+      ),
+      numberOfStations: numField(driverRecord, 'number_of_stations', ''),
+      tokenDelay: numField(driverRecord, 'token_delay', ''),
+      failureTimeout: numField(driverRecord, 'failure_timeout', ''),
+      tokenTransmissionRetries: numField(
+        driverRecord,
+        'token_transmission_retries',
+        '',
+      ),
+      packetTransmissionRetries: numField(
+        driverRecord,
+        'packet_transmission_retries',
+        '',
+      ),
+      packetInterruptServer: strField(
+        driverRecord,
+        'packet_interrupt_server',
+        '',
+      ),
+      packetIsrOperation: strField(driverRecord, 'packet_isr_operation', ''),
+      tokenCheckOperation: strField(driverRecord, 'token_check_operation', ''),
+      tokenManageOperation: strField(driverRecord, 'token_manage_operation', ''),
+      packetDiscardOperation: strField(
+        driverRecord,
+        'packet_discard_operation',
+        '',
+      ),
+      tokenRetransmissionOperation: strField(
+        driverRecord,
+        'token_retransmission_operation',
+        '',
+      ),
+      packetRetransmissionOperation: strField(
+        driverRecord,
+        'packet_retransmission_operation',
+        '',
+      ),
+    });
+  };
 
   for (const element of elements) {
     const record = asRecord(element.value);
@@ -450,6 +573,41 @@ export function parseMastToVisual(text: string): MastToVisualResult {
               record,
               'min_packet_transmission_time',
               '1.00',
+            ),
+          }),
+        );
+        continue;
+      }
+      if (type.toLowerCase() === 'packet_based_network') {
+        const transmissionRaw = strField(record, 'transmission', 'HALF_DUPLEX');
+        model.networks.push(
+          createVisualNetwork({
+            name,
+            type: 'Packet_Based_Network',
+            transmission:
+              transmissionRaw.toLowerCase() === 'full_duplex'
+                ? 'FULL_DUPLEX'
+                : 'HALF_DUPLEX',
+            throughput: numField(record, 'throughput', '100.00'),
+            maxBlocking: numField(record, 'max_blocking', '0.00'),
+            maxPacketSize: numField(record, 'max_packet_size', '10000.00'),
+            minPacketSize: numField(record, 'min_packet_size', '8.00'),
+            maxPacketTransmissionTime: numField(
+              record,
+              'max_packet_transmission_time',
+              '',
+            ),
+            minPacketTransmissionTime: numField(
+              record,
+              'min_packet_transmission_time',
+              '',
+            ),
+            speedFactor: numField(record, 'speed_factor', '1.00'),
+            packetOverheadMaxSize: '0.00',
+            packetOverheadAvgSize: '0.00',
+            packetOverheadMinSize: '0.00',
+            drivers: recordList(field(record, 'list_of_drivers')).map(
+              parseDriver,
             ),
           }),
         );
@@ -494,6 +652,22 @@ export function parseMastToVisual(text: string): MastToVisualResult {
       }
       const policyRecord = asRecord(field(record, 'policy'));
       const policyText = strField(policyRecord, 'type', 'Fixed_Priority');
+      const host = strField(record, 'host', '');
+      const isPacketNetworkPolicy = /^fp_packet_based/i.test(policyText);
+      const network = model.networks.find(
+        (item) =>
+          !isSecondary &&
+          host.trim() !== '' &&
+          item.name.trim().toLowerCase() === host.trim().toLowerCase(),
+      );
+      if (network && (isPacketNetworkPolicy || network.type === 'Packet_Based_Network')) {
+        applyNetworkScheduler(network, name, policyRecord);
+        continue;
+      }
+      if (!isSecondary && isPacketNetworkPolicy) {
+        pendingNetworkSchedulers.push({ host, name, record, policyRecord });
+        continue;
+      }
       const policy: SchedulerPolicy = /edf/i.test(policyText)
         ? 'edf'
         : 'fixed_priority';
@@ -501,10 +675,10 @@ export function parseMastToVisual(text: string): MastToVisualResult {
         unsupported.push(`Scheduler "${name}": unsupported policy "${policyText}"`);
       }
       model.schedulers.push(
-        createVisualScheduler(isSecondary ? '' : strField(record, 'host', ''), {
+        createVisualScheduler(isSecondary ? '' : host, {
           name,
           type: isSecondary ? 'Secondary_Scheduler' : type,
-          hostProcessor: isSecondary ? '' : strField(record, 'host', ''),
+          hostProcessor: isSecondary ? '' : host,
           server: isSecondary ? strField(record, 'server', '') : '',
           policy,
           worstContextSwitch: numField(policyRecord, 'worst_context_switch', '0.00'),
@@ -588,10 +762,13 @@ export function parseMastToVisual(text: string): MastToVisualResult {
       const name = strField(record, 'name', 'operation');
       const typeText = strField(record, 'type', 'Simple');
       const lower = typeText.toLowerCase();
-      let type: 'Simple' | 'Composite' | 'Enclosing' = 'Simple';
+      let type: 'Simple' | 'Composite' | 'Enclosing' | 'Message_Transmission' =
+        'Simple';
       if (lower === 'composite') type = 'Composite';
       else if (lower === 'enclosing') type = 'Enclosing';
-      else if (lower !== 'simple') {
+      else if (lower === 'message_transmission' || lower === 'message') {
+        type = 'Message_Transmission';
+      } else if (lower !== 'simple') {
         unsupported.push(`Operation "${name}": unsupported type "${typeText}"`);
       }
       const legacyResources = scalarList(
@@ -619,6 +796,18 @@ export function parseMastToVisual(text: string): MastToVisualResult {
           sharedResourcesToLock: resourcesToLock,
           sharedResourcesToUnlock: resourcesToUnlock,
           compositeOperations: scalarList(field(record, 'composite_operation_list')),
+          maxMessageSize:
+            type === 'Message_Transmission'
+              ? numField(record, 'max_message_size', '')
+              : '',
+          avgMessageSize:
+            type === 'Message_Transmission'
+              ? numField(record, 'avg_message_size', '')
+              : '',
+          minMessageSize:
+            type === 'Message_Transmission'
+              ? numField(record, 'min_message_size', '')
+              : '',
         }),
       );
     } else if (element.kind === 'transaction') {
@@ -745,6 +934,20 @@ export function parseMastToVisual(text: string): MastToVisualResult {
     }
   }
 
+  for (const pending of pendingNetworkSchedulers) {
+    const network = model.networks.find(
+      (item) =>
+        item.name.trim().toLowerCase() === pending.host.trim().toLowerCase(),
+    );
+    if (network) {
+      applyNetworkScheduler(network, pending.name, pending.policyRecord);
+    } else {
+      unsupported.push(
+        `Scheduler "${pending.name}": FP_Packet_Based host "${pending.host}" is not a network resource`,
+      );
+    }
+  }
+
   // Resolve servers that reference a processing resource directly
   // (legacy Fixed_Priority_Processor models have no explicit Scheduler).
   for (const { server } of rawServers) {
@@ -757,7 +960,9 @@ export function parseMastToVisual(text: string): MastToVisualResult {
       continue;
     }
     const network = model.networks.find(
-      (item) => item.name.toLowerCase() === ref.toLowerCase(),
+      (item) =>
+        item.name.toLowerCase() === ref.toLowerCase() ||
+        (item.schedulerName ?? '').trim().toLowerCase() === ref.toLowerCase(),
     );
     if (network) {
       server.scheduler = network.name;

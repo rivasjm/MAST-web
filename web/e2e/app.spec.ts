@@ -2797,6 +2797,54 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     expect(errors).toEqual([]);
   });
 
+  test('Packet_Based_Network, drivers and Message_Transmission are editable in Visual and Simulatable', async ({
+    page,
+  }) => {
+    trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await openCase(page, 'scada_dist');
+    await openPage(page, 'visual');
+    await expect(page.getByTestId('text-visual-unsupported')).toHaveCount(0);
+    await page.click('[data-testid="visual-tab-resources"]');
+    await page.getByTestId('visual-node-network-can_bus').click();
+    await expect(page.getByTestId('prop-network-type')).toHaveValue(
+      'Packet_Based_Network',
+    );
+    await expect(page.getByTestId('prop-network-throughput')).toHaveValue(
+      '100.00',
+    );
+    await expect(page.getByTestId('network-driver-0')).toBeVisible();
+    await expect(page.getByTestId('network-driver-1')).toBeVisible();
+    await expect(
+      page.getByTestId('prop-network-driver-packet-server-0'),
+    ).toHaveValue('can_bus_isr');
+    await page.getByTestId('prop-network-throughput').fill('200');
+    await page.getByTestId('prop-network-packet-overhead-max-size').fill('4');
+    await page.click('[data-testid="visual-tab-operations"]');
+    await page.getByTestId('visual-node-operation-temp_msg').click();
+    await expect(
+      page.locator('.visual-properties select').first(),
+    ).toHaveValue('Message_Transmission');
+    await page.getByTestId('prop-operation-max-message-size').fill('16');
+    await openPage(page, 'text');
+    const generated = await editorText(page);
+    expect(generated).toContain('Type => Packet_Based_Network');
+    expect(generated).toContain('List_of_Drivers');
+    expect(generated).toContain('Packet_Driver');
+    expect(generated).toContain('Packet_Overhead_Max_Size => 4.00');
+    expect(generated).toContain('Throughput => 200.00');
+    expect(generated).toContain('Type => Message_Transmission');
+    expect(generated).toContain('Max_Message_Size => 16.00');
+
+    // Simulate simple_message from the saved built-in (unchanged) model.
+    await openCase(page, 'simple_message');
+    await openPage(page, 'timeline');
+    await page.getByTestId('timeline-simulate-button').click();
+    await expect(page.getByTestId('timeline-scroll')).toBeVisible();
+    await expect(page.getByTestId('timeline-simulate-button')).toBeEnabled();
+  });
+
   test('all bundled examples open in their default editor (Simple if eligible, otherwise Visual) and show every canvas', async ({
     page,
   }) => {
@@ -2841,6 +2889,8 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
       'example_8_3_1',
       'example_9_3_4',
       'linear_transactions_only',
+      'simple_message',
+      'scada_dist',
     ];
     const eligibleSimpleExamples = new Set(['edf_example', 'lehoczky_example_3']);
     for (const example of examples) {
@@ -2885,16 +2935,6 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
       await expect(page.getByTestId('copy-mast-button')).toBeVisible();
       await expect(page.getByTestId('download-mast-button')).toBeVisible();
     }
-    // Distributed examples with unsupported network/message constructs remain
-    // readable and show an explicit read-only unsupported-construct notice.
-    for (const example of ['simple_message', 'scada_dist']) {
-      await openCase(page, example);
-      await openPage(page, 'visual');
-      await expect(page.getByTestId('text-visual-unsupported')).toBeVisible();
-      await expect(
-        page.locator('[data-testid="visual-editor"] [data-node-kind="processor"]').first(),
-      ).toBeVisible();
-    }
     await expect(page.getByTestId('problem-row').filter({ hasText: 'not found' })).toHaveCount(0);
 
     // Renaming a legacy Fixed_Priority_Processor also updates its implicit
@@ -2926,14 +2966,18 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
 Processing_Resource ( Type => Regular_Processor, Name => cpu );
 Scheduler ( Type => Primary_Scheduler, Name => cpu, Host => cpu, Policy => ( Type => Fixed_Priority ) );
 Scheduling_Server ( Type => Regular, Name => EDF_Scheduler, Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 2, Preassigned => NO ), Scheduler => cpu );
-Scheduler ( Type => Secondary_Scheduler, Name => EDF_Scheduler, Server => EDF_Scheduler, Policy => ( Type => EDF ) );`);
+Operation ( Type => Simple, Name => op, Worst_Case_Execution_Time => 1 );
+Transaction ( Type => Regular, Name => tx,
+  External_Events => ( ( Type => Singular, Name => ev, Phase => 0 ) ),
+  Internal_Events => ( ( Type => Regular, Name => out ) ),
+  Event_Handlers => ( ( Type => Activity, Input_Event => ev, Output_Event => out, Activity_Operation => op, Activity_Server => EDF_Scheduler ) ) );`);
     await expect(page.getByTestId('save-text-button')).toBeEnabled();
     await page.getByTestId('save-text-button').click();
     await expect(page.getByTestId('text-dirty-label')).toHaveCount(0);
     await openPage(page, 'visual');
     await expect(page.getByTestId('text-visual-panel')).toBeVisible();
     await expect(page.getByTestId('text-visual-unsupported')).toContainText(
-      'unsupported type "Secondary_Scheduler"',
+      'unsupported external event type "Singular"',
     );
     await expect(page.locator('.visual-readonly-banner')).toBeVisible();
     await expect(page.getByTestId('add-processor-button')).toBeDisabled();

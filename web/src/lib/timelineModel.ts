@@ -221,22 +221,125 @@ export function projectTimelineModel(
       const parsed = numeric(value);
       return Number.isFinite(parsed) ? parsed : fallback;
     };
+    const isPacketNetwork = network.type === 'Packet_Based_Network';
+    const throughput = numberOr(network.throughput, 0);
+    const maxPacketSize = numberOr(network.maxPacketSize, 0);
+    const minPacketSize = numberOr(network.minPacketSize, 0);
+    const packetOverheadMaxSize = numberOr(network.packetOverheadMaxSize, 0);
+    const packetOverheadAvgSize = numberOr(network.packetOverheadAvgSize, 0);
+    const packetOverheadMinSize = numberOr(network.packetOverheadMinSize, 0);
+    const packetWorstOverhead = isPacketNetwork
+      ? throughput > 0 && packetOverheadMaxSize > 0
+        ? packetOverheadMaxSize / throughput
+        : numberOr(network.packetWorstOverhead, 0)
+      : numberOr(network.packetWorstOverhead, 0);
+    const packetAvgOverhead = isPacketNetwork
+      ? throughput > 0 && packetOverheadAvgSize > 0
+        ? packetOverheadAvgSize / throughput
+        : numberOr(network.packetAvgOverhead, 0)
+      : numberOr(network.packetAvgOverhead, 0);
+    const packetBestOverhead = isPacketNetwork
+      ? throughput > 0 && packetOverheadMinSize > 0
+        ? packetOverheadMinSize / throughput
+        : numberOr(network.packetBestOverhead, 0)
+      : numberOr(network.packetBestOverhead, 0);
+    const maxTxText = (network.maxPacketTransmissionTime ?? '').trim();
+    const minTxText = (network.minPacketTransmissionTime ?? '').trim();
+    let maxPacketTransmissionTime =
+      maxTxText !== '' ? numeric(maxTxText) : Number.NaN;
+    let minPacketTransmissionTime =
+      minTxText !== '' ? numeric(minTxText) : Number.NaN;
+    if (isPacketNetwork) {
+      if (!(throughput > 0)) {
+        reasons.push(
+          `Packet_Based_Network "${network.name}" throughput must be positive.`,
+        );
+      }
+      if (!(maxPacketSize > 0) || !(minPacketSize > 0)) {
+        reasons.push(
+          `Packet_Based_Network "${network.name}" max/min packet sizes must be positive.`,
+        );
+      } else if (maxPacketSize < minPacketSize) {
+        reasons.push(
+          `Packet_Based_Network "${network.name}" max packet size must be >= min packet size.`,
+        );
+      }
+      const speed = numberOr(network.speedFactor, 1);
+      if (!(speed > 0)) {
+        reasons.push(
+          `Packet_Based_Network "${network.name}" speed factor must be positive.`,
+        );
+      }
+      if (!(maxPacketTransmissionTime > 0) && throughput > 0 && maxPacketSize > 0) {
+        maxPacketTransmissionTime = maxPacketSize / throughput;
+      }
+      if (!(minPacketTransmissionTime > 0) && throughput > 0 && minPacketSize > 0) {
+        minPacketTransmissionTime = minPacketSize / throughput;
+      }
+    }
+    if (!(maxPacketTransmissionTime > 0)) maxPacketTransmissionTime = 1;
+    if (!(minPacketTransmissionTime > 0)) minPacketTransmissionTime = 1;
+    const directServers = model.servers.filter(
+      (server) =>
+        sameName(server.scheduler, network.name) ||
+        (network.schedulerName
+          ? sameName(server.scheduler, network.schedulerName)
+          : false),
+    );
+    const hasEdfServers = directServers.some(
+      (server) => server.policy === 'edf',
+    );
+    const hasFixedServers = directServers.some(
+      (server) => server.policy !== 'edf',
+    );
+    if (hasEdfServers && hasFixedServers) {
+      reasons.push(
+        `Network "${network.name}" mixes EDF and fixed-priority servers; use all EDF or all fixed-priority network servers.`,
+      );
+    }
+    const networkPolicy: TimelinePolicy = hasEdfServers
+      ? 'edf'
+      : 'fixed_priority';
+    const speed = isPacketNetwork
+      ? numberOr(network.speedFactor, 1)
+      : 1;
     const spec: TimelineProcessorSpec = {
       id: network.id,
       name: network.name,
       schedulerId: network.id,
-      schedulerName: 'Fixed_Priority_Network',
-      policy: 'fixed_priority',
-      speedFactor: 1,
+      schedulerName:
+        isPacketNetwork
+          ? network.schedulerName.trim() || `${network.name}_scheduler`
+          : 'Fixed_Priority_Network',
+      policy: networkPolicy,
+      speedFactor: speed > 0 ? speed : 1,
       kind: 'network',
       network: {
+        networkType: isPacketNetwork
+          ? 'Packet_Based_Network'
+          : 'Fixed_Priority_Network',
         maxPriority: numberOr(network.maxPriority, 512),
         minPriority: numberOr(network.minPriority, 1),
-        packetWorstOverhead: numberOr(network.packetWorstOverhead, 0),
-        packetAvgOverhead: numberOr(network.packetAvgOverhead, 0),
-        packetBestOverhead: numberOr(network.packetBestOverhead, 0),
-        maxPacketTransmissionTime: numberOr(network.maxPacketTransmissionTime, 1),
-        minPacketTransmissionTime: numberOr(network.minPacketTransmissionTime, 1),
+        packetWorstOverhead,
+        packetAvgOverhead,
+        packetBestOverhead,
+        maxPacketTransmissionTime,
+        minPacketTransmissionTime,
+        ...(isPacketNetwork
+          ? {
+              throughput,
+              maxBlocking: numberOr(network.maxBlocking, 0),
+              maxPacketSize,
+              minPacketSize,
+              transmission:
+                network.transmission === 'FULL_DUPLEX'
+                  ? 'FULL_DUPLEX'
+                  : 'HALF_DUPLEX',
+              schedulerName:
+                network.schedulerName.trim() || `${network.name}_scheduler`,
+            }
+          : {}),
+        drivers: [],
       },
     };
     processors.push(spec);
@@ -436,6 +539,185 @@ export function projectTimelineModel(
       directNetwork: network!,
     };
   };
+
+  const driverOperationCost = (
+    operationName: string,
+    label: string,
+    seen: string[] = [],
+  ): number => {
+    const trimmed = operationName.trim();
+    if (!trimmed) return 0;
+    const key = trimmed.toLowerCase();
+    if (seen.includes(key)) {
+      reasons.push(`${label}: operation cycle at "${trimmed}".`);
+      return 0;
+    }
+    const op = model.operations.find((item) => sameName(item.name, trimmed));
+    if (!op) {
+      reasons.push(`${label}: operation "${trimmed}" does not exist.`);
+      return 0;
+    }
+    if (op.type === 'Message_Transmission') {
+      reasons.push(
+        `${label}: Message_Transmission operation "${op.name}" cannot be used as a driver operation.`,
+      );
+      return 0;
+    }
+    if (op.type === 'Simple') {
+      const cost = numeric(op.worstExecution);
+      if (!(cost > 0)) {
+        reasons.push(`${label}: operation "${op.name}" WCET must be positive.`);
+        return 0;
+      }
+      return cost;
+    }
+    if (op.type === 'Enclosing') {
+      const cost = numeric(op.worstExecution);
+      if (!(cost > 0)) {
+        reasons.push(`${label}: operation "${op.name}" WCET must be positive.`);
+        return 0;
+      }
+      return cost;
+    }
+    let sum = 0;
+    let valid = true;
+    for (const memberName of op.compositeOperations) {
+      if (!memberName.trim()) continue;
+      const cost = driverOperationCost(
+        memberName,
+        label,
+        [...seen, key],
+      );
+      if (!(cost > 0)) valid = false;
+      sum += cost;
+    }
+    return valid ? sum : 0;
+  };
+
+  for (const processor of processors) {
+    if (processor.kind !== 'network' || !processor.network) continue;
+    const modelNetwork = model.networks.find(
+      (network) => network.id === processor.id,
+    );
+    if (!modelNetwork) continue;
+    const driverSpecs = [];
+    for (const driver of modelNetwork.drivers ?? []) {
+      const label = `Network "${modelNetwork.name}" ${driver.type} driver`;
+      const resolveDriverServer = (
+        serverName: string | undefined,
+        role: string,
+      ) => {
+        const trimmed = (serverName ?? '').trim();
+        if (!trimmed) {
+          reasons.push(`${label}: ${role} is required.`);
+          return undefined;
+        }
+        const server = serverByName.get(trimmed.toLowerCase());
+        if (!server) {
+          reasons.push(`${label}: ${role} "${trimmed}" does not exist.`);
+          return undefined;
+        }
+        const channel = resolveServerChannel(server, label, []);
+        const root = channel?.rootSpec;
+        if (!root) {
+          reasons.push(
+            `${label}: ${role} "${trimmed}" is not attached to a schedulable resource.`,
+          );
+          return undefined;
+        }
+        const priority = numeric(server.priority);
+        const isInterrupt = server.policy === 'interrupt_fp';
+        return {
+          serverName: server.name,
+          processorId: root.id,
+          policy: server.policy,
+          priority: Number.isFinite(priority) ? priority : undefined,
+          interruptPriority:
+            isInterrupt && Number.isFinite(priority) ? priority : undefined,
+        };
+      };
+      const packetSendOperation = (driver.packetSendOperation ?? '').trim();
+      const packetReceiveOperation =
+        (driver.packetReceiveOperation ?? '').trim();
+      if (!packetSendOperation) {
+        reasons.push(`${label}: packet send operation is required.`);
+      }
+      if (!packetReceiveOperation) {
+        reasons.push(`${label}: packet receive operation is required.`);
+      }
+      const packetServer = resolveDriverServer(driver.packetServer, 'packet server');
+      const packetSendCost = packetSendOperation
+        ? driverOperationCost(packetSendOperation, `${label} packet send`)
+        : 0;
+      const packetReceiveCost = packetReceiveOperation
+        ? driverOperationCost(packetReceiveOperation, `${label} packet receive`)
+        : 0;
+      const isCharacter = driver.type === 'Character_Packet_Driver';
+      const characterServer = isCharacter
+        ? resolveDriverServer(driver.characterServer, 'character server')
+        : undefined;
+      const characterSendOperation = isCharacter
+        ? (driver.characterSendOperation ?? '').trim()
+        : '';
+      const characterReceiveOperation = isCharacter
+        ? (driver.characterReceiveOperation ?? '').trim()
+        : '';
+      const characterSendCost = characterSendOperation
+        ? driverOperationCost(characterSendOperation, `${label} character send`)
+        : 0;
+      const characterReceiveCost = characterReceiveOperation
+        ? driverOperationCost(
+            characterReceiveOperation,
+            `${label} character receive`,
+          )
+        : 0;
+      const characterTransmissionRaw = (
+        driver.characterTransmissionTime ?? ''
+      ).trim();
+      const characterTransmissionTime =
+        isCharacter && characterTransmissionRaw !== ''
+          ? numeric(characterTransmissionRaw)
+          : 0;
+      if (
+        isCharacter &&
+        characterTransmissionRaw !== '' &&
+        !(characterTransmissionTime >= 0)
+      ) {
+        reasons.push(`${label}: character transmission time must be >= 0.`);
+      }
+      driverSpecs.push({
+        id: driver.id,
+        type: driver.type,
+        messagePartitioning: driver.messagePartitioning,
+        rtaOverheadModel: driver.rtaOverheadModel,
+        packetServer: packetServer?.serverName,
+        packetServerProcessorId: packetServer?.processorId,
+        packetServerPolicy: packetServer?.policy,
+        packetServerPriority: packetServer?.priority,
+        packetServerInterruptPriority: packetServer?.interruptPriority,
+        packetSendOperation: packetSendOperation || undefined,
+        packetSendCost: packetSendCost > 0 ? packetSendCost : undefined,
+        packetReceiveOperation: packetReceiveOperation || undefined,
+        packetReceiveCost:
+          packetReceiveCost > 0 ? packetReceiveCost : undefined,
+        characterServer: characterServer?.serverName,
+        characterServerProcessorId: characterServer?.processorId,
+        characterServerPolicy: characterServer?.policy,
+        characterServerPriority: characterServer?.priority,
+        characterServerInterruptPriority:
+          characterServer?.interruptPriority,
+        characterSendOperation: characterSendOperation || undefined,
+        characterSendCost:
+          characterSendCost > 0 ? characterSendCost : undefined,
+        characterReceiveOperation: characterReceiveOperation || undefined,
+        characterReceiveCost:
+          characterReceiveCost > 0 ? characterReceiveCost : undefined,
+        characterTransmissionTime:
+          characterTransmissionTime > 0 ? characterTransmissionTime : undefined,
+      });
+    }
+    processor.network.drivers = driverSpecs;
+  }
 
   for (const tx of model.transactions) {
     const txLabel = tx.name.trim() || '(unnamed transaction)';
@@ -949,6 +1231,23 @@ export function projectTimelineModel(
               members,
             };
           }
+          if (current.type === 'Message_Transmission') {
+            const maxSize = numeric(current.maxMessageSize);
+            if (!(maxSize > 0)) {
+              reasons.push(
+                `Operation "${label}" max message size must be positive.`,
+              );
+            }
+            return {
+              valid: maxSize > 0,
+              wcet: Number.NaN,
+              wcetText: current.maxMessageSize,
+              resourceNames: [],
+              lockNames: [],
+              unlockNames: [],
+              members: [],
+            };
+          }
           if (current.type !== 'Composite' && current.type !== 'Enclosing') {
             reasons.push(
               `Operation "${label}" type "${current.type}" is not simulated yet.`,
@@ -1177,18 +1476,29 @@ export function projectTimelineModel(
         processorSpec = serverChannel?.rootSpec;
         if (serverChannel) {
           const directNetwork = serverChannel.directNetwork;
-          if (directNetwork) {
+          if (serverChannel.directTarget === 'network' && directNetwork) {
+            const networkEdf = processorSpec?.policy === 'edf';
             if (serverPolicy === 'edf') {
-              reasons.push(
-                `Transaction "${txLabel}" server "${server.name}" is attached to Fixed_Priority_Network "${directNetwork.name}"; EDF network servers are not simulated yet.`,
-              );
+              if (!networkEdf) {
+                reasons.push(
+                  `Transaction "${txLabel}" server "${server.name}" cannot use EDF under Fixed Priority network "${directNetwork.name}".`,
+                );
+              } else {
+                effectiveServerPolicy = 'edf';
+              }
             } else if (
               serverPolicy === 'fixed_priority' ||
               serverPolicy === 'non_preemptive_fp'
             ) {
-              // Network servers always execute as non-preemptive fixed-priority
-              // jobs on the network resource lane.
-              effectiveServerPolicy = 'non_preemptive_fp';
+              if (networkEdf) {
+                reasons.push(
+                  `Transaction "${txLabel}" server "${server.name}" must use an EDF server under EDF network "${directNetwork.name}".`,
+                );
+              } else {
+                // Network servers execute as non-preemptive fixed-priority
+                // jobs on the network resource lane.
+                effectiveServerPolicy = 'non_preemptive_fp';
+              }
             } else {
               reasons.push(
                 `Transaction "${txLabel}" server "${server.name}" policy "${server.policy}" is not supported on network "${directNetwork.name}".`,
@@ -1324,6 +1634,34 @@ export function projectTimelineModel(
           innerSchedulingDeadline = inner.schedulingDeadline;
         }
       }
+      if (operation?.type === 'Message_Transmission') {
+        const network = processorSpec?.network;
+        if (!processorSpec || processorSpec.kind !== 'network' || !network) {
+          reasons.push(
+            `Transaction "${txLabel}" operation "${operation.name}" is Message_Transmission but server "${serverName}" is not attached to a network resource.`,
+          );
+        } else {
+          const maxSize = numeric(operation.maxMessageSize);
+          if (maxSize > 0) {
+            const baseTransmission =
+              network.networkType === 'Packet_Based_Network'
+                ? (network.throughput ?? 0) > 0
+                  ? maxSize / (network.throughput ?? 1)
+                  : Number.NaN
+                : network.maxPacketTransmissionTime;
+            const transmission = baseTransmission;
+            if (!(transmission > 0) || !Number.isFinite(transmission)) {
+              reasons.push(
+                `Transaction "${txLabel}" operation "${operation.name}" cannot compute a positive message transmission time on network "${processorSpec.name}".`,
+              );
+            } else {
+              const execution =
+                transmission + (network.packetWorstOverhead ?? 0);
+              wcetText = String(Number(execution.toFixed(6)));
+            }
+          }
+        }
+      }
       const activityCount = activityDrafts.length;
       let taskId = tx.id;
       let taskName = tx.name;
@@ -1396,6 +1734,9 @@ export function projectTimelineModel(
         ...(innerPriority !== undefined ? { innerPriority } : {}),
         ...(innerSchedulingDeadline !== undefined
           ? { innerSchedulingDeadline }
+          : {}),
+        ...(processorSpec?.kind === 'network'
+          ? { networkNonPreemptive: true }
           : {}),
         resourceIds: operationResourceIds,
         resourceNames: operationResourceNames,

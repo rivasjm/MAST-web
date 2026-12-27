@@ -7,6 +7,7 @@ import {
   createVisualEventHandler,
   createVisualExternalEvent,
   createVisualInternalEvent,
+  createVisualNetwork,
   createVisualOperation,
   createVisualProcessor,
   createVisualScheduler,
@@ -2937,6 +2938,159 @@ describe('general timeline model and simulator', () => {
       missed: false,
     });
     expect(stats.tasks).toHaveLength(8);
+  });
+
+  it('projects and simulates Packet_Based_Network, drivers and Message_Transmission examples', () => {
+    const simpleText = readFileSync(
+      path.resolve(
+        process.cwd(),
+        '..',
+        'third_party',
+        'mast',
+        'examples',
+        'simple_message.txt',
+      ),
+      'utf8',
+    );
+    const simpleParsed = parseMastToVisual(simpleText);
+    expect(simpleParsed.unsupported).toEqual([]);
+    const simpleProjection = projectTimelineModel(simpleParsed.model);
+    expect(simpleProjection.reasons).toEqual([]);
+    expect(simpleProjection.eligible).toBe(true);
+    const net1 = simpleProjection.processors.find(
+      (processor) => processor.name === 'net1',
+    );
+    expect(net1).toMatchObject({
+      kind: 'network',
+      policy: 'fixed_priority',
+      schedulerName: 'net1',
+      network: {
+        networkType: 'Packet_Based_Network',
+        throughput: 1000,
+        maxPacketTransmissionTime: 10,
+      },
+    });
+    const msgTask = simpleProjection.tasks.find((task) =>
+      task.name.includes('msg'),
+    );
+    expect(msgTask).toMatchObject({
+      wcet: '10.00',
+      networkNonPreemptive: true,
+    });
+    const simpleResult = simulateTimelineSystem(simpleProjection, 100);
+    expect(simpleResult.deadlocks).toBeUndefined();
+    const msgJob = simpleResult.jobs.find(
+      (job) => job.taskName === msgTask?.name,
+    );
+    expect(msgJob?.slices[0]?.start).toBeCloseTo(4, 6);
+    expect(msgJob?.finish).toBeCloseTo(14, 6);
+
+    const scadaText = readFileSync(
+      path.resolve(
+        process.cwd(),
+        '..',
+        'third_party',
+        'mast',
+        'examples',
+        'scada_dist.txt',
+      ),
+      'utf8',
+    );
+    const scadaParsed = parseMastToVisual(scadaText);
+    expect(scadaParsed.unsupported).toEqual([]);
+    const scadaProjection = projectTimelineModel(scadaParsed.model);
+    expect(scadaProjection.reasons).toEqual([]);
+    expect(scadaProjection.eligible).toBe(true);
+    const canBus = scadaProjection.processors.find(
+      (processor) => processor.name === 'can_bus',
+    );
+    expect(canBus?.network?.networkType).toBe('Packet_Based_Network');
+    expect(canBus?.network?.throughput).toBe(100);
+    expect(canBus?.network?.packetWorstOverhead).toBeCloseTo(0.03, 8);
+    expect(canBus?.network?.maxPacketTransmissionTime).toBeCloseTo(0.64, 8);
+    expect(canBus?.network?.drivers).toHaveLength(2);
+    expect(canBus?.network?.drivers?.[0]).toMatchObject({
+      packetServer: 'can_bus_isr',
+      packetSendOperation: 'can_send',
+      packetReceiveOperation: 'can_receive',
+    });
+    const tempMsg = scadaProjection.tasks.find((task) =>
+      task.name.includes('temp_msg'),
+    );
+    expect(tempMsg?.wcet).toBe('0.11');
+    const scadaResult = simulateTimelineSystem(scadaProjection, 200);
+    expect(scadaResult.deadlocks).toBeUndefined();
+    expect(
+      scadaResult.jobs.some((job) => job.taskName.includes('temp_msg')),
+    ).toBe(true);
+    expect(
+      scadaResult.overheadSlices?.some(
+        (slice) => slice.kind === 'network_driver',
+      ),
+    ).toBe(true);
+  });
+
+  it('simulates EDF network servers on Fixed_Priority_Network non-preemptively', () => {
+    const base = buildGeneralModel({
+      processors: [{ name: 'cpu', policy: 'fixed_priority' }],
+      tasks: [],
+    });
+    const network = createVisualNetwork({
+      name: 'red',
+      type: 'Fixed_Priority_Network',
+      maxPriority: '100',
+      minPriority: '1',
+      packetWorstOverhead: '0',
+    });
+    const server = createVisualServer(network.name, {
+      name: 'net_edf',
+      policy: 'edf',
+      deadline: '5',
+      preassigned: false,
+    });
+    const operation = createVisualOperation({
+      name: 'tx_op',
+      worstExecution: '2',
+    });
+    const external = createVisualExternalEvent('e_tx', {
+      period: '10',
+      phase: '0',
+    });
+    const tx = createVisualTransaction('tx', {
+      externalEvents: [external],
+      internalEvents: [
+        createVisualInternalEvent('o_tx', {
+          deadline: '10',
+          timingType: 'Hard_Global_Deadline',
+          referencedEvent: external.name,
+        }),
+      ],
+      handlers: [
+        createVisualEventHandler({
+          type: 'Activity',
+          inputEvent: external.name,
+          outputEvent: 'o_tx',
+          operation: operation.name,
+          server: server.name,
+        }),
+      ],
+    });
+    const model: VisualModel = {
+      ...base,
+      networks: [network],
+      servers: [server],
+      operations: [operation],
+      transactions: [tx],
+    };
+    const projection = projectTimelineModel(model);
+    expect(projection.reasons).toEqual([]);
+    expect(projection.eligible).toBe(true);
+    expect(projection.processors.find((p) => p.id === network.id)?.policy).toBe(
+      'edf',
+    );
+    expect(projection.tasks[0].serverPolicy).toBe('edf');
+    const result = simulateTimelineSystem(projection, 10);
+    expect(flatSlices(result)).toEqual([['tx', 0, 2]]);
   });
 
   it('projects and simulates bundled Polling, Sporadic Server, Interrupt_FP and Bursty examples', () => {
