@@ -1562,6 +1562,26 @@ test.describe('MAST-web Eclipse-style workbench', () => {
       page.getByTestId('timeline-transaction-job-row-0-1'),
     ).toContainText('Completed');
 
+    // 100% fits the complete horizon; zooming in increases the scroll width
+    // and Fit returns to the whole-horizon view.
+    await expect(page.getByTestId('timeline-zoom-label')).toHaveText('100%');
+    await expect(page.getByTestId('timeline-zoom-out')).toBeDisabled();
+    await expect(page.getByTestId('timeline-zoom-fit')).toBeDisabled();
+    const fitMetrics = await page.getByTestId('timeline-scroll').evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }));
+    expect(fitMetrics.scrollWidth).toBeLessThanOrEqual(fitMetrics.clientWidth + 2);
+    await expect(page.getByTestId('timeline-zoom-range')).toHaveAttribute(
+      'title',
+      /fit full horizon 5000.*about 20 time units visible/,
+    );
+    await page.getByTestId('timeline-zoom-in').click();
+    await expect(page.getByTestId('timeline-zoom-label')).toHaveText('125%');
+    await expect(page.getByTestId('timeline-zoom-fit')).toBeEnabled();
+    await page.getByTestId('timeline-zoom-fit').click();
+    await expect(page.getByTestId('timeline-zoom-label')).toHaveText('100%');
+
     // Export the Processor view including the RED_1 network lane as PNG.
     await page.getByTestId('timeline-view-processor').click();
     await page.getByTestId('timeline-save-button').click();

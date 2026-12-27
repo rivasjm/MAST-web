@@ -12,6 +12,8 @@ import {
   hyperperiodTimelineHorizon,
   MAX_TIMELINE_HORIZON,
   simulateTimelineSystem,
+  timelineZoomBounds,
+  timelineZoomLevels,
   type TimelineJob,
   type TimelineProcessorMeta,
   type TimelineResult,
@@ -69,9 +71,8 @@ interface TooltipState {
 }
 
 const LABEL_WIDTH = 196;
-const ZOOM_MIN = 0.5;
-const ZOOM_MAX = 8;
-const ZOOM_STEP = 0.25;
+const DEFAULT_TRACK_WIDTH = 900;
+const ZOOM_SLIDER_RESOLUTION = 1000;
 
 function tickStep(range: number, pixelWidth: number): number {
   const candidates = [
@@ -139,6 +140,7 @@ export function TimelineEditor({
     () => new Set(),
   );
   const [zoom, setZoom] = useState(1);
+  const [trackWidth, setTrackWidth] = useState(DEFAULT_TRACK_WIDTH);
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportScope, setExportScope] = useState<'full' | 'range'>('full');
@@ -157,6 +159,28 @@ export function TimelineEditor({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [exportOpen]);
+
+  useEffect(() => {
+    const element = editorRef.current;
+    if (!element) return;
+    const measure = () => {
+      const available = Math.max(
+        260,
+        element.clientWidth - LABEL_WIDTH - 2,
+      );
+      setTrackWidth((previous) =>
+        Math.abs(previous - available) > 1 ? available : previous,
+      );
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(measure);
+      observer.observe(element);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
 
   const emptyResult = useMemo<TimelineResult>(
     () => ({
@@ -199,8 +223,16 @@ export function TimelineEditor({
     return map;
   }, [result.jobs]);
 
-  const basePixelsPerUnit = Math.min(60, Math.max(4, 900 / Math.max(horizon, 1)));
-  const pixelsPerUnit = basePixelsPerUnit * zoom;
+  const zoomBounds = useMemo(
+    () => timelineZoomBounds(horizon, trackWidth),
+    [horizon, trackWidth],
+  );
+  const maxZoom = zoomBounds.maxZoom;
+  const zoomLevels = useMemo(
+    () => timelineZoomLevels(maxZoom),
+    [maxZoom],
+  );
+  const pixelsPerUnit = zoomBounds.fitPixelsPerUnit * zoom;
   const timeWidth = Math.max(260, horizon * pixelsPerUnit);
   const step = tickStep(horizon, timeWidth);
   const ticks: number[] = [];
@@ -471,8 +503,46 @@ export function TimelineEditor({
     );
   };
 
+  useEffect(() => {
+    setZoom((previous) =>
+      Math.min(maxZoom, Math.max(1, previous)),
+    );
+  }, [maxZoom]);
+
   const setZoomClamped = (next: number) => {
-    setZoom(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(next / ZOOM_STEP) * ZOOM_STEP)));
+    if (!Number.isFinite(next)) return;
+    setZoom(Math.min(maxZoom, Math.max(1, next)));
+  };
+
+  const zoomIn = () => {
+    const next = zoomLevels.find((level) => level > zoom + 1e-6);
+    setZoomClamped(next ?? maxZoom);
+  };
+
+  const zoomOut = () => {
+    const previous = [...zoomLevels]
+      .reverse()
+      .find((level) => level < zoom - 1e-6);
+    setZoomClamped(previous ?? 1);
+  };
+
+  const zoomSliderValue =
+    maxZoom > 1
+      ? Math.round(
+          (Math.log(zoom) / Math.log(maxZoom)) * ZOOM_SLIDER_RESOLUTION,
+        )
+      : 0;
+
+  const handleZoomSlider = (value: number) => {
+    if (maxZoom <= 1) {
+      setZoom(1);
+      return;
+    }
+    const ratio = Math.max(
+      0,
+      Math.min(1, value / ZOOM_SLIDER_RESOLUTION),
+    );
+    setZoomClamped(Number(Math.exp(ratio * Math.log(maxZoom)).toFixed(4)));
   };
 
   const openExport = () => {
@@ -781,8 +851,8 @@ export function TimelineEditor({
             <button
               type="button"
               className="btn btn-secondary btn-small timeline-zoom-button"
-              onClick={() => setZoomClamped(zoom - ZOOM_STEP)}
-              disabled={zoom <= ZOOM_MIN}
+              onClick={zoomOut}
+              disabled={zoom <= 1 + 1e-6}
               aria-label="Zoom out timeline"
               data-testid="timeline-zoom-out"
             >
@@ -790,27 +860,44 @@ export function TimelineEditor({
             </button>
             <input
               type="range"
-              min={ZOOM_MIN}
-              max={ZOOM_MAX}
-              step={ZOOM_STEP}
-              value={zoom}
-              onChange={(event) => setZoomClamped(Number(event.target.value))}
+              min={0}
+              max={ZOOM_SLIDER_RESOLUTION}
+              step={1}
+              value={zoomSliderValue}
+              onChange={(event) =>
+                handleZoomSlider(Number(event.target.value))
+              }
               aria-label="Timeline zoom"
+              title={`Logarithmic zoom from 100% (fit full horizon ${formatTime(horizon)}) to ${Math.round(maxZoom * 100)}% (about ${formatTime(zoomBounds.maxVisibleSpan)} time units visible)`}
               data-testid="timeline-zoom-range"
             />
             <button
               type="button"
               className="btn btn-secondary btn-small timeline-zoom-button"
-              onClick={() => setZoomClamped(zoom + ZOOM_STEP)}
-              disabled={zoom >= ZOOM_MAX}
+              onClick={zoomIn}
+              disabled={zoom >= maxZoom - 1e-6}
               aria-label="Zoom in timeline"
               data-testid="timeline-zoom-in"
             >
               +
             </button>
-            <span className="timeline-zoom-label" data-testid="timeline-zoom-label">
+            <span
+              className="timeline-zoom-label"
+              title="100% fits the complete simulated horizon in the visible track; higher percentages zoom in up to about 20 visible time units"
+              data-testid="timeline-zoom-label"
+            >
               {Math.round(zoom * 100)}%
             </span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-small timeline-zoom-fit-button"
+              onClick={() => setZoom(1)}
+              disabled={zoom <= 1 + 1e-6}
+              title="Fit the complete horizon to the visible timeline width (100%)"
+              data-testid="timeline-zoom-fit"
+            >
+              Fit
+            </button>
           </div>
           <span className="simple-toolbar-separator" role="separator" aria-orientation="vertical" />
           <button

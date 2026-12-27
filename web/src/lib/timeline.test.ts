@@ -31,8 +31,11 @@ import {
   defaultTimelineHorizon,
   hyperperiodTimelineHorizon,
   MAX_TIMELINE_HORIZON,
+  MAX_TIMELINE_SCROLL_WIDTH,
   simulateTimeline,
   simulateTimelineSystem,
+  timelineZoomBounds,
+  timelineZoomLevels,
 } from './timeline';
 import { parseMastToVisual } from './mastToVisual';
 import { projectTimelineModel } from './timelineModel';
@@ -76,6 +79,33 @@ function flatSlices(
 }
 
 describe('timeline simulator', () => {
+  it('derives dynamic zoom bounds from horizon and viewport width', () => {
+    const linear = timelineZoomBounds(5000, 900);
+    expect(linear.minZoom).toBe(1);
+    expect(linear.fitPixelsPerUnit * 5000).toBeCloseTo(900, 6);
+    expect(linear.maxVisibleSpan).toBe(20);
+    expect(linear.maxPixelsPerUnit * 20).toBeCloseTo(900, 6);
+    expect(linear.maxZoom).toBeCloseTo(250, 6);
+
+    const short = timelineZoomBounds(20, 900);
+    expect(short.maxVisibleSpan).toBe(5);
+    expect(short.maxZoom).toBeCloseTo(4, 6);
+    expect(short.maxPixelsPerUnit * 5).toBeCloseTo(900, 6);
+
+    const low = timelineZoomBounds(100, 900);
+    expect(low.maxVisibleSpan).toBe(20);
+    expect(low.maxZoom).toBeCloseTo(5, 6);
+
+    const wide = timelineZoomBounds(5000, 2000);
+    expect(wide.maxPixelsPerUnit * 5000).toBeLessThanOrEqual(
+      MAX_TIMELINE_SCROLL_WIDTH + 1e-6,
+    );
+
+    expect(timelineZoomLevels(1)).toEqual([1]);
+    expect(timelineZoomLevels(5).slice(0, 3)).toEqual([1, 1.25, 1.5]);
+    expect(timelineZoomLevels(5).at(-1)).toBe(5);
+  });
+
   it('computes a hyperperiod default horizon and falls back for huge LCMs', () => {
     const defaultProjection = projectSimpleTasks(createDefaultVisualModel());
     expect(defaultTimelineHorizon(defaultProjection)).toBe(100);

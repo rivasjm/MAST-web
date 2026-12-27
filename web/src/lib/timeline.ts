@@ -270,6 +270,89 @@ export const TIMELINE_COLORS = [
 export const MAX_TIMELINE_HORIZON = 5000;
 export const MAX_TIMELINE_SLICES = 20000;
 export const MAX_TIMELINE_EVENTS = 50000;
+export const TIMELINE_MIN_VISIBLE_SPAN = 20;
+export const TIMELINE_MIN_ZOOM_RANGE_RATIO = 4;
+export const MAX_TIMELINE_SCROLL_WIDTH = 320000;
+
+export interface TimelineZoomBounds {
+  /** Pixels per time unit at 100% zoom (whole horizon fits the viewport). */
+  fitPixelsPerUnit: number;
+  /** Pixels per time unit at maximum zoom-in. */
+  maxPixelsPerUnit: number;
+  /** Always 1: 100% fits the full horizon. */
+  minZoom: number;
+  /** Multiplier relative to fit zoom at maximum zoom-in. */
+  maxZoom: number;
+  /** Time span visible across the track at maximum zoom-in. */
+  maxVisibleSpan: number;
+}
+
+/**
+ * Dynamic Timeline zoom bounds based on the simulated horizon and available
+ * track width: 100% fits the whole horizon; maximum zoom-in shows about
+ * TIMELINE_MIN_VISIBLE_SPAN time units across the viewport (but always allows
+ * at least TIMELINE_MIN_ZOOM_RANGE_RATIO for short horizons), with an absolute
+ * cap on total scroll width for browser/layout safety.
+ */
+export function timelineZoomBounds(
+  horizonInput: number,
+  viewportWidthInput: number,
+): TimelineZoomBounds {
+  const horizon =
+    Number.isFinite(horizonInput) && horizonInput > 0 ? horizonInput : 100;
+  const viewportWidth =
+    Number.isFinite(viewportWidthInput) && viewportWidthInput > 0
+      ? viewportWidthInput
+      : 900;
+  const maxVisibleSpan = Math.max(
+    Math.min(
+      TIMELINE_MIN_VISIBLE_SPAN,
+      horizon / TIMELINE_MIN_ZOOM_RANGE_RATIO,
+    ),
+    1e-6,
+  );
+  const fitPixelsPerUnit = viewportWidth / horizon;
+  const maxBySpan = viewportWidth / maxVisibleSpan;
+  const maxByWidth = MAX_TIMELINE_SCROLL_WIDTH / horizon;
+  const maxPixelsPerUnit = Math.max(
+    fitPixelsPerUnit,
+    Math.min(maxBySpan, maxByWidth),
+  );
+  return {
+    fitPixelsPerUnit,
+    maxPixelsPerUnit,
+    minZoom: 1,
+    maxZoom: maxPixelsPerUnit / fitPixelsPerUnit,
+    maxVisibleSpan,
+  };
+}
+
+/** Discrete zoom multipliers (relative to 100% = fit horizon). */
+export function timelineZoomLevels(maxZoomInput: number): number[] {
+  const maxZoom =
+    Number.isFinite(maxZoomInput) && maxZoomInput > 1 ? maxZoomInput : 1;
+  if (maxZoom <= 1) return [1];
+  const levels = [1];
+  for (const fixed of [1.25, 1.5, 1.75, 2]) {
+    if (fixed < maxZoom - 1e-9) levels.push(fixed);
+  }
+  let current = 2;
+  while (current < maxZoom - 1e-9) {
+    current *= 1.25;
+    if (current < maxZoom - 1e-9) {
+      levels.push(Number(current.toFixed(4)));
+    } else {
+      break;
+    }
+  }
+  const last = levels[levels.length - 1];
+  if (Math.abs(last - maxZoom) > 1e-9) {
+    levels.push(Number(maxZoom.toFixed(4)));
+  } else {
+    levels[levels.length - 1] = Number(maxZoom.toFixed(4));
+  }
+  return levels;
+}
 
 function toNumber(value: string): number {
   const trimmed = value.trim().replace(',', '.');
