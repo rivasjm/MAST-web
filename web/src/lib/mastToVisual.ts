@@ -584,6 +584,20 @@ export function parseMastToVisual(text: string): MastToVisualResult {
       else if (lower !== 'simple') {
         unsupported.push(`Operation "${name}": unsupported type "${typeText}"`);
       }
+      const legacyResources = scalarList(
+        field(record, 'shared_resources_list'),
+      );
+      const resourcesToLock = scalarList(
+        field(record, 'shared_resources_to_lock'),
+      );
+      const resourcesToUnlock = scalarList(
+        field(record, 'shared_resources_to_unlock'),
+      );
+      const explicitResources =
+        resourcesToLock.length > 0 || resourcesToUnlock.length > 0;
+      const sharedResources = explicitResources
+        ? Array.from(new Set([...resourcesToLock, ...resourcesToUnlock]))
+        : legacyResources;
       model.operations.push(
         createVisualOperation({
           name,
@@ -591,7 +605,9 @@ export function parseMastToVisual(text: string): MastToVisualResult {
           worstExecution: numField(record, 'worst_case_execution_time', '1.00'),
           avgExecution: numField(record, 'avg_case_execution_time', ''),
           bestExecution: numField(record, 'best_case_execution_time', ''),
-          sharedResources: scalarList(field(record, 'shared_resources_list')),
+          sharedResources,
+          sharedResourcesToLock: resourcesToLock,
+          sharedResourcesToUnlock: resourcesToUnlock,
           compositeOperations: scalarList(field(record, 'composite_operation_list')),
         }),
       );

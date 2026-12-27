@@ -144,6 +144,10 @@ export interface TimelineTaskSpec {
   schedulingDeadline: string;
   resourceIds: string[];
   resourceNames: string[];
+  lockResourceIds?: string[];
+  unlockResourceIds?: string[];
+  lockResourceNames?: string[];
+  unlockResourceNames?: string[];
   pollingPeriod?: number;
   pollingWorstOverhead?: number;
   sporadicNormalPriority?: number;
@@ -175,6 +179,10 @@ export interface TimelineTaskMeta {
   schedulingDeadline: string;
   resourceIds: string[];
   resourceNames: string[];
+  lockResourceIds?: string[];
+  unlockResourceIds?: string[];
+  lockResourceNames?: string[];
+  unlockResourceNames?: string[];
   pollingPeriod?: number;
   pollingWorstOverhead?: number;
   sporadicNormalPriority?: number;
@@ -703,6 +711,18 @@ function taskMetaFromSystem(
       schedulingDeadline: task.schedulingDeadline || task.deadline,
       resourceIds: [...task.resourceIds],
       resourceNames: [...task.resourceNames],
+      ...(task.lockResourceIds
+        ? { lockResourceIds: [...task.lockResourceIds] }
+        : {}),
+      ...(task.unlockResourceIds
+        ? { unlockResourceIds: [...task.unlockResourceIds] }
+        : {}),
+      ...(task.lockResourceNames
+        ? { lockResourceNames: [...task.lockResourceNames] }
+        : {}),
+      ...(task.unlockResourceNames
+        ? { unlockResourceNames: [...task.unlockResourceNames] }
+        : {}),
       ...(task.pollingPeriod !== undefined ? { pollingPeriod: task.pollingPeriod } : {}),
       ...(task.pollingWorstOverhead !== undefined
         ? { pollingWorstOverhead: task.pollingWorstOverhead }
@@ -771,6 +791,8 @@ interface SimJob extends TimelineJob {
   isInterrupt: boolean;
   interruptPriorityValue: number;
   serverKey: string;
+  lockResourceIds: string[];
+  unlockResourceIds: string[];
   isOverhead?: boolean;
   overheadKind?: TimelineOverheadKind;
   overheadLabel?: string;
@@ -1252,8 +1274,21 @@ export function simulateTimelineSystem(
     job.sliceStart = null;
   };
 
+  const sameResourceOwner = (
+    owner: SimJob | undefined,
+    job: SimJob,
+  ): boolean =>
+    Boolean(
+      owner &&
+        (owner === job ||
+          (owner.transactionJobId !== '' &&
+            owner.transactionJobId === job.transactionJobId)),
+    );
+
   const heldResourceIds = (state: ProcessorState, job: SimJob): string[] =>
-    job.resourceIds.filter((id) => state.lockedBy.get(id) === job);
+    [...state.lockedBy.entries()]
+      .filter(([, owner]) => sameResourceOwner(owner, job))
+      .map(([id]) => id);
 
   const basePriority = (job: SimJob): number =>
     Number.isFinite(job.priorityValue)
@@ -1333,7 +1368,7 @@ export function simulateTimelineSystem(
             continue;
           }
           if (waiter.started) continue;
-          const waitsForHolder = waiter.resourceIds.some(
+          const waitsForHolder = waiter.lockResourceIds.some(
             (id) =>
               resourceById.get(id)?.protocol === 'Priority_Inheritance' &&
               state.lockedBy.get(id) === holder,
@@ -1379,7 +1414,7 @@ export function simulateTimelineSystem(
             continue;
           }
           if (waiter.started) continue;
-          const waitsForHolder = waiter.resourceIds.some(
+          const waitsForHolder = waiter.lockResourceIds.some(
             (id) =>
               resourceById.get(id)?.protocol === 'Priority_Inheritance' &&
               state.lockedBy.get(id) === holder,
@@ -1404,7 +1439,7 @@ export function simulateTimelineSystem(
   const systemCeiling = (state: ProcessorState): number | null => {
     let max = Number.NEGATIVE_INFINITY;
     for (const [resourceId, owner] of state.lockedBy) {
-      if (!owner || owner.finish !== null) continue;
+      if (!owner) continue;
       const ceiling = state.resourceCeiling.get(resourceId);
       if (ceiling !== undefined) max = Math.max(max, ceiling);
     }
@@ -1414,7 +1449,7 @@ export function simulateTimelineSystem(
   const systemCeilingDeadline = (state: ProcessorState): number | null => {
     let min = Number.POSITIVE_INFINITY;
     for (const [resourceId, owner] of state.lockedBy) {
-      if (!owner || owner.finish !== null) continue;
+      if (!owner) continue;
       const ceiling = state.resourceRelativeDeadline.get(resourceId);
       if (ceiling !== undefined) min = Math.min(min, ceiling);
     }
@@ -1427,9 +1462,9 @@ export function simulateTimelineSystem(
     if (job.isInterrupt) return true;
     const alreadyHolds = heldResourceIds(state, job).length > 0;
     if (!job.started) {
-      for (const id of job.resourceIds) {
+      for (const id of job.lockResourceIds) {
         const owner = state.lockedBy.get(id);
-        if (owner && owner !== job) return false;
+        if (owner && !sameResourceOwner(owner, job)) return false;
       }
     }
     if (alreadyHolds) return true;
@@ -1579,6 +1614,11 @@ export function simulateTimelineSystem(
       txJob.finish = time;
       txJob.missed =
         Number.isFinite(txJob.deadline) && time > txJob.deadline + 1e-9;
+      for (const state of procStates) {
+        for (const [id, owner] of [...state.lockedBy]) {
+          if (owner.transactionJobId === txJob.id) state.lockedBy.delete(id);
+        }
+      }
     }
   }
 
@@ -1646,6 +1686,8 @@ export function simulateTimelineSystem(
       slices: [],
       resourceIds: [...task.resourceIds],
       resourceNames: [...task.resourceNames],
+      lockResourceIds: [...(task.lockResourceIds ?? task.resourceIds)],
+      unlockResourceIds: [...(task.unlockResourceIds ?? task.resourceIds)],
       transactionId: txJob.transactionId,
       transactionJobId: txJob.id,
       handlerId: handler.id,
@@ -1713,6 +1755,8 @@ export function simulateTimelineSystem(
       slices: [],
       resourceIds: [],
       resourceNames: [],
+      lockResourceIds: [],
+      unlockResourceIds: [],
       remaining: wallAmount,
       priorityValue,
       taskMeta: meta,
@@ -1865,8 +1909,9 @@ export function simulateTimelineSystem(
     if (state.preemptedNonPreemptive === job) {
       state.preemptedNonPreemptive = null;
     }
-    for (const id of [...state.lockedBy.keys()]) {
-      if (state.lockedBy.get(id) === job) state.lockedBy.delete(id);
+    for (const id of job.unlockResourceIds) {
+      const owner = state.lockedBy.get(id);
+      if (sameResourceOwner(owner, job)) state.lockedBy.delete(id);
     }
     finishCount += 1;
     const txJob = txJobById.get(job.transactionJobId);
@@ -2108,8 +2153,11 @@ export function simulateTimelineSystem(
         state.current = next;
         if (next && !next.started) {
           next.started = true;
-          for (const id of next.resourceIds) {
-            if (!state.lockedBy.has(id)) state.lockedBy.set(id, next);
+          for (const id of next.lockResourceIds) {
+            const owner = state.lockedBy.get(id);
+            if (!owner || sameResourceOwner(owner, next)) {
+              state.lockedBy.set(id, next);
+            }
           }
           next.sliceStart = now;
         } else if (next && next.sliceStart === null) {

@@ -1,5 +1,7 @@
 import {
   normalizeVisualModel,
+  operationLockResources,
+  operationUnlockResources,
   type VisualEventHandler,
   type VisualModel,
   type VisualServer,
@@ -659,6 +661,10 @@ export function projectTimelineModel(
       let wcetValue = Number.NaN;
       const operationResourceIds: string[] = [];
       const operationResourceNames: string[] = [];
+      const lockResourceIds: string[] = [];
+      const unlockResourceIds: string[] = [];
+      const lockResourceNames: string[] = [];
+      const unlockResourceNames: string[] = [];
       if (!operation) {
         reasons.push(
           `Transaction "${txLabel}" references missing operation "${operationName || '(none)'}".`,
@@ -685,19 +691,41 @@ export function projectTimelineModel(
             `Transaction "${txLabel}" WCET must be a positive number.`,
           );
         }
-        for (const resourceName of operation.sharedResources) {
-          const resource = resourceByName.get(resourceName.trim().toLowerCase());
-          if (!resource) {
-            reasons.push(
-              `Operation "${operation.name}" references missing shared resource "${resourceName}".`,
+        const resolveResourceList = (
+          resourceNames: string[],
+          targetIds: string[],
+          targetNames: string[],
+        ) => {
+          for (const resourceName of resourceNames) {
+            const resource = resourceByName.get(
+              resourceName.trim().toLowerCase(),
             );
-            continue;
+            if (!resource) {
+              reasons.push(
+                `Operation "${operation.name}" references missing shared resource "${resourceName}".`,
+              );
+              continue;
+            }
+            if (!targetIds.includes(resource.id)) {
+              targetIds.push(resource.id);
+              targetNames.push(resource.name);
+            }
+            if (!operationResourceIds.includes(resource.id)) {
+              operationResourceIds.push(resource.id);
+              operationResourceNames.push(resource.name);
+            }
           }
-          if (!operationResourceIds.includes(resource.id)) {
-            operationResourceIds.push(resource.id);
-            operationResourceNames.push(resource.name);
-          }
-        }
+        };
+        resolveResourceList(
+          operationLockResources(operation),
+          lockResourceIds,
+          lockResourceNames,
+        );
+        resolveResourceList(
+          operationUnlockResources(operation),
+          unlockResourceIds,
+          unlockResourceNames,
+        );
       }
 
       const server = model.servers.find((item) => sameName(item.name, serverName));
@@ -936,6 +964,10 @@ export function projectTimelineModel(
         schedulingDeadline: schedulingDeadlineText,
         resourceIds: operationResourceIds,
         resourceNames: operationResourceNames,
+        lockResourceIds,
+        unlockResourceIds,
+        lockResourceNames,
+        unlockResourceNames,
         ...(pollingPeriod !== undefined ? { pollingPeriod } : {}),
         ...(pollingWorstOverhead !== undefined ? { pollingWorstOverhead } : {}),
         ...(sporadicNormalPriority !== undefined

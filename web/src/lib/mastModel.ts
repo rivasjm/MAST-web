@@ -111,7 +111,12 @@ export interface VisualOperation {
   worstExecution: string;
   avgExecution: string;
   bestExecution: string;
+  /** Legacy Shared_Resources_List (locked before and unlocked after the operation). */
   sharedResources: string[];
+  /** Explicit Shared_Resources_To_Lock list; when either explicit list is non-empty it supersedes sharedResources. */
+  sharedResourcesToLock: string[];
+  /** Explicit Shared_Resources_To_Unlock list. */
+  sharedResourcesToUnlock: string[];
   compositeOperations: string[];
 }
 
@@ -338,9 +343,32 @@ export function createVisualOperation(
     avgExecution: '',
     bestExecution: '',
     sharedResources: [],
+    sharedResourcesToLock: [],
+    sharedResourcesToUnlock: [],
     compositeOperations: [],
     ...overrides,
   };
+}
+
+export function operationUsesExplicitMutexLists(operation: VisualOperation): boolean {
+  return (
+    operation.sharedResourcesToLock.length > 0 ||
+    operation.sharedResourcesToUnlock.length > 0
+  );
+}
+
+/** Effective Shared_Resources_To_Lock list (legacy list applies to both ends). */
+export function operationLockResources(operation: VisualOperation): string[] {
+  return operationUsesExplicitMutexLists(operation)
+    ? operation.sharedResourcesToLock
+    : operation.sharedResources;
+}
+
+/** Effective Shared_Resources_To_Unlock list (legacy list applies to both ends). */
+export function operationUnlockResources(operation: VisualOperation): string[] {
+  return operationUsesExplicitMutexLists(operation)
+    ? operation.sharedResourcesToUnlock
+    : operation.sharedResources;
 }
 
 export function createVisualExternalEvent(
@@ -605,7 +633,21 @@ export function normalizeVisualModel(input: unknown): VisualModel {
       schedulers: raw.schedulers,
       servers: raw.servers,
       sharedResources: raw.sharedResources,
-      operations: raw.operations,
+      operations: raw.operations.map((operation) => ({
+        ...operation,
+        sharedResources: Array.isArray(operation.sharedResources)
+          ? operation.sharedResources
+          : [],
+        sharedResourcesToLock: Array.isArray(operation.sharedResourcesToLock)
+          ? operation.sharedResourcesToLock
+          : [],
+        sharedResourcesToUnlock: Array.isArray(operation.sharedResourcesToUnlock)
+          ? operation.sharedResourcesToUnlock
+          : [],
+        compositeOperations: Array.isArray(operation.compositeOperations)
+          ? operation.compositeOperations
+          : [],
+      })),
       transactions: raw.transactions.map((transaction) => ({
         ...transaction,
         handlers: Array.isArray(transaction.handlers)
@@ -1045,13 +1087,27 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
           }
         }
       }
-      for (const resourceName of operation.sharedResources) {
-        if (!sharedNames.has(resourceName.trim().toLowerCase())) {
-          errors.push(
-            `Operation "${operation.name}": shared resource "${resourceName}" does not exist.`,
-          );
+      for (const [listLabel, resourceList] of [
+        ['shared resource', operation.sharedResources],
+        ['shared resource to lock', operation.sharedResourcesToLock],
+        ['shared resource to unlock', operation.sharedResourcesToUnlock],
+      ] as const) {
+        for (const resourceName of resourceList) {
+          if (!sharedNames.has(resourceName.trim().toLowerCase())) {
+            errors.push(
+              `Operation "${operation.name}": ${listLabel} "${resourceName}" does not exist.`,
+            );
+          }
         }
       }
+      checkUnique(
+        operation.sharedResourcesToLock,
+        `Operation "${operation.name}" shared resources to lock`,
+      );
+      checkUnique(
+        operation.sharedResourcesToUnlock,
+        `Operation "${operation.name}" shared resources to unlock`,
+      );
     } else {
       if (operation.type === 'Enclosing') {
         const worst = parseNumber(operation.worstExecution);
@@ -1769,7 +1825,20 @@ Model (
           `   Best_Case_Execution_Time => ${fmtField(operation.bestExecution, 0)}`,
         );
       }
-      if (operation.sharedResources.length > 0) {
+      if (operationUsesExplicitMutexLists(operation)) {
+        if (operation.sharedResourcesToLock.length > 0) {
+          lines[lines.length - 1] += ',';
+          lines.push(
+            `   Shared_Resources_To_Lock => (${operation.sharedResourcesToLock.join(', ')})`,
+          );
+        }
+        if (operation.sharedResourcesToUnlock.length > 0) {
+          lines[lines.length - 1] += ',';
+          lines.push(
+            `   Shared_Resources_To_Unlock => (${operation.sharedResourcesToUnlock.join(', ')})`,
+          );
+        }
+      } else if (operation.sharedResources.length > 0) {
         lines[lines.length - 1] += ',';
         lines.push(
           `   Shared_Resources_List => (${operation.sharedResources.join(', ')})`,

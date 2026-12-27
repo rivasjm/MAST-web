@@ -10,6 +10,9 @@ import {
   createVisualTransaction,
   createEmptyVisualModel,
   normalizeVisualModel,
+  operationLockResources,
+  operationUnlockResources,
+  operationUsesExplicitMutexLists,
   type VisualModel,
   type VisualServer,
 } from './mastModel';
@@ -305,7 +308,30 @@ export function projectSimpleTasks(input: VisualModel): SimpleTaskProjection {
 
     const taskResourceIds: string[] = [];
     if (operation) {
-      for (const resourceName of operation.sharedResources) {
+      const lockNames = operationLockResources(operation);
+      const unlockNames = operationUnlockResources(operation);
+      if (
+        operationUsesExplicitMutexLists(operation) &&
+        (lockNames.length !== unlockNames.length ||
+          [...lockNames]
+            .map((name) => name.trim().toLowerCase())
+            .sort()
+            .some(
+              (name, index) =>
+                name !==
+                [...unlockNames]
+                  .map((entry) => entry.trim().toLowerCase())
+                  .sort()[index],
+            ))
+      ) {
+        reasons.push(
+          `Operation "${operation.name}" must lock and unlock the same shared resources in the simple editor.`,
+        );
+      }
+      const resourceNamesForTask = operationUsesExplicitMutexLists(operation)
+        ? [...new Set([...lockNames, ...unlockNames])]
+        : operation.sharedResources;
+      for (const resourceName of resourceNamesForTask) {
         const resourceId = resourceIdByName.get(resourceName.trim().toLowerCase());
         if (!resourceId) {
           reasons.push(
@@ -609,17 +635,28 @@ export function updateSimpleTask(
         },
   );
   const nextOperations = operation
-    ? model.operations.map((op) =>
-        op.id !== operation.id
-          ? op
-          : {
-              ...op,
-              worstExecution:
-                patch.wcet !== undefined ? patch.wcet : op.worstExecution,
-              sharedResources:
-                resourceNames !== undefined ? resourceNames : op.sharedResources,
-            },
-      )
+    ? model.operations.map((op) => {
+        if (op.id !== operation.id) return op;
+        if (resourceNames !== undefined) {
+          return {
+            ...op,
+            worstExecution:
+              patch.wcet !== undefined ? patch.wcet : op.worstExecution,
+            sharedResources: resourceNames,
+            ...(operationUsesExplicitMutexLists(op)
+              ? {
+                  sharedResourcesToLock: resourceNames,
+                  sharedResourcesToUnlock: resourceNames,
+                }
+              : {}),
+          };
+        }
+        return {
+          ...op,
+          worstExecution:
+            patch.wcet !== undefined ? patch.wcet : op.worstExecution,
+        };
+      })
     : model.operations;
   const nextServers = server
     ? model.servers.map((item) =>
@@ -701,6 +738,12 @@ export function renameSimpleResource(
       sharedResources: operation.sharedResources.map((entry) =>
         entry === oldName ? name : entry,
       ),
+      sharedResourcesToLock: operation.sharedResourcesToLock.map((entry) =>
+        entry === oldName ? name : entry,
+      ),
+      sharedResourcesToUnlock: operation.sharedResourcesToUnlock.map((entry) =>
+        entry === oldName ? name : entry,
+      ),
     })),
   };
 }
@@ -715,6 +758,12 @@ export function deleteSimpleResource(input: VisualModel, resourceId: string): Vi
     operations: model.operations.map((operation) => ({
       ...operation,
       sharedResources: operation.sharedResources.filter(
+        (name) => name !== resource.name,
+      ),
+      sharedResourcesToLock: operation.sharedResourcesToLock.filter(
+        (name) => name !== resource.name,
+      ),
+      sharedResourcesToUnlock: operation.sharedResourcesToUnlock.filter(
         (name) => name !== resource.name,
       ),
     })),

@@ -377,7 +377,19 @@ export function TimelineEditor({
         ? `Max release jitter: ${formatTime(task.maxJitter)} (worst-case late release)`
         : '',
       task && task.resourceNames.length > 0
-        ? `Locks: ${task.resourceNames.join(', ')}`
+        ? (() => {
+            const lockNames = task.lockResourceNames ?? task.resourceNames;
+            const unlockNames =
+              task.unlockResourceNames ?? task.resourceNames;
+            const same =
+              lockNames.length === unlockNames.length &&
+              lockNames.every((name, index) => name === unlockNames[index]);
+            return same
+              ? `Locks: ${lockNames.join(', ')}`
+              : `Locks: ${lockNames.join(', ') || '—'} · Unlocks: ${
+                  unlockNames.join(', ') || '—'
+                }`;
+          })()
         : 'No shared resources',
       job?.missed ? 'Deadline missed' : '',
     ];

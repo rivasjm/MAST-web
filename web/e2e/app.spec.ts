@@ -1931,13 +1931,20 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await page.click('[data-testid="visual-tab-operations"]');
     await page.getByTestId('visual-node-operation-sensor_op').click();
     await expect(
-      page.getByRole('button', { name: 'Shared resources used help' }),
+      page.getByRole('button', { name: 'Shared resources to lock help' }),
     ).toBeVisible();
-    await page.getByTestId('visual-properties').getByText('data_bus').click();
+    await expect(
+      page.getByRole('button', { name: 'Shared resources to unlock help' }),
+    ).toBeVisible();
+    await page.getByTestId('prop-operation-lock-data_bus').check();
+    await page.getByTestId('prop-operation-unlock-data_bus').check();
     await openPage(page, 'text');
     const afterSharedText = await editorText(page);
     expect(afterSharedText).toContain('Type => Immediate_Ceiling_Resource');
-    expect(afterSharedText).toContain('Shared_Resources_List => (data_bus)');
+    expect(afterSharedText).toContain('Shared_Resources_To_Lock => (data_bus)');
+    expect(afterSharedText).toContain(
+      'Shared_Resources_To_Unlock => (data_bus)',
+    );
     await openPage(page, 'visual');
     await page.click('[data-testid="add-simple-operation-button"]');
     await expect(page.getByTestId('prop-operation-name')).toHaveValue('operation_1');

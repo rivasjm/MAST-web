@@ -620,6 +620,119 @@ describe('general timeline model and simulator', () => {
     expect(result.jobs[1]).toMatchObject({ taskName: 'high', release: 1 });
   });
 
+  it('keeps a Simple operation lock held across handlers until a later unlock operation', () => {
+    const base = buildGeneralModel({
+      processors: [{ name: 'cpu', policy: 'fixed_priority' }],
+      resources: [{ name: 'bus', type: 'Immediate_Ceiling_Resource' }],
+      tasks: [],
+    });
+    const scheduler = base.schedulers[0];
+    const external = createVisualExternalEvent('e', {
+      type: 'Periodic',
+      period: '20',
+      phase: '0',
+      maxJitter: '0',
+    });
+    const internal = createVisualInternalEvent('i1', {
+      timingType: '',
+      deadline: '',
+    });
+    const output = createVisualInternalEvent('o', {
+      timingType: 'Hard_Global_Deadline',
+      deadline: '20',
+      referencedEvent: 'e',
+    });
+    const lockOp = createVisualOperation({
+      name: 'lock_op',
+      worstExecution: '3',
+      sharedResources: [],
+      sharedResourcesToLock: ['bus'],
+      sharedResourcesToUnlock: [],
+    });
+    const unlockOp = createVisualOperation({
+      name: 'unlock_op',
+      worstExecution: '3',
+      sharedResources: [],
+      sharedResourcesToLock: [],
+      sharedResourcesToUnlock: ['bus'],
+    });
+    const highOp = createVisualOperation({
+      name: 'high_op',
+      worstExecution: '1',
+      sharedResources: ['bus'],
+    });
+    const lowServer = createVisualServer(scheduler.name, {
+      name: 'low_server',
+      priority: '1',
+      deadline: '20',
+    });
+    const highServer = createVisualServer(scheduler.name, {
+      name: 'high_server',
+      priority: '2',
+      deadline: '20',
+    });
+    const highExternal = createVisualExternalEvent('eh', {
+      type: 'Periodic',
+      period: '20',
+      phase: '4',
+      maxJitter: '0',
+    });
+    const highInternal = createVisualInternalEvent('oh', {
+      timingType: 'Hard_Global_Deadline',
+      deadline: '20',
+      referencedEvent: 'eh',
+    });
+    const model: VisualModel = {
+      ...base,
+      servers: [lowServer, highServer],
+      operations: [lockOp, unlockOp, highOp],
+      transactions: [
+        createVisualTransaction('low', {
+          externalEvents: [external],
+          internalEvents: [internal, output],
+          handlers: [
+            createVisualEventHandler({
+              type: 'Activity',
+              inputEvent: 'e',
+              outputEvent: 'i1',
+              operation: 'lock_op',
+              server: 'low_server',
+            }),
+            createVisualEventHandler({
+              type: 'Activity',
+              inputEvent: 'i1',
+              outputEvent: 'o',
+              operation: 'unlock_op',
+              server: 'low_server',
+            }),
+          ],
+        }),
+        createVisualTransaction('high', {
+          externalEvents: [highExternal],
+          internalEvents: [highInternal],
+          handlers: [
+            createVisualEventHandler({
+              type: 'Activity',
+              inputEvent: 'eh',
+              outputEvent: 'oh',
+              operation: 'high_op',
+              server: 'high_server',
+            }),
+          ],
+        }),
+      ],
+    };
+    const projection = projectTimelineModel(model);
+    expect(projection.eligible).toBe(true);
+    expect(projection.reasons).toEqual([]);
+    const result = simulateTimelineSystem(projection, 10);
+    expect(flatSlices(result)).toEqual([
+      ['low.lock_op', 0, 3],
+      ['low.unlock_op', 3, 6],
+      ['high', 6, 7],
+    ]);
+  });
+
   it('implements priority inheritance blocking without medium-priority preemption', () => {
     const model = buildGeneralModel({
       processors: [{ name: 'cpu', policy: 'fixed_priority' }],
@@ -991,6 +1104,71 @@ describe('general timeline model and simulator', () => {
       ['isr_low', 4, 5],
       ['low_np', 5, 10],
       ['high_app', 10, 11],
+    ]);
+  });
+
+  it('simulates explicit Shared_Resources_To_Lock/Unlock critical sections', () => {
+    const base = buildGeneralModel({
+      processors: [{ name: 'cpu', policy: 'fixed_priority' }],
+      resources: [{ name: 'bus', type: 'Immediate_Ceiling_Resource' }],
+      tasks: [
+        {
+          name: 'high',
+          processor: 'cpu',
+          wcet: '1',
+          period: '4',
+          deadline: '4',
+          priority: '2',
+          resources: ['bus'],
+        },
+        {
+          name: 'low',
+          processor: 'cpu',
+          wcet: '5',
+          period: '6',
+          deadline: '6',
+          priority: '1',
+          resources: ['bus'],
+        },
+      ],
+    });
+    const explicitModel: VisualModel = {
+      ...base,
+      operations: base.operations.map((operation) => ({
+        ...operation,
+        sharedResources: [],
+        sharedResourcesToLock: operation.name === 'high_op' ? ['bus'] : [],
+        sharedResourcesToUnlock: operation.name === 'high_op' ? ['bus'] : [],
+      })),
+    };
+    // low also locks/unlocks the bus explicitly.
+    explicitModel.operations = explicitModel.operations.map((operation) =>
+      operation.name === 'low_op'
+        ? {
+            ...operation,
+            sharedResourcesToLock: ['bus'],
+            sharedResourcesToUnlock: ['bus'],
+          }
+        : operation,
+    );
+    const projection = projectTimelineModel(explicitModel);
+    expect(projection.eligible).toBe(true);
+    expect(projection.reasons).toEqual([]);
+    expect(projection.tasks[0]).toMatchObject({
+      resourceIds: expect.any(Array),
+      lockResourceIds: expect.any(Array),
+      unlockResourceIds: expect.any(Array),
+      lockResourceNames: ['bus'],
+      unlockResourceNames: ['bus'],
+    });
+    expect(projection.tasks[0].lockResourceIds).toHaveLength(1);
+    expect(projection.tasks[0].resourceNames).toEqual(['bus']);
+    const result = simulateTimelineSystem(projection, 8);
+    expect(flatSlices(result)).toEqual([
+      ['high', 0, 1],
+      ['low', 1, 6],
+      ['high', 6, 7],
+      ['low', 7, 8],
     ]);
   });
 

@@ -14,6 +14,8 @@ import {
   createVisualSharedResource,
   createVisualTransaction,
   findServerDeadline,
+  operationLockResources,
+  operationUnlockResources,
   type DeliveryPolicy,
   type ExternalEventType,
   type RequestPolicy,
@@ -197,6 +199,8 @@ const VISUAL_FIELD_HELP: Record<string, string> = {
   'Avg execution time': 'Average-case execution time (Avg_Case_Execution_Time), optional; not used by worst-case schedulability tests.',
   'Best execution time': 'Best-case execution time (Best_Case_Execution_Time), optional lower bound used for jitter/offset analysis.',
   'Shared resources used': 'Shared resources locked during this Simple operation; MAST checks blocking and priority ceilings under the selected resource protocol.',
+  'Shared resources to lock': 'Resources acquired before executing this Simple operation (Shared_Resources_To_Lock). Leaves acquired resources held until a matching unlock list releases them; MAST verifies each transaction path balances every lock.',
+  'Shared resources to unlock': 'Resources released after executing this Simple operation (Shared_Resources_To_Unlock). Every resource must have been locked earlier on the same transaction path.',
   'Member operations': 'Operations contained in this Composite or Enclosing operation; both render their members as boxes inside their canvas container.',
   'SRP synchronization parameters': 'Adds Synchronization_Parameters => (Type => SRP_Parameters) to the server, enabling Stack Resource Policy synchronization/ceiling parameters.',
   'Transaction name': 'Identifier of this Regular transaction; results and analysis refer to transactions by this name.',
@@ -1434,6 +1438,12 @@ export function VisualEditor({
                 sharedResources: operation.sharedResources.filter(
                   (name) => name !== resource.name,
                 ),
+                sharedResourcesToLock: operation.sharedResourcesToLock.filter(
+                  (name) => name !== resource.name,
+                ),
+                sharedResourcesToUnlock: operation.sharedResourcesToUnlock.filter(
+                  (name) => name !== resource.name,
+                ),
               }))
             : current.operations,
         };
@@ -1610,6 +1620,12 @@ export function VisualEditor({
               ...operation,
               sharedResources: operation.sharedResources.map((name) =>
                 name === oldName ? newName : name,
+              ),
+              sharedResourcesToLock: operation.sharedResourcesToLock.map((name) =>
+                name === oldName ? newName : name,
+              ),
+              sharedResourcesToUnlock: operation.sharedResourcesToUnlock.map(
+                (name) => (name === oldName ? newName : name),
               ),
             }))
           : state.operations,
@@ -2282,8 +2298,14 @@ export function VisualEditor({
         operation.type === 'Simple'
           ? [
               `C=${operation.worstExecution}`,
-              ...(operation.sharedResources.length > 0
-                ? [`locks ${operation.sharedResources.length}`]
+              ...(operation.sharedResources.length > 0 ||
+              operation.sharedResourcesToLock.length > 0 ||
+              operation.sharedResourcesToUnlock.length > 0
+                ? [
+                    `locks ${operationLockResources(operation).length}/unlocks ${
+                      operationUnlockResources(operation).length
+                    }`,
+                  ]
                 : []),
             ]
           : [`${operation.compositeOperations.length} members`],
@@ -4011,43 +4033,96 @@ export function VisualEditor({
             </div>
           )}
           {opType === 'Simple' && (
-            <div className="visual-checkbox-group">
-              <span className="visual-group-label field-label">
-                <span>Shared resources used</span>
-                <HelpTip
-                  text={visualFieldHelp('Shared resources used')!}
-                  label="Shared resources used"
-                />
-              </span>
-              {model.sharedResources.length === 0 ? (
-                <p className="field-hint">No shared resources defined yet.</p>
-              ) : (
-                model.sharedResources.map((resource) => (
-                  <label className="option-row" key={resource.id}>
-                    <input
-                      type="checkbox"
-                      checked={selectedOperation.sharedResources.includes(
-                        resource.name,
-                      )}
-                      onChange={(event) => {
-                        const next = event.target.checked
-                          ? [...selectedOperation.sharedResources, resource.name]
-                          : selectedOperation.sharedResources.filter(
-                              (name) => name !== resource.name,
-                            );
-                        updateOperation(selectedOperation.id, {
-                          sharedResources: next,
-                        });
-                      }}
-                    />
-                    <span>
-                      <strong>{resource.name}</strong>
-                      <small>{resource.type}</small>
-                    </span>
-                  </label>
-                ))
-              )}
-            </div>
+            <>
+              <div className="visual-checkbox-group">
+                <span className="visual-group-label field-label">
+                  <span>Shared resources to lock</span>
+                  <HelpTip
+                    text={visualFieldHelp('Shared resources to lock')!}
+                    label="Shared resources to lock"
+                  />
+                </span>
+                {model.sharedResources.length === 0 ? (
+                  <p className="field-hint">No shared resources defined yet.</p>
+                ) : (
+                  model.sharedResources.map((resource) => {
+                    const lockList =
+                      operationLockResources(selectedOperation);
+                    const unlockList =
+                      operationUnlockResources(selectedOperation);
+                    return (
+                      <label className="option-row" key={resource.id}>
+                        <input
+                          type="checkbox"
+                          checked={lockList.includes(resource.name)}
+                          data-testid={`prop-operation-lock-${resource.name}`}
+                          onChange={(event) => {
+                            const nextLock = event.target.checked
+                              ? [...lockList, resource.name]
+                              : lockList.filter(
+                                  (name) => name !== resource.name,
+                                );
+                            updateOperation(selectedOperation.id, {
+                              sharedResourcesToLock: nextLock,
+                              sharedResourcesToUnlock: unlockList,
+                              sharedResources: [],
+                            });
+                          }}
+                        />
+                        <span>
+                          <strong>{resource.name}</strong>
+                          <small>{resource.type}</small>
+                        </span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+              <div className="visual-checkbox-group">
+                <span className="visual-group-label field-label">
+                  <span>Shared resources to unlock</span>
+                  <HelpTip
+                    text={visualFieldHelp('Shared resources to unlock')!}
+                    label="Shared resources to unlock"
+                  />
+                </span>
+                {model.sharedResources.length === 0 ? (
+                  <p className="field-hint">No shared resources defined yet.</p>
+                ) : (
+                  model.sharedResources.map((resource) => {
+                    const lockList =
+                      operationLockResources(selectedOperation);
+                    const unlockList =
+                      operationUnlockResources(selectedOperation);
+                    return (
+                      <label className="option-row" key={resource.id}>
+                        <input
+                          type="checkbox"
+                          checked={unlockList.includes(resource.name)}
+                          data-testid={`prop-operation-unlock-${resource.name}`}
+                          onChange={(event) => {
+                            const nextUnlock = event.target.checked
+                              ? [...unlockList, resource.name]
+                              : unlockList.filter(
+                                  (name) => name !== resource.name,
+                                );
+                            updateOperation(selectedOperation.id, {
+                              sharedResourcesToLock: lockList,
+                              sharedResourcesToUnlock: nextUnlock,
+                              sharedResources: [],
+                            });
+                          }}
+                        />
+                        <span>
+                          <strong>{resource.name}</strong>
+                          <small>{resource.type}</small>
+                        </span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </>
           )}
           {showsMembers && (
             <div className="visual-checkbox-group">

@@ -161,6 +161,76 @@ describe('graphical visual editor: MAST model generation', () => {
     expect(generated.text).toContain('Min_Interarrival => 25.00');
   });
 
+  it('generates and parses Shared_Resources_To_Lock/Unlock while preserving legacy Shared_Resources_List', () => {
+    const model = createDefaultVisualModel();
+    model.sharedResources = [
+      createVisualSharedResource({ name: 'bus', type: 'Immediate_Ceiling_Resource' }),
+    ];
+    model.operations = model.operations.map((operation) =>
+      operation.name === 'sensor_op'
+        ? {
+            ...operation,
+            sharedResources: [],
+            sharedResourcesToLock: ['bus'],
+            sharedResourcesToUnlock: ['bus'],
+          }
+        : operation,
+    );
+    const generated = generateMastModel(model, 'explicit_mutex', '2026-12-25');
+    expect(generated.validation.valid).toBe(true);
+    expect(generated.text).toContain('Shared_Resources_To_Lock => (bus)');
+    expect(generated.text).toContain('Shared_Resources_To_Unlock => (bus)');
+    expect(generated.text).not.toContain('Shared_Resources_List');
+
+    const parsed = parseMastToVisual(generated.text);
+    expect(parsed.parsed).toBe(true);
+    expect(parsed.unsupported).toEqual([]);
+    const sensorOp = parsed.model.operations.find(
+      (operation) => operation.name === 'sensor_op',
+    );
+    expect(sensorOp).toMatchObject({
+      sharedResourcesToLock: ['bus'],
+      sharedResourcesToUnlock: ['bus'],
+      sharedResources: ['bus'],
+    });
+    expect(validateVisualModel(parsed.model).errors).toEqual([]);
+    const regenerated = generateMastModel(parsed.model, 'explicit_mutex2', '2026-12-25');
+    expect(regenerated.text).toContain('Shared_Resources_To_Lock => (bus)');
+    expect(regenerated.text).toContain('Shared_Resources_To_Unlock => (bus)');
+
+    const lockOnly = {
+      ...model,
+      operations: model.operations.map((operation) =>
+        operation.name === 'sensor_op'
+          ? {
+              ...operation,
+              sharedResourcesToLock: ['bus'],
+              sharedResourcesToUnlock: ['missing'],
+            }
+          : operation,
+      ),
+    };
+    const invalid = validateVisualModel(lockOnly);
+    expect(invalid.valid).toBe(false);
+    expect(invalid.errors.join('\n')).toMatch(
+      /shared resource to unlock "missing" does not exist/,
+    );
+
+    // Legacy data without explicit lists normalizes to empty explicit lists
+    // and keeps the legacy whole-operation resource semantics.
+    const legacyModel = createDefaultVisualModel();
+    const normalized = normalizeVisualModel({
+      ...legacyModel,
+      operations: legacyModel.operations.map((operation) => ({
+        ...operation,
+        sharedResourcesToLock: undefined,
+        sharedResourcesToUnlock: undefined,
+      })),
+    });
+    expect(normalized.operations[0].sharedResourcesToLock).toEqual([]);
+    expect(normalized.operations[0].sharedResourcesToUnlock).toEqual([]);
+  });
+
   it('detects invalid names, duplicates, missing references and out-of-range numbers', () => {
     const model: VisualModel = {
       processors: [createVisualProcessor({ name: '1cpu', speedFactor: '-1', maxInterruptPriority: '1', minInterruptPriority: '10' })],
