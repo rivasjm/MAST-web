@@ -3584,11 +3584,49 @@ export function VisualEditor({
               />
             </Field>
           </div>
-          {selectedProcessor.systemTimer && (
-            <div className="visual-subsection">
-              <div className="visual-subsection-head">
-                <h4>System timer</h4>
-              </div>
+          <div
+            className="visual-subsection"
+            data-testid="prop-system-timer-section"
+          >
+            <div className="visual-subsection-head">
+              <h4>System timer</h4>
+              {selectedProcessor.systemTimer ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  onClick={() =>
+                    updateProcessor(selectedProcessor.id, {
+                      systemTimer: undefined,
+                    })
+                  }
+                  title="Remove system timer"
+                  aria-label="Remove system timer"
+                  data-testid="prop-system-timer-remove"
+                >
+                  Remove
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  onClick={() =>
+                    updateProcessor(selectedProcessor.id, {
+                      systemTimer: {
+                        type: 'Ticker',
+                        worstOverhead: '0.00',
+                        period: '10.00',
+                      },
+                    })
+                  }
+                  title="Add a Ticker system timer to this processor"
+                  data-testid="prop-system-timer-add"
+                >
+                  <Icon name="plus" size={13} />
+                  Add system timer
+                </button>
+              )}
+            </div>
+            {selectedProcessor.systemTimer ? (
               <div className="visual-field-grid visual-field-grid-3">
                 <Field label="System timer type">
                   <select
@@ -3648,8 +3686,13 @@ export function VisualEditor({
                   />
                 </Field>
               </div>
-            </div>
-          )}
+            ) : (
+              <p className="field-hint">
+                No system timer configured. Add one to model periodic timer
+                interrupts on this processor.
+              </p>
+            )}
+          </div>
         </>
       );
     } else if (selectedNetwork) {
@@ -4045,6 +4088,7 @@ export function VisualEditor({
                   onClick={addDriver}
                   data-testid="prop-network-add-driver"
                 >
+                  <Icon name="plus" size={13} />
                   Add driver
                 </button>
               </div>
