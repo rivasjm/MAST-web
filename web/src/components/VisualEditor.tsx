@@ -157,7 +157,7 @@ function positionOf(
 
 const VISUAL_FIELD_HELP: Record<string, string> = {
   'Name': 'Identifier used by other MAST objects to reference this resource. Must be a unique MAST identifier (letter/underscore start, no spaces).',
-  'Type': 'Processing resource class: Regular_Processor (standard processor), Fixed_Priority_Processor (legacy fixed-priority processor) or Fixed_Priority_Network (packet-based fixed-priority network resource).',
+  'Type': 'Processing resource class: Regular_Processor (standard processor), Fixed_Priority_Processor (legacy fixed-priority processor), Fixed_Priority_Network (packet-based fixed-priority network resource) or Packet_Based_Network (general packet network resource).',
   'Speed factor': 'Relative processor speed (Speed_Factor). Execution demands on this processor are divided by this factor; 1.00 is the reference processor.',
   'System timer type': 'Class of the processor System_Timer (Type); Ticker generates periodic timer interrupt activations.',
   'System timer worst overhead': 'Worst-case overhead of one system-timer activation (System_Timer Worst_Overhead). For a Ticker, the Timeline simulator charges this worst-case overhead (divided by processor speed factor) at every Period activation.',
@@ -167,18 +167,18 @@ const VISUAL_FIELD_HELP: Record<string, string> = {
   'Packet best overhead': 'Best-case per-packet network transmission overhead (Packet_Best_Overhead), in model time units.',
   'Max packet transmission time': 'Maximum time to transmit one packet on this network (Max_Packet_Transmission_Time), in model time units.',
   'Min packet transmission time': 'Minimum time to transmit one packet on this network (Min_Packet_Transmission_Time), in model time units.',
-  'Network type': 'Network resource class: Fixed_Priority_Network (legacy fixed-priority packet network with resource overheads) or Packet_Based_Network (general packet network with throughput, packet sizes and drivers).',
-  'Transmission': 'Network duplex mode: HALF_DUPLEX or FULL_DUPLEX.',
+  'Network type': 'Network resource class: Fixed_Priority_Network (fixed-priority packet network with Packet_Worst/Avg/Best_Overhead and Max/Min_Packet_Transmission_Time) or Packet_Based_Network (packet network with Throughput and Max/Min_Packet_Size). Both support Transmission, Max_Blocking, Speed_Factor and List_of_Drivers with Packet/Character/RTEP drivers.',
+  'Transmission': 'Network duplex mode: HALF_DUPLEX or FULL_DUPLEX; emitted for both Fixed_Priority_Network and Packet_Based_Network.',
   'Throughput': 'Network throughput in bits per time unit (Throughput); message transmission time is Max_Message_Size / Throughput.',
-  'Max blocking': 'Maximum blocking time of the network (Max_Blocking), retained as network metadata.',
+  'Max blocking': 'Maximum blocking time of the network (Max_Blocking), retained as network metadata; emitted for both network resource types.',
   'Max packet size': 'Maximum packet payload size in bits (Max_Packet_Size).',
   'Min packet size': 'Minimum packet payload size in bits (Min_Packet_Size).',
-  'Network speed factor': 'Relative speed factor of the network resource (Speed_Factor); network execution times are divided by this factor.',
-  'Network scheduler name': 'Name of the Primary_Scheduler with FP_Packet_Based policy hosted by this Packet_Based_Network (Host => network).',
+  'Network speed factor': 'Relative speed factor of the network resource (Speed_Factor); network execution times are divided by this factor. Emitted for both Fixed_Priority_Network and Packet_Based_Network.',
+  'Network scheduler name': 'Name of the Primary_Scheduler with FP_Packet_Based policy hosted by this Packet_Based_Network (Host => network). Fixed_Priority_Network uses implicit fixed-priority network scheduling and does not emit a Scheduler block.',
   'Packet overhead max size': 'Worst-case packet overhead in bits (Packet_Overhead_Max_Size); Timeline converts it to time by dividing by Throughput.',
   'Packet overhead avg size': 'Average-case packet overhead in bits (Packet_Overhead_Avg_Size).',
   'Packet overhead min size': 'Best-case packet overhead in bits (Packet_Overhead_Min_Size).',
-  'Network driver type': 'Driver class: Packet_Driver, Character_Packet_Driver or RTEP_Packet_Driver.',
+  'Network driver type': 'Driver class: Packet_Driver, Character_Packet_Driver or RTEP_Packet_Driver. List_of_Drivers is supported on both Fixed_Priority_Network and Packet_Based_Network.',
   'Message partitioning': 'Whether the driver supports message partitioning (Message_Partitioning => YES/NO).',
   'RTA overhead model': 'Driver response-time overhead model: COUPLED or DECOUPLED (RTA_Overhead_Model).',
   'Driver packet server': 'Scheduling server that runs this driver\'s packet send/receive operations (Packet_Server); Timeline charges those operations on its processor.',
@@ -2142,6 +2142,7 @@ export function VisualEditor({
             `Priority ${network.minPriority}..${network.maxPriority}`,
             `Packet overhead ${network.packetBestOverhead}/${network.packetAvgOverhead}/${network.packetWorstOverhead}`,
             `Transmission ${network.minPacketTransmissionTime}..${network.maxPacketTransmissionTime}`,
+            `${network.drivers?.length ?? 0} driver${(network.drivers?.length ?? 0) === 1 ? '' : 's'}`,
           ],
       icon: 'diagram',
       accent: 'amber',
@@ -3622,6 +3623,11 @@ export function VisualEditor({
       );
     } else if (selectedNetwork) {
       const isPacketNetwork = selectedNetwork.type === 'Packet_Based_Network';
+      const networkErrors = validation.errors.filter(
+        (error) =>
+          error.startsWith(`Network "${selectedNetwork.name}"`) ||
+          error.startsWith('Network resource:'),
+      );
       const updateDriver = (
         index: number,
         patch: Partial<VisualNetwork['drivers'][number]>,
@@ -3684,6 +3690,15 @@ export function VisualEditor({
               <option value="Packet_Based_Network">Packet_Based_Network</option>
             </select>
           </Field>
+          {networkErrors.length > 0 && (
+            <p
+              className="field-hint field-error"
+              role="alert"
+              data-testid="prop-network-errors"
+            >
+              {networkErrors.join(' ')}
+            </p>
+          )}
           <div className="visual-field-grid">
             <Field label="Max priority">
               <input
@@ -3864,50 +3879,99 @@ export function VisualEditor({
               </Field>
             </>
           ) : (
-            <div className="visual-field-grid visual-field-grid-3">
-              <Field label="Packet worst overhead">
-                <input
-                  type="number"
-                  step="any"
-                  min="0"
-                  value={selectedNetwork.packetWorstOverhead}
-                  onChange={(event) =>
-                    updateNetwork(selectedNetwork.id, {
-                      packetWorstOverhead: event.target.value,
-                    })
-                  }
-                  data-testid="prop-network-packet-worst-overhead"
-                />
-              </Field>
-              <Field label="Packet avg overhead">
-                <input
-                  type="number"
-                  step="any"
-                  min="0"
-                  value={selectedNetwork.packetAvgOverhead}
-                  onChange={(event) =>
-                    updateNetwork(selectedNetwork.id, {
-                      packetAvgOverhead: event.target.value,
-                    })
-                  }
-                  data-testid="prop-network-packet-avg-overhead"
-                />
-              </Field>
-              <Field label="Packet best overhead">
-                <input
-                  type="number"
-                  step="any"
-                  min="0"
-                  value={selectedNetwork.packetBestOverhead}
-                  onChange={(event) =>
-                    updateNetwork(selectedNetwork.id, {
-                      packetBestOverhead: event.target.value,
-                    })
-                  }
-                  data-testid="prop-network-packet-best-overhead"
-                />
-              </Field>
-            </div>
+            <>
+              <div className="visual-field-grid visual-field-grid-3">
+                <Field label="Packet worst overhead">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={selectedNetwork.packetWorstOverhead}
+                    onChange={(event) =>
+                      updateNetwork(selectedNetwork.id, {
+                        packetWorstOverhead: event.target.value,
+                      })
+                    }
+                    data-testid="prop-network-packet-worst-overhead"
+                  />
+                </Field>
+                <Field label="Packet avg overhead">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={selectedNetwork.packetAvgOverhead}
+                    onChange={(event) =>
+                      updateNetwork(selectedNetwork.id, {
+                        packetAvgOverhead: event.target.value,
+                      })
+                    }
+                    data-testid="prop-network-packet-avg-overhead"
+                  />
+                </Field>
+                <Field label="Packet best overhead">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={selectedNetwork.packetBestOverhead}
+                    onChange={(event) =>
+                      updateNetwork(selectedNetwork.id, {
+                        packetBestOverhead: event.target.value,
+                      })
+                    }
+                    data-testid="prop-network-packet-best-overhead"
+                  />
+                </Field>
+              </div>
+              <div className="visual-field-grid visual-field-grid-3">
+                <Field label="Transmission">
+                  <select
+                    value={selectedNetwork.transmission || 'HALF_DUPLEX'}
+                    onChange={(event) =>
+                      updateNetwork(selectedNetwork.id, {
+                        transmission:
+                          event.target.value === 'FULL_DUPLEX'
+                            ? 'FULL_DUPLEX'
+                            : 'HALF_DUPLEX',
+                      })
+                    }
+                    data-testid="prop-network-transmission"
+                  >
+                    <option value="HALF_DUPLEX">HALF_DUPLEX</option>
+                    <option value="FULL_DUPLEX">FULL_DUPLEX</option>
+                  </select>
+                </Field>
+                <Field label="Max blocking">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={selectedNetwork.maxBlocking}
+                    onChange={(event) =>
+                      updateNetwork(selectedNetwork.id, {
+                        maxBlocking: event.target.value,
+                      })
+                    }
+                    data-testid="prop-network-max-blocking"
+                  />
+                </Field>
+                <Field label="Network speed factor">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={selectedNetwork.speedFactor}
+                    onChange={(event) =>
+                      updateNetwork(selectedNetwork.id, {
+                        speedFactor: event.target.value,
+                      })
+                    }
+                    data-testid="prop-network-speed-factor"
+                  />
+                </Field>
+              </div>
+            </>
           )}
           <div className="visual-field-grid">
             <Field label="Max packet transmission time">
@@ -3941,8 +4005,7 @@ export function VisualEditor({
               />
             </Field>
           </div>
-          {isPacketNetwork && (
-            <div className="visual-subsection" data-testid="network-drivers-section">
+          <div className="visual-subsection" data-testid="network-drivers-section">
               <div className="visual-subsection-head">
                 <h4>Drivers</h4>
                 <button
@@ -3954,6 +4017,10 @@ export function VisualEditor({
                   Add driver
                 </button>
               </div>
+              <p className="field-hint">
+                List_of_Drivers is supported for both Fixed_Priority_Network and
+                Packet_Based_Network.
+              </p>
               {(selectedNetwork.drivers ?? []).length === 0 ? (
                 <p className="field-hint">No drivers configured.</p>
               ) : (
@@ -4250,7 +4317,6 @@ export function VisualEditor({
                 ))
               )}
             </div>
-          )}
         </>
       );
     } else if (selectedScheduler) {
