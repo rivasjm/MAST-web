@@ -8,7 +8,12 @@ export type TimelineServerPolicy =
   | 'polling'
   | 'sporadic_server'
   | 'interrupt_fp';
-export type TimelineEventKind = 'periodic' | 'sporadic' | 'bursty' | 'unbounded';
+export type TimelineEventKind =
+  | 'periodic'
+  | 'sporadic'
+  | 'bursty'
+  | 'unbounded'
+  | 'singular';
 export type TimelineHandlerType =
   | 'Activity'
   | 'System_Timed_Activity'
@@ -2604,7 +2609,9 @@ export function simulateTimelineSystem(
 
   for (const transaction of transactions) {
     const first =
-      transaction.eventKind === 'periodic' && transaction.phase > 0
+      (transaction.eventKind === 'periodic' ||
+        transaction.eventKind === 'singular') &&
+      transaction.phase > 0
         ? transaction.phase
         : 0;
     scheduleExternal(transaction.index, first);

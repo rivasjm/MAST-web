@@ -71,9 +71,10 @@ function mapServerPolicy(
  * Supports one primary scheduler per processor plus Fixed_Priority_Network
  * resources (projected as schedulable resource lanes with non-preemptive
  * fixed-priority servers), multiple processors, Periodic/Sporadic/Bursty/
- * Unbounded events (including deterministic worst-case Max_Jitter and burst
- * clustering conventions), transaction handler graphs,
- * Simple or atomic Enclosing operations with Shared_Resources_To_Lock/Unlock
+ * Unbounded/Singular events (including deterministic worst-case Max_Jitter,
+ * burst clustering and single Singular activation at Phase conventions),
+ * transaction handler graphs, Simple or atomic Enclosing operations with
+ * Shared_Resources_To_Lock/Unlock
  * (or legacy shared resources), Fixed Priority / Non-preemptible FP / EDF /
  * Polling / Sporadic Server / Interrupt FP servers, phases, processor speed
  * factors, System_Timer Ticker overhead metadata, scheduler context-switch and
@@ -836,6 +837,20 @@ export function projectTimelineModel(
         // Unbounded events have no finite minimum interarrival; the simulator
         // uses a documented representative stream at Avg_Interarrival (one
         // activation at t=0 and every Avg_Interarrival thereafter).
+      } else if (external.type === 'Singular') {
+        eventKind = 'singular';
+        periodText = '';
+        const phaseText = external.phase.trim();
+        phase = phaseText === '' ? 0 : numeric(phaseText);
+        if (!Number.isFinite(phase) || phase < 0) {
+          reasons.push(
+            `Transaction "${txLabel}" Singular Phase must be a non-negative number.`,
+          );
+          phase = 0;
+        }
+        maxJitter = 0;
+        // Singular events produce exactly one activation, at Phase; the
+        // deadline is anchored to that activation.
       } else {
         reasons.push(
           `Transaction "${txLabel}" external event type "${external.type}" is not simulated yet.`,
@@ -875,10 +890,18 @@ export function projectTimelineModel(
         eventNames.get(internal.name.trim().toLowerCase()) ??
         internal.name.trim();
       if (internal.timingType === '') continue;
+      if (internal.timingType === 'Composite') {
+        const kinds = internal.compositeRequirements.map((item) => item.type);
+        reasons.push(
+          `Transaction "${txLabel}" internal event "${canonical}" uses a Composite timing requirement (${kinds.length > 0 ? kinds.join(', ') : 'empty'}), which the Timeline simulator does not simulate.`,
+        );
+        continue;
+      }
       if (!validTimingTypes.has(internal.timingType)) {
         reasons.push(
-          `Transaction "${txLabel}" internal event "${canonical}" has unsupported timing requirement "${internal.timingType}".`,
+          `Transaction "${txLabel}" internal event "${canonical}" uses timing requirement "${internal.timingType}", which the Timeline simulator does not simulate (only Hard/Soft Global/Local deadline requirements are supported).`,
         );
+        continue;
       }
       const value = numeric(internal.deadline);
       if (!(value > 0)) {

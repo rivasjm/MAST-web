@@ -13,6 +13,7 @@ import {
   createVisualScheduler,
   createVisualServer,
   createVisualSharedResource,
+  createVisualSimpleTimingRequirement,
   createVisualTransaction,
   type ExternalEventType,
   type ServerPolicy,
@@ -1754,6 +1755,125 @@ describe('general timeline model and simulator', () => {
     const sharedProjection = projectTimelineModel(sharedAcrossProcessors);
     expect(sharedProjection.reasons).toEqual([]);
     expect(sharedProjection.eligible).toBe(true);
+  });
+
+  it('simulates Singular events once at Phase and rejects extra timing requirements explicitly', () => {
+    const singular = buildGeneralModel({
+      processors: [{ name: 'cpu' }],
+      tasks: [
+        {
+          name: 'one_shot',
+          processor: 'cpu',
+          wcet: '2',
+          deadline: '4',
+          eventType: 'Singular',
+          phase: '5',
+        },
+      ],
+    });
+    const projection = projectTimelineModel(singular);
+    expect(projection.reasons).toEqual([]);
+    expect(projection.eligible).toBe(true);
+    expect(projection.transactions?.[0]).toMatchObject({
+      eventKind: 'singular',
+      period: '',
+      phase: 5,
+    });
+    expect(projection.tasks[0]).toMatchObject({
+      eventKind: 'singular',
+      period: '',
+      phase: 5,
+    });
+    const result = simulateTimelineSystem(projection, 20);
+    expect(flatSlices(result)).toEqual([['one_shot', 5, 7]]);
+    expect(result.transactionJobs).toHaveLength(1);
+    expect(result.transactionJobs?.[0]).toMatchObject({
+      release: 5,
+      deadline: 9,
+    });
+
+    const negativePhase = buildGeneralModel({
+      processors: [{ name: 'cpu' }],
+      tasks: [
+        {
+          name: 'bad_singular',
+          processor: 'cpu',
+          wcet: '1',
+          deadline: '4',
+          eventType: 'Singular',
+          phase: '-2',
+        },
+      ],
+    });
+    const invalidProjection = projectTimelineModel(negativePhase);
+    expect(invalidProjection.eligible).toBe(false);
+    expect(invalidProjection.reasons.join(' ')).toContain('Singular Phase');
+
+    for (const timingType of [
+      'Global_Max_Miss_Ratio',
+      'Local_Max_Miss_Ratio',
+      'Max_Output_Jitter_Req',
+    ] as const) {
+      const model = buildGeneralModel({
+        processors: [{ name: 'cpu' }],
+        tasks: [
+          {
+            name: 'task',
+            processor: 'cpu',
+            wcet: '1',
+            period: '5',
+            deadline: '5',
+          },
+        ],
+      });
+      model.transactions[0].internalEvents[0] = createVisualInternalEvent(
+        'o_task',
+        {
+          timingType,
+          deadline: '5',
+          referencedEvent: 'e_task',
+          ratio: '5',
+          maxOutputJitter: '2',
+        },
+      );
+      const timingProjection = projectTimelineModel(model);
+      expect(timingProjection.eligible).toBe(false);
+      expect(timingProjection.reasons.join(' ')).toContain(timingType);
+    }
+
+    const compositeModel = buildGeneralModel({
+      processors: [{ name: 'cpu' }],
+      tasks: [
+        {
+          name: 'task',
+          processor: 'cpu',
+          wcet: '1',
+          period: '5',
+          deadline: '5',
+        },
+      ],
+    });
+    compositeModel.transactions[0].internalEvents[0] = createVisualInternalEvent(
+      'o_task',
+      {
+        timingType: 'Composite',
+        compositeRequirements: [
+          createVisualSimpleTimingRequirement({
+            type: 'Hard_Global_Deadline',
+            deadline: '5',
+            referencedEvent: 'e_task',
+          }),
+          createVisualSimpleTimingRequirement({
+            type: 'Max_Output_Jitter_Req',
+            referencedEvent: 'e_task',
+            maxOutputJitter: '2',
+          }),
+        ],
+      },
+    );
+    const compositeProjection = projectTimelineModel(compositeModel);
+    expect(compositeProjection.eligible).toBe(false);
+    expect(compositeProjection.reasons.join(' ')).toContain('Composite');
   });
 
   it('propagates Priority Inheritance for shared resources across processors', () => {

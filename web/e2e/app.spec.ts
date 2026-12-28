@@ -3074,6 +3074,127 @@ Transaction ( Type => Regular, Name => tx,
     expect(errors).toEqual([]);
   });
 
+  test('Singular events and extra timing requirements are editable and saved in Visual editor', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await page.click('[data-testid="new-case-button"]');
+    await openPage(page, 'text');
+    const editor = page.locator('.cm-content');
+    await editor.click();
+    await editor.fill(`Model ( Model_Name => timing_ui );
+Processing_Resource ( Type => Regular_Processor, Name => cpu );
+Scheduler ( Type => Primary_Scheduler, Name => sched, Host => cpu,
+  Policy => ( Type => Fixed_Priority, Max_Priority => 100, Min_Priority => 1 ) );
+Scheduling_Server ( Type => Regular, Name => srv,
+  Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 5, Preassigned => YES ),
+  Scheduler => sched );
+Operation ( Type => Simple, Name => op, Worst_Case_Execution_Time => 1.5 );
+Transaction ( Type => Regular, Name => tx,
+  External_Events => ( ( Type => Periodic, Name => ev, Period => 10 ) ),
+  Internal_Events => ( ( Type => Regular, Name => out,
+    Timing_Requirements => ( Type => Hard_Global_Deadline, Deadline => 10, Referenced_Event => ev ) ) ),
+  Event_Handlers => ( ( Type => Activity, Input_Event => ev, Output_Event => out,
+    Activity_Operation => op, Activity_Server => srv ) ) );`);
+    await page.getByTestId('save-text-button').click();
+    await expect(page.getByTestId('text-dirty-label')).toHaveCount(0);
+
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-transactions"]');
+    await page
+      .locator('[data-testid="visual-node-transaction-tx"] .visual-node-head')
+      .click();
+
+    // Singular exposes only Name/Type/Phase, hiding period/interarrival/jitter fields.
+    await page.getByTestId('tx-external-type-0').selectOption('Singular');
+    await expect(page.getByTestId('tx-external-period-0')).toHaveCount(0);
+    await expect(page.getByTestId('tx-external-phase-0')).toBeVisible();
+    await page.getByTestId('tx-external-phase-0').fill('7');
+    await page.getByTestId('tx-event-tx-ev').click();
+    const eventData = page.getByTestId('tx-event-data');
+    await expect(eventData).toContainText('Singular');
+    await expect(eventData).toContainText('7');
+    await page.getByTestId('tx-event-open-transaction').click();
+
+    // Top-level timing requirement selectors include every new MAST kind.
+    const timingSelect = page.getByTestId('tx-internal-timing-0');
+    for (const type of [
+      'Global_Max_Miss_Ratio',
+      'Local_Max_Miss_Ratio',
+      'Max_Output_Jitter_Req',
+      'Composite',
+    ]) {
+      await expect(timingSelect.locator(`option[value="${type}"]`)).toHaveCount(1);
+    }
+    await timingSelect.selectOption('Global_Max_Miss_Ratio');
+    await page.getByTestId('tx-internal-deadline-0').fill('8');
+    await page.getByTestId('tx-internal-referenced-0').selectOption('ev');
+    await page.getByTestId('tx-internal-ratio-0').fill('12.5');
+    await openPage(page, 'text');
+    const globalRatioText = await editorText(page);
+    expect(globalRatioText).toContain('Type => Global_Max_Miss_Ratio');
+    expect(globalRatioText).toContain('Ratio => 12.5');
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-transactions"]');
+    await page
+      .locator('[data-testid="visual-node-transaction-tx"] .visual-node-head')
+      .click();
+
+    // Local max miss ratio has no referenced-event field.
+    await page.getByTestId('tx-internal-timing-0').selectOption('Local_Max_Miss_Ratio');
+    await expect(page.getByTestId('tx-internal-referenced-0')).toHaveCount(0);
+    await expect(page.getByTestId('tx-internal-ratio-0')).toBeVisible();
+
+    // Composite creates, edits and removes nested simple requirements.
+    await page.getByTestId('tx-internal-timing-0').selectOption('Composite');
+    await expect(page.getByTestId('tx-internal-add-composite-req-0')).toBeVisible();
+    await page.getByTestId('tx-internal-add-composite-req-0').click();
+    await expect(page.getByTestId('tx-internal-composite-referenced-0-0')).toHaveValue(
+      'ev',
+    );
+    await page.getByTestId('tx-internal-composite-deadline-0-0').fill('9');
+    await page.getByTestId('tx-internal-add-composite-req-0').click();
+    await page
+      .getByTestId('tx-internal-composite-type-0-1')
+      .selectOption('Max_Output_Jitter_Req');
+    await page.getByTestId('tx-internal-composite-max-output-jitter-0-1').fill('3');
+    await page.getByTestId('tx-internal-add-composite-req-0').click();
+    await page
+      .getByTestId('tx-internal-composite-type-0-2')
+      .selectOption('Local_Max_Miss_Ratio');
+    await page.getByTestId('tx-internal-composite-deadline-0-2').fill('20');
+    await page.getByTestId('tx-internal-composite-ratio-0-2').fill('5');
+    await page.getByTestId('tx-internal-add-composite-req-0').click();
+    await expect(page.getByTestId('tx-internal-composite-type-0-3')).toBeVisible();
+    await page.getByTestId('tx-internal-remove-composite-req-0-3').click();
+    await expect(page.getByTestId('tx-internal-composite-type-0-3')).toHaveCount(0);
+
+    await expect(page.getByTestId('save-visual-button')).toBeEnabled();
+    await page.getByTestId('save-visual-button').click();
+    await expect(page.getByTestId('save-visual-button')).toBeDisabled();
+    await expect(page.getByTestId('status-save-state')).toContainText('Saved');
+
+    await openPage(page, 'text');
+    const saved = await editorText(page);
+    expect(saved).toContain('Type => Singular');
+    expect(saved).toContain('Phase => 7.00');
+    expect(saved).toContain('Type => Composite');
+    expect(saved).toContain('Requirements_List');
+    expect(saved).toContain('Type => Hard_Global_Deadline');
+    expect(saved).toContain('Type => Local_Max_Miss_Ratio');
+    expect(saved).toContain('Ratio => 5.00');
+    expect(saved).toContain('Type => Max_Output_Jitter_Req');
+    expect(saved).toContain('Max_Output_Jitter => 3.00');
+    expect(saved).not.toContain('Period =>');
+
+    const timelineTab = page.getByTestId('page-tab-timeline');
+    await expect(timelineTab).toBeDisabled();
+    expect(await timelineTab.getAttribute('title')).toContain('Composite');
+    expect(errors).toEqual([]);
+  });
+
   test('analysis toolbar order, transaction tree and results link to Visual', async ({
     page,
   }) => {

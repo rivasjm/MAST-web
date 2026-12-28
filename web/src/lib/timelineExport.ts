@@ -313,7 +313,13 @@ export function renderTimelineExport({
           ? 'B'
           : task.eventKind === 'unbounded'
             ? 'Ta'
-            : 'T';
+            : task.eventKind === 'singular'
+              ? 'Ph'
+              : 'T';
+    const eventSchedule =
+      task.eventKind === 'singular'
+        ? `Ph=${formatTime(task.phase)}`
+        : `${periodLabel}=${task.period}`;
     const handlerType = task.handlerType ?? 'Activity';
     const multiHandler =
       (task.transactionHandlerCount ?? 1) > 1 || handlerType !== 'Activity';
@@ -355,8 +361,8 @@ export function renderTimelineExport({
               : '';
     const extra = `${chainPrefix}${
       task.policy === 'edf'
-        ? `C=${task.wcet} ${periodLabel}=${task.period} D=${deadlineLabel} S=${task.schedulingDeadline}`
-        : `C=${task.wcet} ${periodLabel}=${task.period} D=${deadlineLabel} P=${task.priority}`
+        ? `C=${task.wcet} ${eventSchedule} D=${deadlineLabel} S=${task.schedulingDeadline}`
+        : `C=${task.wcet} ${eventSchedule} D=${deadlineLabel} P=${task.priority}`
     }${serverSuffix}${burstSuffix}${jitterSuffix}${processorSuffix}`;
     drawRowLabel(y, ROW_H, task.name, task.color, extra);
     ctx.fillStyle = '#f8fafc';

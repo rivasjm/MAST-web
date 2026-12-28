@@ -190,6 +190,21 @@ describe('simple periodic task projection and edits', () => {
       'must be Periodic (found Singular)',
     );
 
+    for (const timingType of [
+      'Global_Max_Miss_Ratio',
+      'Local_Max_Miss_Ratio',
+      'Max_Output_Jitter_Req',
+      'Composite',
+    ] as const) {
+      const specialTiming = createDefaultVisualModel();
+      specialTiming.transactions[0].internalEvents[0].timingType = timingType;
+      const projection = projectSimpleTasks(specialTiming);
+      expect(projection.eligible).toBe(false);
+      expect(projection.reasons.join(' ')).toContain(
+        'must have a Hard_Global_Deadline timing requirement',
+      );
+    }
+
     const composite = createDefaultVisualModel();
     composite.operations[0].type = 'Composite';
     composite.operations[0].compositeOperations = [composite.operations[1].name];
