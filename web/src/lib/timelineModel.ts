@@ -105,6 +105,14 @@ export function projectTimelineModel(
     };
   }
 
+  for (const operation of model.operations) {
+    if (operation.newSchedParametersType !== '') {
+      reasons.push(
+        `Operation "${operation.name}": overridden scheduling parameters (New_Sched_Parameters, ${operation.newSchedParametersType}) are not simulated by the Timeline.`,
+      );
+    }
+  }
+
   const processors: TimelineProcessorSpec[] = [];
   const processorBySchedulerName = new Map<string, TimelineProcessorSpec>();
   const processorByNetworkName = new Map<string, TimelineProcessorSpec>();

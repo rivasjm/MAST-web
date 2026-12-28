@@ -219,5 +219,14 @@ describe('simple periodic task projection and edits', () => {
     expect(projectSimpleTasks(extraServer).reasons.join(' ')).toContain(
       'scheduling server',
     );
+
+    const overridden = createDefaultVisualModel();
+    overridden.operations[0].newSchedParametersType = 'Overridden_Fixed_Priority';
+    overridden.operations[0].newSchedParametersPriority = '50';
+    const overrideProjection = projectSimpleTasks(overridden);
+    expect(overrideProjection.eligible).toBe(false);
+    expect(overrideProjection.reasons.join(' ')).toContain(
+      'overridden scheduling parameters (New_Sched_Parameters)',
+    );
   });
 });

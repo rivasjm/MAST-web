@@ -1579,6 +1579,17 @@ describe('general timeline model and simulator', () => {
     );
   });
 
+  it('rejects overridden operation scheduling parameters explicitly', () => {
+    const model = createDefaultVisualModel();
+    model.operations[0].newSchedParametersType = 'Overridden_Permanent_FP';
+    model.operations[0].newSchedParametersPriority = '50';
+    const projection = projectTimelineModel(model);
+    expect(projection.eligible).toBe(false);
+    expect(projection.reasons.join(' ')).toContain(
+      'overridden scheduling parameters (New_Sched_Parameters, Overridden_Permanent_FP) are not simulated by the Timeline',
+    );
+  });
+
   it('reports unsupported constructs with failing reasons', () => {
     const invalidBursty = buildGeneralModel({
       processors: [{ name: 'cpu' }],

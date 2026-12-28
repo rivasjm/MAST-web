@@ -267,6 +267,11 @@ export function projectSimpleTasks(input: VisualModel): SimpleTaskProjection {
           `Task "${txLabel}" operation "${operation.name}" must be a Simple operation.`,
         );
       }
+      if (operation.newSchedParametersType !== '') {
+        reasons.push(
+          `Task "${txLabel}" operation "${operation.name}" uses overridden scheduling parameters (New_Sched_Parameters), which the simple editor does not support.`,
+        );
+      }
       if (operation.compositeOperations.some((name) => name.trim() !== '')) {
         reasons.push(
           `Task "${txLabel}" operation "${operation.name}" cannot have composite members in the simple editor.`,

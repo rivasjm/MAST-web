@@ -3037,8 +3037,12 @@ Transaction ( Type => Regular, Name => C,
 Processing_Resource ( Type => Regular_Processor, Name => cpu );
 Scheduler ( Type => Primary_Scheduler, Name => cpu, Host => cpu, Policy => ( Type => Fixed_Priority ) );
 Scheduling_Server ( Type => Regular, Name => EDF_Scheduler, Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 2, Preassigned => NO ), Scheduler => cpu );
-Operation ( Type => Simple, Name => op, Worst_Case_Execution_Time => 1,
-  New_Sched_Parameters => ( Type => Overridden_Fixed_Priority, The_Priority => 3 ) );
+Processing_Resource ( Type => Fixed_Priority_Network, Name => net, Max_Priority => 100, Min_Priority => 1,
+  Packet_Worst_Overhead => 1, Packet_Avg_Overhead => 1, Packet_Best_Overhead => 1,
+  Max_Packet_Transmission_Time => 1, Min_Packet_Transmission_Time => 1,
+  List_of_Drivers => ( ( Type => Packet_Driver, Message_Partitioning => NO, RTA_Overhead_Model => COUPLED,
+    Packet_Server => EDF_Scheduler, Packet_Send_Operation => op, Packet_Receive_Operation => op ) ) );
+Operation ( Type => Simple, Name => op, Worst_Case_Execution_Time => 1 );
 Transaction ( Type => Regular, Name => tx,
   External_Events => ( ( Type => Periodic, Name => ev, Period => 10 ) ),
   Internal_Events => ( ( Type => Regular, Name => out ) ),
@@ -3049,7 +3053,7 @@ Transaction ( Type => Regular, Name => tx,
     await openPage(page, 'visual');
     await expect(page.getByTestId('text-visual-panel')).toBeVisible();
     await expect(page.getByTestId('text-visual-unsupported')).toContainText(
-      'overridden scheduling parameters (New_Sched_Parameters) are not supported',
+      'List_of_Drivers on Fixed_Priority_Network is not supported',
     );
     await expect(page.locator('.visual-readonly-banner')).toBeVisible();
     await expect(page.getByTestId('add-processor-button')).toBeDisabled();
@@ -3071,6 +3075,108 @@ Transaction ( Type => Regular, Name => tx,
     await expect(page.getByTestId('text-save-error')).toBeVisible();
     await expect(page.getByTestId('text-save-error')).toContainText('Line 1');
     await expect(page.getByTestId('text-dirty-label')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test('New_Sched_Parameters overrides are editable and saved in Visual editor', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await page.click('[data-testid="new-case-button"]');
+    await expect(page.getByTestId('status-active-case')).toContainText('system');
+    await openPage(page, 'text');
+    const editor = page.locator('.cm-content');
+    await editor.click();
+    await editor.fill(`Model ( Model_Name => override_demo );
+Processing_Resource ( Type => Regular_Processor, Name => cpu );
+Scheduler ( Type => Primary_Scheduler, Name => sched, Host => cpu, Policy => ( Type => Fixed_Priority, Max_Priority => 1000, Min_Priority => 1 ) );
+Scheduling_Server ( Type => Regular, Name => srv, Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 10, Preassigned => NO ), Scheduler => sched );
+Operation ( Type => Simple, Name => op, Worst_Case_Execution_Time => 2 );
+Transaction ( Type => Regular, Name => tx,
+  External_Events => ( ( Type => Periodic, Name => ev, Period => 10 ) ),
+  Internal_Events => ( ( Type => Regular, Name => out,
+    Timing_Requirements => ( Type => Hard_Global_Deadline, Deadline => 10, Referenced_Event => ev ) ) ),
+  Event_Handlers => ( ( Type => Activity, Input_Event => ev, Output_Event => out, Activity_Operation => op, Activity_Server => srv ) ) );`);
+    await page.getByTestId('save-text-button').click();
+    await expect(page.getByTestId('text-dirty-label')).toHaveCount(0);
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-operations"]');
+    await page.getByTestId('visual-node-operation-op').click();
+    await expect(
+      page.getByRole('button', { name: 'Scheduling override help' }),
+    ).toBeVisible();
+    const overrideType = page.getByTestId('prop-operation-new-sched-type');
+    await expect(overrideType).toHaveValue('');
+    await expect(page.getByTestId('prop-operation-new-sched-priority')).toHaveCount(0);
+
+    // Inline validation and Problems reject an out-of-range priority.
+    await overrideType.selectOption('Overridden_Fixed_Priority');
+    await expect(
+      page.getByRole('button', { name: 'Overridden priority (The_Priority) help' }),
+    ).toBeVisible();
+    const overridePriority = page.getByTestId('prop-operation-new-sched-priority');
+    await expect(overridePriority).toBeVisible();
+    await overridePriority.fill('0');
+    await expect(page.getByTestId('prop-operation-new-sched-error')).toContainText(
+      'MAST Priority range 1..32767',
+    );
+    await page.click('[data-testid="dock-tab-problems"]');
+    await expect(page.getByTestId('problems-table')).toContainText(
+      'overridden priority',
+    );
+    await overridePriority.fill('50');
+    await expect(page.getByTestId('prop-operation-new-sched-error')).toHaveCount(0);
+    await expect(
+      page.getByTestId('problem-row').filter({ hasText: 'overridden priority' }),
+    ).toHaveCount(0);
+
+    await expect(page.getByTestId('save-visual-button')).toBeEnabled();
+    await page.getByTestId('save-visual-button').click();
+    await expect(page.getByTestId('save-visual-button')).toBeDisabled();
+    await openPage(page, 'text');
+    let generated = await editorText(page);
+    expect(generated).toContain(
+      'New_Sched_Parameters => ( Type => Overridden_Fixed_Priority, The_Priority => 50 )',
+    );
+    await openPage(page, 'visual');
+    await expect(page.getByTestId('page-tab-simple')).toBeDisabled();
+    expect(
+      await page.getByTestId('page-tab-simple').getAttribute('title'),
+    ).toContain('overridden scheduling parameters (New_Sched_Parameters)');
+    await expect(page.getByTestId('page-tab-timeline')).toBeDisabled();
+    expect(
+      await page.getByTestId('page-tab-timeline').getAttribute('title'),
+    ).toContain('overridden scheduling parameters');
+    await page.click('[data-testid="visual-tab-operations"]');
+    await page.getByTestId('visual-node-operation-op').click();
+
+    // Switch to the permanent override and save again.
+    await overrideType.selectOption('Overridden_Permanent_FP');
+    await overridePriority.fill('120');
+    await page.getByTestId('save-visual-button').click();
+    await expect(page.getByTestId('save-visual-button')).toBeDisabled();
+    await openPage(page, 'text');
+    generated = await editorText(page);
+    expect(generated).toContain(
+      'New_Sched_Parameters => ( Type => Overridden_Permanent_FP, The_Priority => 120 )',
+    );
+    expect(generated).not.toContain('Overridden_Fixed_Priority');
+
+    // None hides The_Priority and emits no override.
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-operations"]');
+    await page.getByTestId('visual-node-operation-op').click();
+    await overrideType.selectOption('');
+    await expect(page.getByTestId('prop-operation-new-sched-priority')).toHaveCount(0);
+    await page.getByTestId('save-visual-button').click();
+    await expect(page.getByTestId('save-visual-button')).toBeDisabled();
+    await openPage(page, 'text');
+    generated = await editorText(page);
+    expect(generated).not.toContain('New_Sched_Parameters');
+    await expect(page.getByTestId('page-tab-simple')).toBeEnabled();
+    await expect(page.getByTestId('page-tab-timeline')).toBeEnabled();
     expect(errors).toEqual([]);
   });
 
