@@ -1134,39 +1134,49 @@ export function TimelineEditor({
         </div>
       </div>
 
-      <div className="visual-page-toolbar timeline-view-toolbar">
-        <div className="timeline-view-toggle" role="group" aria-label="Timeline view">
-          <button
-            type="button"
-            className={`btn btn-secondary btn-small ${
-              view === 'processor' ? 'timeline-view-active' : ''
-            }`}
-            onClick={() => setView('processor')}
-            data-testid="timeline-view-processor"
+      <div className="timeline-view-toolbar">
+        <div className="result-bar-left">
+          <div
+            className="result-mode-switch timeline-view-toggle"
+            role="group"
+            aria-label="Timeline view"
           >
-            Processor view
-          </button>
-          <button
-            type="button"
-            className={`btn btn-secondary btn-small ${
-              view === 'task' ? 'timeline-view-active' : ''
-            }`}
-            onClick={() => setView('task')}
-            data-testid="timeline-view-task"
+            <button
+              type="button"
+              className={`result-mode-button${
+                view === 'processor' ? ' active timeline-view-active' : ''
+              }`}
+              aria-pressed={view === 'processor'}
+              onClick={() => setView('processor')}
+              data-testid="timeline-view-processor"
+            >
+              <Icon name="cpu" size={13} />
+              Processor view
+            </button>
+            <button
+              type="button"
+              className={`result-mode-button${
+                view === 'task' ? ' active timeline-view-active' : ''
+              }`}
+              aria-pressed={view === 'task'}
+              onClick={() => setView('task')}
+              data-testid="timeline-view-task"
+            >
+              <Icon name="timeline" size={13} />
+              Task view
+            </button>
+          </div>
+          <span
+            className="results-mode-note timeline-toolbar-hint"
+            data-testid="timeline-toolbar-hint"
           >
-            Task view
-          </button>
+            {hasSimulation
+              ? `${policyLabel} · ${result.jobs.length} jobs · ${result.slices.length} execution slices${
+                  outdated ? ' · Outdated' : ''
+                }`
+              : 'Not simulated yet · set Until and press Simulate'}
+          </span>
         </div>
-        <span
-          className="visual-toolbar-hint timeline-toolbar-hint"
-          data-testid="timeline-toolbar-hint"
-        >
-          {hasSimulation
-            ? `${policyLabel} · ${result.jobs.length} jobs · ${result.slices.length} execution slices${
-                outdated ? ' · Outdated' : ''
-              }`
-            : 'Not simulated yet · set Until and press Simulate'}
-        </span>
       </div>
 
       {horizonError && (

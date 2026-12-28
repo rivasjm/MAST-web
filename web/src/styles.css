@@ -8243,42 +8243,13 @@ select:disabled {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 3px 7px;
-  background: var(--surface-2);
+  padding: 4px 9px;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
 .timeline-toolbar-hint {
   font-size: 10px;
-}
-
-.timeline-view-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  padding: 1px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  background: var(--surface-2);
-}
-
-.timeline-view-toggle .btn {
-  height: 21px;
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted);
-  box-shadow: none;
-}
-
-.timeline-view-toggle .btn:hover:not(:disabled) {
-  background: var(--surface-3);
-  color: var(--text);
-}
-
-.timeline-view-toggle .btn.timeline-view-active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast);
 }
 
 .timeline-horizon-control,
