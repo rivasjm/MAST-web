@@ -8416,7 +8416,7 @@ select:disabled {
 }
 
 .timeline-scroll {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-height: 120px;
   overflow: auto;
   background: var(--surface-2);
@@ -8845,13 +8845,22 @@ select:disabled {
 /* ----------------------- Timeline simulation statistics ------------------ */
 
 .timeline-stats-panel {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-height: 29px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   border-top: 1px solid var(--border-strong);
   background: var(--surface-2);
+}
+
+.timeline-editor.timeline-stats-auto .timeline-stats-panel {
+  flex: 1 1 0;
+  min-height: 120px;
+}
+
+.timeline-editor.timeline-stats-fixed .timeline-scroll {
+  flex: 1 1 0;
 }
 
 .timeline-stats-resizer {

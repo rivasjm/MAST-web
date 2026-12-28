@@ -199,7 +199,7 @@ export function TimelineEditor({
     () => new Set(),
   );
   const [statsOpen, setStatsOpen] = useState(false);
-  const [statsHeight, setStatsHeight] = useState(240);
+  const [statsHeight, setStatsHeight] = useState<number | null>(null);
   const [statsResizing, setStatsResizing] = useState(false);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const statsPanelRef = useRef<HTMLElement | null>(null);
@@ -625,6 +625,7 @@ export function TimelineEditor({
     setTooltip(null);
     const nextResult = simulateTimelineSystem(projection, value);
     setSimulatedResult(nextResult);
+    setStatsHeight(null);
     setStatsOpen(true);
     onSimulate(nextResult);
   };
@@ -641,15 +642,19 @@ export function TimelineEditor({
 
   const statsResizeBounds = () => {
     const panel = statsPanelRef.current;
-    const scroll = editorRef.current?.querySelector<HTMLElement>(
+    const editor = editorRef.current;
+    const scroll = editor?.querySelector<HTMLElement>(
       '[data-testid="timeline-scroll"]',
     );
     if (!panel) return null;
-    const startHeight = panel.getBoundingClientRect().height;
+    const panelRect = panel.getBoundingClientRect();
+    const startHeight = panelRect.height;
     const scrollHeight = scroll?.getBoundingClientRect().height ?? 120;
+    const editorBottom = editor?.getBoundingClientRect().bottom ?? panelRect.bottom;
+    const freeBelow = Math.max(0, editorBottom - panelRect.bottom);
     const maxHeight = Math.max(
       120,
-      startHeight + Math.max(0, scrollHeight - 120),
+      startHeight + freeBelow + Math.max(0, scrollHeight - 120),
     );
     return { startHeight, maxHeight };
   };
@@ -1003,7 +1008,13 @@ export function TimelineEditor({
 
   return (
     <div
-      className="timeline-editor"
+      className={`timeline-editor${
+        statsOpen
+          ? statsHeight === null
+            ? ' timeline-stats-open timeline-stats-auto'
+            : ' timeline-stats-open timeline-stats-fixed'
+          : ''
+      }`}
       data-testid="timeline-editor"
       ref={editorRef}
     >
@@ -1513,7 +1524,11 @@ export function TimelineEditor({
             className="timeline-stats-panel"
             data-testid="timeline-stats-panel"
             ref={statsPanelRef}
-            style={statsOpen ? { height: statsHeight } : undefined}
+            style={
+              statsOpen && statsHeight !== null
+                ? { height: statsHeight }
+                : undefined
+            }
           >
             {statsOpen && (
               <div
@@ -1524,7 +1539,9 @@ export function TimelineEditor({
                 aria-orientation="horizontal"
                 aria-label="Resize simulation statistics panel"
                 aria-valuemin={120}
-                aria-valuenow={Math.round(statsHeight)}
+                aria-valuenow={
+                  statsHeight !== null ? Math.round(statsHeight) : undefined
+                }
                 tabIndex={0}
                 title="Drag to resize the simulation statistics panel"
                 data-testid="timeline-stats-resizer"
@@ -1542,7 +1559,14 @@ export function TimelineEditor({
               <button
                 type="button"
                 className="timeline-stats-toggle"
-                onClick={() => setStatsOpen((value) => !value)}
+                onClick={() => {
+                  if (statsOpen) {
+                    setStatsOpen(false);
+                  } else {
+                    setStatsHeight(null);
+                    setStatsOpen(true);
+                  }
+                }}
                 aria-expanded={statsOpen}
                 aria-controls="timeline-stats-body"
                 data-testid="timeline-stats-toggle"
