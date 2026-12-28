@@ -9427,62 +9427,6 @@ select:disabled {
   box-shadow: none;
 }
 
-.analysis-page .results-panel.collapsed {
-  flex: 0 0 auto;
-  height: auto !important;
-  max-height: none !important;
-}
-
-.analysis-page .results-panel.collapsed .results-panel-head {
-  border-bottom: none;
-}
-
-.results-panel-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 4px 9px;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--border);
-}
-
-.results-panel-toggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-  min-width: 0;
-  padding: 2px 0;
-  border: none;
-  background: transparent;
-  color: var(--text);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.results-panel-toggle:hover,
-.results-panel-toggle:focus-visible {
-  outline: none;
-  color: var(--text);
-}
-
-.results-panel-toggle:focus-visible {
-  box-shadow: 0 0 0 2px var(--focus-ring);
-  border-radius: 3px;
-}
-
-.results-panel-title {
-  color: var(--text-2);
-  font-size: 10.5px;
-  font-weight: 750;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-
 .results-panel-body {
   flex: 1 1 auto;
   min-height: 0;

@@ -246,14 +246,9 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(firstTx.getByTestId('transaction-tasks-table-0')).toContainText('Status');
 
     await expect(page.getByTestId('assignment-empty')).toContainText('No assignment ran');
-    // Results live in a collapsible, vertically resizable panel.
-    await expect(page.getByTestId('results-panel-toggle')).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
-    await page.getByTestId('results-panel-toggle').click();
-    await expect(page.getByTestId('results-panel-body')).toHaveCount(0);
-    await page.getByTestId('results-panel-toggle').click();
+    // Results are always visible (no collapsible header) and vertically resizable.
+    await expect(page.getByTestId('results-panel-toggle')).toHaveCount(0);
+    await expect(page.getByTestId('results-panel-head')).toHaveCount(0);
     await expect(page.getByTestId('results-panel-body')).toBeVisible();
     const resultsPanel = page.getByTestId('results-panel');
     const resultsResizer = page.getByTestId('results-panel-resizer');

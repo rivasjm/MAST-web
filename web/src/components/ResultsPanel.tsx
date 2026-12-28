@@ -1043,7 +1043,9 @@ export function ResultsTabs({
               </span>
               <div className="verdict-content">
                 <p className="eyebrow">Result</p>
-                <h3 className="verdict-title">{verdict.label}</h3>
+                <h3 className="verdict-title" data-testid="result-status-badge">
+                  {verdict.label}
+                </h3>
                 <p className="verdict-subtitle">{verdict.subtitle}</p>
                 <div className="result-meta verdict-meta">
                   <span className="verdict-meta-item">
@@ -2009,7 +2011,6 @@ export function ResultsPanel({
   onJumpToLine,
   onOpenVisual,
 }: ResultsPanelProps) {
-  const [open, setOpen] = useState(true);
   const [height, setHeight] = useState<number | null>(null);
   const [resizing, setResizing] = useState(false);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -2020,7 +2021,6 @@ export function ResultsPanel({
   } | null>(null);
 
   const toolInfo = getToolInfo(running ? runningTool : run?.tool ?? runningTool);
-  const verdict = run && parsed ? resultVerdict(run, parsed) : null;
 
   const resizeBounds = () => {
     const panel = panelRef.current;
@@ -2076,52 +2076,16 @@ export function ResultsPanel({
 
   return (
     <section
-      className={`panel results-panel${open ? ' open' : ' collapsed'}${
-        resizing ? ' resizing' : ''
-      }`}
+      className={`panel results-panel${resizing ? ' resizing' : ''}`}
       aria-label="Analysis results"
       data-testid="results-panel"
       ref={panelRef}
       style={
-        open && height !== null
+        height !== null
           ? { height, flex: '0 1 auto', maxHeight: '100%' }
           : undefined
       }
     >
-      <div className="results-panel-head">
-        <button
-          type="button"
-          className="results-panel-toggle"
-          onClick={() => setOpen((value) => !value)}
-          aria-expanded={open}
-          aria-controls="results-panel-body"
-          data-testid="results-panel-toggle"
-        >
-          <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} />
-          <span className="results-panel-title">Analysis results</span>
-          {running && (
-            <span className="badge tone-info" data-testid="result-status-badge">
-              <Icon name="loader" size={14} className="spin" />
-              Running
-            </span>
-          )}
-          {!running && run && verdict && (
-            <span
-              className={`badge tone-${verdict.tone}`}
-              data-testid="result-status-badge"
-            >
-              <Icon name={verdict.icon} size={14} />
-              {verdict.label}
-            </span>
-          )}
-          {!running && !run && (
-            <span className="badge tone-neutral" data-testid="result-status-badge">
-              Not run
-            </span>
-          )}
-        </button>
-      </div>
-
       {!running && run && stale && (
         <div
           className="results-stale-banner"
@@ -2137,99 +2101,102 @@ export function ResultsPanel({
         </div>
       )}
 
-      {open && (
-        <div
-          id="results-panel-body"
-          className="results-panel-body"
-          data-testid="results-panel-body"
-        >
-          {running && (
-            <div className="results-body">
-              <div className="running-card" role="status" aria-live="polite">
-                <div className="running-spinner" aria-hidden="true" />
-                <div>
-                  <h3>Running {toolInfo.name} in WebAssembly…</h3>
-                  <p>
-                    MAST engine compiled to WASM running locally. Elapsed time:{' '}
-                    <strong>{formatDuration(elapsedMs)}</strong>
-                    {timeoutMs > 0
-                      ? ` of ${formatDuration(timeoutMs)}.`
-                      : ' (no timeout).'}
-                  </p>
-                  <p className="muted">
-                    The interface remains available; you can cancel the run at any time.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  onClick={onCancel}
-                  data-testid="cancel-run-button"
-                >
-                  <Icon name="ban" size={16} />
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
-
-          {!running && !run && (
-            <div className="results-body">
-              <div className="empty-state">
-                <div className="empty-icon">
-                  <Icon name="sparkles" size={26} />
-                </div>
-                <h3>No results yet</h3>
+      <div
+        id="results-panel-body"
+        className="results-panel-body"
+        data-testid="results-panel-body"
+      >
+        {running && (
+          <div className="results-body">
+            <div className="running-card" role="status" aria-live="polite">
+              <div className="running-spinner" aria-hidden="true" />
+              <div>
+                <h3>Running {toolInfo.name} in WebAssembly…</h3>
                 <p>
-                  Configure the analysis in the toolbar above and press{' '}
-                  <strong>Run analysis</strong>. Everything is computed locally in your
-                  browser.
+                  MAST engine compiled to WASM running locally. Elapsed time:{' '}
+                  <strong>{formatDuration(elapsedMs)}</strong>
+                  {timeoutMs > 0
+                    ? ` of ${formatDuration(timeoutMs)}.`
+                    : ' (no timeout).'}
                 </p>
-                <ul className="empty-hints">
-                  <li>The engine is MAST's real Ada code compiled to WebAssembly.</li>
-                  <li>
-                    Results stay attached to this system and are saved as a snapshot in
-                    History.
-                  </li>
-                  <li>Warnings and errors appear together in the Problems view below.</li>
-                </ul>
+                <p className="muted">
+                  The interface remains available; you can cancel the run at any time.
+                </p>
               </div>
+              <span className="badge tone-info" data-testid="result-status-badge">
+                <Icon name="loader" size={14} className="spin" />
+                Running
+              </span>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={onCancel}
+                data-testid="cancel-run-button"
+              >
+                <Icon name="ban" size={16} />
+                Cancel
+              </button>
             </div>
-          )}
+          </div>
+        )}
 
-          {!running && run && parsed && (
-            <ResultsTabs
-              run={run}
-              parsed={parsed}
-              onNotify={onNotify}
-              onSaveAssigned={onSaveAssigned}
-              onJumpToLine={onJumpToLine}
-              onOpenVisual={onOpenVisual}
-            />
-          )}
-        </div>
-      )}
+        {!running && !run && (
+          <div className="results-body">
+            <div className="empty-state">
+              <div className="empty-icon">
+                <Icon name="sparkles" size={26} />
+              </div>
+              <span className="badge tone-neutral" data-testid="result-status-badge">
+                Not run
+              </span>
+              <h3>No results yet</h3>
+              <p>
+                Configure the analysis in the toolbar above and press{' '}
+                <strong>Run analysis</strong>. Everything is computed locally in your
+                browser.
+              </p>
+              <ul className="empty-hints">
+                <li>The engine is MAST's real Ada code compiled to WebAssembly.</li>
+                <li>
+                  Results stay attached to this system and are saved as a snapshot in
+                  History.
+                </li>
+                <li>Warnings and errors appear together in the Problems view below.</li>
+              </ul>
+            </div>
+          </div>
+        )}
 
-      {open && (
-        <div
-          className={`analysis-results-resizer${resizing ? ' resizing' : ''}`}
-          role="separator"
-          aria-orientation="horizontal"
-          aria-label="Resize analysis results panel"
-          aria-valuemin={MIN_RESULTS_HEIGHT}
-          tabIndex={0}
-          title="Drag to resize the analysis results panel"
-          data-testid="results-panel-resizer"
-          onPointerDown={startResize}
-          onPointerMove={moveResize}
-          onPointerUp={endResize}
-          onPointerCancel={endResize}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowDown') nudgeResize(event, 16);
-            else if (event.key === 'ArrowUp') nudgeResize(event, -16);
-          }}
-        />
-      )}
+        {!running && run && parsed && (
+          <ResultsTabs
+            run={run}
+            parsed={parsed}
+            onNotify={onNotify}
+            onSaveAssigned={onSaveAssigned}
+            onJumpToLine={onJumpToLine}
+            onOpenVisual={onOpenVisual}
+          />
+        )}
+      </div>
+
+      <div
+        className={`analysis-results-resizer${resizing ? ' resizing' : ''}`}
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize analysis results panel"
+        aria-valuemin={MIN_RESULTS_HEIGHT}
+        tabIndex={0}
+        title="Drag to resize the analysis results panel"
+        data-testid="results-panel-resizer"
+        onPointerDown={startResize}
+        onPointerMove={moveResize}
+        onPointerUp={endResize}
+        onPointerCancel={endResize}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown') nudgeResize(event, 16);
+          else if (event.key === 'ArrowUp') nudgeResize(event, -16);
+        }}
+      />
     </section>
   );
 }
