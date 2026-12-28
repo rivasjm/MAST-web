@@ -2842,6 +2842,175 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     await expect(page.getByTestId('timeline-simulate-button')).toBeEnabled();
   });
 
+  test('Fixed_Priority_Network drivers are editable in Visual, saved, reopened and simulatable', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto(APP_URL);
+    await waitForSeededCases(page);
+    await page.click('[data-testid="new-case-button"]');
+    await expect(page.getByTestId('status-active-case')).toContainText('system');
+    await openPage(page, 'text');
+    const editor = page.locator('.cm-content');
+    await editor.click();
+    await editor.fill(`Model ( Model_Name => fpn_driver_demo );
+Processing_Resource ( Type => Regular_Processor, Name => cpu, Max_Interrupt_Priority => 32767, Min_Interrupt_Priority => 1 );
+Scheduler ( Type => Primary_Scheduler, Name => sched, Host => cpu,
+  Policy => ( Type => Fixed_Priority, Max_Priority => 100, Min_Priority => 1 ) );
+Processing_Resource ( Type => Fixed_Priority_Network, Name => net, Max_Priority => 600, Min_Priority => 1,
+  Packet_Worst_Overhead => 3, Packet_Avg_Overhead => 2, Packet_Best_Overhead => 1,
+  Transmission => Half_Duplex, Max_Blocking => 0, Max_Packet_Transmission_Time => 10, Min_Packet_Transmission_Time => 5,
+  Speed_Factor => 1 );
+Scheduling_Server ( Type => Regular, Name => pkt_srv, Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 10, Preassigned => NO ), Scheduler => sched );
+Scheduling_Server ( Type => Fixed_Priority, Name => net_srv, Server_Sched_Parameters => ( Type => Non_Preemptible_FP_Policy, The_Priority => 5, Preassigned => NO ), Server_Processing_Resource => net );
+Operation ( Type => Simple, Name => send_op, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => recv_op, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => char_send_op, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => char_recv_op, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => tx_op, Worst_Case_Execution_Time => 2 );
+Transaction ( Type => Regular, Name => tx,
+  External_Events => ( ( Type => Periodic, Name => ev, Period => 20 ) ),
+  Internal_Events => ( ( Type => Regular, Name => out, Timing_Requirements => ( Type => Hard_Global_Deadline, Deadline => 20, Referenced_Event => ev ) ) ),
+  Event_Handlers => ( ( Type => Activity, Input_Event => ev, Output_Event => out, Activity_Operation => tx_op, Activity_Server => net_srv ) ) );`);
+    await page.getByTestId('save-text-button').click();
+    await expect(page.getByTestId('text-dirty-label')).toHaveCount(0);
+    await openPage(page, 'visual');
+    await expect(page.getByTestId('text-visual-unsupported')).toHaveCount(0);
+    await page.click('[data-testid="visual-tab-resources"]');
+    await page
+      .getByTestId('visual-node-network-net')
+      .locator('.visual-node-head')
+      .click();
+    await expect(page.getByTestId('prop-network-type')).toHaveValue(
+      'Fixed_Priority_Network',
+    );
+    await expect(page.getByTestId('network-drivers-section')).toBeVisible();
+    await expect(page.getByTestId('prop-network-add-driver')).toBeVisible();
+    await expect(page.getByTestId('network-driver-0')).toHaveCount(0);
+
+    await page.getByTestId('prop-network-add-driver').click();
+    await expect(page.getByTestId('network-driver-0')).toBeVisible();
+    await page
+      .getByTestId('prop-network-driver-type-0')
+      .selectOption('Character_Packet_Driver');
+    await page
+      .getByTestId('prop-network-driver-packet-server-0')
+      .selectOption('pkt_srv');
+    await page
+      .getByTestId('prop-network-driver-packet-send-0')
+      .selectOption('send_op');
+    await page
+      .getByTestId('prop-network-driver-packet-receive-0')
+      .selectOption('recv_op');
+    await page
+      .getByTestId('prop-network-driver-character-server-0')
+      .selectOption('pkt_srv');
+    await page
+      .getByTestId('prop-network-driver-character-send-0')
+      .selectOption('char_send_op');
+    await page
+      .getByTestId('prop-network-driver-character-receive-0')
+      .selectOption('char_recv_op');
+    await page
+      .getByTestId('prop-network-driver-character-transmission-0')
+      .fill('-1');
+    await expect(page.getByTestId('prop-network-errors')).toContainText(
+      'character transmission time must be >= 0',
+    );
+    await page.click('[data-testid="dock-tab-problems"]');
+    await expect(
+      page
+        .getByTestId('problem-row')
+        .filter({ hasText: 'character transmission time must be >= 0' }),
+    ).toBeVisible();
+    await page
+      .getByTestId('prop-network-driver-character-transmission-0')
+      .fill('5');
+    await expect(page.getByTestId('prop-network-errors')).toHaveCount(0);
+    await page.click('[data-testid="dock-tab-problems"]');
+
+    // Switching network type preserves the edited drivers and their fields.
+    await page
+      .getByTestId('prop-network-type')
+      .selectOption('Packet_Based_Network');
+    await expect(page.getByTestId('network-driver-0')).toBeVisible();
+    await expect(
+      page.getByTestId('prop-network-driver-character-transmission-0'),
+    ).toHaveValue('5');
+    await expect(page.getByTestId('prop-network-throughput')).toBeVisible();
+    await page
+      .getByTestId('prop-network-type')
+      .selectOption('Fixed_Priority_Network');
+    await expect(
+      page.getByTestId('prop-network-driver-character-transmission-0'),
+    ).toHaveValue('5');
+    await expect(page.getByTestId('prop-network-packet-worst-overhead')).toHaveValue(
+      '3',
+    );
+    await page.getByTestId('prop-network-transmission').selectOption('FULL_DUPLEX');
+    await page.getByTestId('prop-network-max-blocking').fill('4');
+    await page.getByTestId('prop-network-speed-factor').fill('2');
+
+    // Adding and deleting a driver updates the list.
+    await page.getByTestId('prop-network-add-driver').click();
+    await expect(page.getByTestId('network-driver-1')).toBeVisible();
+    await page.getByTestId('prop-network-remove-driver-1').click();
+    await expect(page.getByTestId('network-driver-1')).toHaveCount(0);
+    await expect(page.getByTestId('network-driver-0')).toBeVisible();
+
+    await page.getByTestId('save-visual-button').click();
+    await expect(page.getByTestId('save-visual-button')).toBeDisabled();
+    await openPage(page, 'text');
+    const generated = await editorText(page);
+    expect(generated).toContain('Type => Fixed_Priority_Network');
+    expect(generated).toContain('Transmission => FULL_DUPLEX');
+    expect(generated).toContain('Max_Blocking => 4.00');
+    expect(generated).toContain('Speed_Factor => 2.00');
+    expect(generated).toContain('List_of_Drivers');
+    expect(generated).toContain('Character_Packet_Driver');
+    expect(generated).toContain('Packet_Server => pkt_srv');
+    expect(generated).toContain('Packet_Send_Operation => send_op');
+    expect(generated).toContain('Packet_Receive_Operation => recv_op');
+    expect(generated).toContain('Character_Server => pkt_srv');
+    expect(generated).toContain('Character_Send_Operation => char_send_op');
+    expect(generated).toContain('Character_Receive_Operation => char_recv_op');
+    expect(generated).toContain('Character_Transmission_Time => 5.00');
+
+    // Reopen from the Systems list and verify persisted driver fields.
+    await openCase(page, 'e1');
+    await openCase(page, 'system');
+    await openPage(page, 'visual');
+    await page.click('[data-testid="visual-tab-resources"]');
+    await page
+      .getByTestId('visual-node-network-net')
+      .locator('.visual-node-head')
+      .click();
+    await expect(page.getByTestId('network-driver-0')).toBeVisible();
+    await expect(page.getByTestId('prop-network-driver-type-0')).toHaveValue(
+      'Character_Packet_Driver',
+    );
+    await expect(
+      page.getByTestId('prop-network-driver-character-transmission-0'),
+    ).toHaveValue('5');
+    await expect(
+      page.getByTestId('prop-network-driver-packet-server-0'),
+    ).toHaveValue('pkt_srv');
+    await expect(page.getByTestId('prop-network-transmission')).toHaveValue(
+      'FULL_DUPLEX',
+    );
+
+    // The saved Fixed_Priority_Network with its driver is Timeline-eligible.
+    const timelineTab = page.getByTestId('page-tab-timeline');
+    await expect(timelineTab).toBeEnabled();
+    await timelineTab.click();
+    await page.getByTestId('timeline-simulate-button').click();
+    await expect(page.getByTestId('timeline-scroll')).toBeVisible();
+    const processorStats = page.getByTestId('timeline-stats-processor');
+    await expect(processorStats).toContainText('net');
+    await expect(processorStats).toContainText('cpu');
+    expect(errors).toEqual([]);
+  });
+
   test('timeline simulates Stage 4 Composite and cross-processor deadlock reporting', async ({
     page,
   }) => {

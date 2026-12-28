@@ -285,6 +285,13 @@ export function projectTimelineModel(
       if (!(minPacketTransmissionTime > 0) && throughput > 0 && minPacketSize > 0) {
         minPacketTransmissionTime = minPacketSize / throughput;
       }
+    } else {
+      const speed = numberOr(network.speedFactor, 1);
+      if (!(speed > 0)) {
+        reasons.push(
+          `Fixed_Priority_Network "${network.name}" speed factor must be positive.`,
+        );
+      }
     }
     if (!(maxPacketTransmissionTime > 0)) maxPacketTransmissionTime = 1;
     if (!(minPacketTransmissionTime > 0)) minPacketTransmissionTime = 1;
@@ -309,9 +316,7 @@ export function projectTimelineModel(
     const networkPolicy: TimelinePolicy = hasEdfServers
       ? 'edf'
       : 'fixed_priority';
-    const speed = isPacketNetwork
-      ? numberOr(network.speedFactor, 1)
-      : 1;
+    const speed = numberOr(network.speedFactor, 1);
     const spec: TimelineProcessorSpec = {
       id: network.id,
       name: network.name,
@@ -334,16 +339,16 @@ export function projectTimelineModel(
         packetBestOverhead,
         maxPacketTransmissionTime,
         minPacketTransmissionTime,
+        maxBlocking: numberOr(network.maxBlocking, 0),
+        transmission:
+          network.transmission === 'FULL_DUPLEX'
+            ? 'FULL_DUPLEX'
+            : 'HALF_DUPLEX',
         ...(isPacketNetwork
           ? {
               throughput,
-              maxBlocking: numberOr(network.maxBlocking, 0),
               maxPacketSize,
               minPacketSize,
-              transmission:
-                network.transmission === 'FULL_DUPLEX'
-                  ? 'FULL_DUPLEX'
-                  : 'HALF_DUPLEX',
               schedulerName:
                 network.schedulerName.trim() || `${network.name}_scheduler`,
             }

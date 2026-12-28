@@ -8,6 +8,7 @@ import {
   createVisualExternalEvent,
   createVisualInternalEvent,
   createVisualNetwork,
+  createVisualNetworkDriver,
   createVisualOperation,
   createVisualProcessor,
   createVisualScheduler,
@@ -3159,6 +3160,143 @@ describe('general timeline model and simulator', () => {
         (slice) => slice.kind === 'network_driver',
       ),
     ).toBe(true);
+  });
+
+  it('simulates Fixed_Priority_Network speed factor and driver send/receive overheads', () => {
+    const processor = createVisualProcessor({ name: 'cpu' });
+    const scheduler = createVisualScheduler(processor.name, {
+      name: 'sched',
+      maxPriority: '100',
+      minPriority: '1',
+    });
+    const driverServer = createVisualServer(scheduler.name, {
+      name: 'pkt_srv',
+      priority: '5',
+      preassigned: true,
+    });
+    const network = createVisualNetwork({
+      name: 'fpn',
+      type: 'Fixed_Priority_Network',
+      maxPriority: '100',
+      minPriority: '1',
+      packetWorstOverhead: '2',
+      packetAvgOverhead: '1',
+      packetBestOverhead: '0.5',
+      maxPacketTransmissionTime: '4',
+      minPacketTransmissionTime: '2',
+      speedFactor: '2',
+    });
+    network.drivers = [
+      createVisualNetworkDriver({
+        type: 'Packet_Driver',
+        packetServer: driverServer.name,
+        packetSendOperation: 'pkt_send',
+        packetReceiveOperation: 'pkt_recv',
+      }),
+    ];
+    const networkServer = createVisualServer(network.name, {
+      name: 'net_srv',
+      policy: 'non_preemptible_fp',
+      priority: '2',
+      preassigned: true,
+    });
+    const operation = createVisualOperation({
+      name: 'tx_op',
+      worstExecution: '4',
+    });
+    const external = createVisualExternalEvent('e', {
+      period: '20',
+      phase: '0',
+    });
+    const transaction = createVisualTransaction('tx', {
+      externalEvents: [external],
+      internalEvents: [
+        createVisualInternalEvent('out', {
+          deadline: '20',
+          timingType: 'Hard_Global_Deadline',
+          referencedEvent: external.name,
+        }),
+      ],
+      handlers: [
+        createVisualEventHandler({
+          type: 'Activity',
+          inputEvent: external.name,
+          outputEvent: 'out',
+          operation: operation.name,
+          server: networkServer.name,
+        }),
+      ],
+    });
+    const model: VisualModel = {
+      processors: [processor],
+      networks: [network],
+      schedulers: [scheduler],
+      servers: [driverServer, networkServer],
+      sharedResources: [],
+      operations: [
+        createVisualOperation({ name: 'pkt_send', worstExecution: '1' }),
+        createVisualOperation({ name: 'pkt_recv', worstExecution: '1.5' }),
+        operation,
+      ],
+      transactions: [transaction],
+      layout: {},
+    };
+    const projection = projectTimelineModel(model);
+    expect(projection.reasons).toEqual([]);
+    expect(projection.eligible).toBe(true);
+    const networkSpec = projection.processors.find(
+      (item) => item.name === 'fpn',
+    );
+    expect(networkSpec).toMatchObject({
+      kind: 'network',
+      speedFactor: 2,
+      network: {
+        networkType: 'Fixed_Priority_Network',
+        maxBlocking: 0,
+        transmission: 'HALF_DUPLEX',
+      },
+    });
+    expect(networkSpec?.network?.drivers).toHaveLength(1);
+    expect(networkSpec?.network?.drivers?.[0]).toMatchObject({
+      packetServer: 'pkt_srv',
+      packetSendOperation: 'pkt_send',
+      packetReceiveOperation: 'pkt_recv',
+    });
+
+    const result = simulateTimelineSystem(projection, 10);
+    expect(result.deadlocks).toBeUndefined();
+    const networkIndex = projection.processors.findIndex(
+      (item) => item.name === 'fpn',
+    );
+    const cpuIndex = projection.processors.findIndex(
+      (item) => item.name === 'cpu',
+    );
+    const networkSlice = result.slices.find(
+      (slice) => slice.processorIndex === networkIndex,
+    );
+    expect(networkSlice).toMatchObject({
+      processorIndex: networkIndex,
+      start: 0,
+      end: 2,
+    });
+    const driverOverheads = (result.overheadSlices ?? []).filter(
+      (slice) => slice.kind === 'network_driver',
+    );
+    expect(driverOverheads).toHaveLength(2);
+    expect(driverOverheads[0]).toMatchObject({
+      processorIndex: cpuIndex,
+      serverName: 'pkt_srv',
+      start: 0,
+      end: 1,
+    });
+    expect(driverOverheads[0].label).toContain('Driver pkt_send send');
+    expect(driverOverheads[1]).toMatchObject({
+      processorIndex: cpuIndex,
+      serverName: 'pkt_srv',
+      start: 2,
+      end: 3.5,
+    });
+    expect(driverOverheads[1].label).toContain('Driver pkt_recv receive');
   });
 
   it('simulates EDF network servers on Fixed_Priority_Network non-preemptively', () => {

@@ -4197,6 +4197,7 @@ export function VisualEditor({
                                   characterSendOperation: event.target.value,
                                 })
                               }
+                              data-testid={`prop-network-driver-character-send-${index}`}
                             >
                               {withCurrent(
                                 operationNames,
@@ -4217,6 +4218,7 @@ export function VisualEditor({
                                     event.target.value,
                                 })
                               }
+                              data-testid={`prop-network-driver-character-receive-${index}`}
                             >
                               {withCurrent(
                                 operationNames,
@@ -4240,6 +4242,7 @@ export function VisualEditor({
                                 characterTransmissionTime: event.target.value,
                               })
                             }
+                            data-testid={`prop-network-driver-character-transmission-${index}`}
                           />
                         </Field>
                       </>

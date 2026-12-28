@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   createDefaultVisualModel,
   createEmptyVisualModel,
+  createVisualNetwork,
+  createVisualNetworkDriver,
   generateMastModel,
   validateVisualModel,
 } from './mastModel';
@@ -33,6 +35,28 @@ describe('simple periodic task projection and edits', () => {
       deadline: '10',
       sharedResources: [],
     });
+  });
+
+  it('rejects Fixed_Priority_Network models with drivers from the Simple editor', () => {
+    const model = createDefaultVisualModel();
+    const network = createVisualNetwork({
+      name: 'fpn',
+      type: 'Fixed_Priority_Network',
+    });
+    network.drivers = [
+      createVisualNetworkDriver({
+        type: 'Packet_Driver',
+        packetServer: model.servers[0].name,
+        packetSendOperation: model.operations[0].name,
+        packetReceiveOperation: model.operations[0].name,
+      }),
+    ];
+    model.networks = [network];
+    const projection = projectSimpleTasks(model);
+    expect(projection.eligible).toBe(false);
+    expect(projection.reasons).toContain(
+      'Simple editor does not support network resources (found 1).',
+    );
   });
 
   it('treats empty models as eligible and materialises a canonical platform on add', () => {
