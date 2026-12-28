@@ -238,6 +238,8 @@ const VISUAL_FIELD_HELP: Record<string, string> = {
   'Resource type': 'Resource sharing protocol: Immediate_Ceiling_Resource (priority ceiling), Priority_Inheritance_Resource (inheritance blocking), or SRP_Resource (Stack Resource Policy).',
   'Operation name': 'Identifier of the Operation executed by Activity event handlers.',
   'Operation type': 'Operation kind: Simple (single execution time), Composite (structural grouping of operations) or Enclosing (own execution time plus member operations).',
+  'Scheduling override': 'Operation-level scheduling parameter override (New_Sched_Parameters). None emits no override. Overridden_Fixed_Priority sets The_Priority temporarily for this operation and restores the previous priority at the end of the operation. Overridden_Permanent_FP sets The_Priority without restoring it at the end, so the new priority persists for subsequent operations in the transaction segment (priority-change segments, used in varying-priority analysis); MAST tools restricted by No_Permanent_Overridden_Priorities reject it.',
+  'Overridden priority (The_Priority)': 'Fixed priority applied by New_Sched_Parameters (The_Priority), an integer in the MAST Priority range 1..32767 (higher value means higher priority). It must be within the hosting fixed-priority scheduler Min_Priority..Max_Priority range; overridden priorities are consistent only with fixed-priority scheduling servers.',
   'Execution time C (worst)': 'Worst-case execution time C of the operation on its reference processor (Worst_Case_Execution_Time); response-time analysis uses this bound.',
   'Avg execution time': 'Average-case execution time (Avg_Case_Execution_Time), optional; not used by worst-case schedulability tests.',
   'Best execution time': 'Best-case execution time (Best_Case_Execution_Time), optional lower bound used for jitter/offset analysis.',
@@ -4787,6 +4789,13 @@ export function VisualEditor({
       const showsExecution = opType === 'Simple' || opType === 'Enclosing';
       const showsMessage = opType === 'Message_Transmission';
       const showsMembers = opType === 'Composite' || opType === 'Enclosing';
+      const overrideErrors = validation.errors.filter(
+        (error) =>
+          error.startsWith(`Operation "${selectedOperation.name}":`) &&
+          (error.includes('New_Sched_Parameters') ||
+            error.includes('The_Priority') ||
+            error.includes('overridden priority')),
+      );
       body = (
         <>
           <Field label="Operation name">
@@ -4819,6 +4828,55 @@ export function VisualEditor({
               </option>
             </select>
           </Field>
+          <Field
+            label="Scheduling override"
+            hint="Overrides this operation's scheduling priority via New_Sched_Parameters."
+          >
+            <select
+              value={selectedOperation.newSchedParametersType}
+              onChange={(event) =>
+                updateOperation(selectedOperation.id, {
+                  newSchedParametersType: event.target
+                    .value as VisualOperation['newSchedParametersType'],
+                })
+              }
+              data-testid="prop-operation-new-sched-type"
+            >
+              <option value="">None</option>
+              <option value="Overridden_Fixed_Priority">
+                Overridden_Fixed_Priority
+              </option>
+              <option value="Overridden_Permanent_FP">
+                Overridden_Permanent_FP
+              </option>
+            </select>
+          </Field>
+          {selectedOperation.newSchedParametersType !== '' && (
+            <Field label="Overridden priority (The_Priority)">
+              <input
+                type="number"
+                step="1"
+                min="1"
+                max="32767"
+                value={selectedOperation.newSchedParametersPriority}
+                onChange={(event) =>
+                  updateOperation(selectedOperation.id, {
+                    newSchedParametersPriority: event.target.value,
+                  })
+                }
+                data-testid="prop-operation-new-sched-priority"
+              />
+            </Field>
+          )}
+          {overrideErrors.length > 0 && (
+            <p
+              className="field-hint field-error"
+              role="alert"
+              data-testid="prop-operation-new-sched-error"
+            >
+              {overrideErrors.join(' ')}
+            </p>
+          )}
           {showsMessage && (
             <div className="visual-field-grid visual-field-grid-3">
               <Field label="Max message size">
