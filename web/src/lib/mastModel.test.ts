@@ -8,6 +8,7 @@ import {
   createVisualExternalEvent,
   createVisualInternalEvent,
   createVisualNetwork,
+  createVisualNetworkDriver,
   createVisualOperation,
   createVisualProcessor,
   createVisualScheduler,
@@ -397,6 +398,110 @@ describe('graphical visual editor: MAST model generation', () => {
       maxPacketTransmissionTime: '400.00',
       minPacketTransmissionTime: '100.00',
     });
+  });
+
+  it('normalizes legacy Fixed_Priority_Network resources without drivers or new fields', () => {
+    const base = createDefaultVisualModel();
+    const legacy = {
+      ...base,
+      networks: [
+        {
+          id: 'legacy_net',
+          name: 'legacy_net',
+          type: 'Fixed_Priority_Network',
+        },
+      ],
+    };
+    const normalized = normalizeVisualModel(legacy);
+    expect(normalized.networks[0]).toMatchObject({
+      id: 'legacy_net',
+      name: 'legacy_net',
+      type: 'Fixed_Priority_Network',
+      transmission: 'HALF_DUPLEX',
+      maxBlocking: '0.00',
+      speedFactor: '1.00',
+      drivers: [],
+    });
+  });
+
+  it('validates Fixed_Priority_Network driver references, required fields, types and schedulable servers', () => {
+    const model = createDefaultVisualModel();
+    model.networks = [
+      createVisualNetwork({
+        name: 'fpn',
+        type: 'Fixed_Priority_Network',
+        maxPriority: '100',
+        minPriority: '1',
+        packetWorstOverhead: '1',
+        packetAvgOverhead: '1',
+        packetBestOverhead: '1',
+        maxPacketTransmissionTime: '10',
+        minPacketTransmissionTime: '10',
+      }),
+    ];
+    const network = model.networks[0];
+    network.drivers = [
+      createVisualNetworkDriver({
+        type: 'Packet_Driver',
+        packetServer: 'sensor_server',
+        packetSendOperation: 'missing_send',
+        packetReceiveOperation: '',
+      }),
+      createVisualNetworkDriver({
+        type: 'Character_Packet_Driver',
+        packetServer: 'ghost_server',
+        packetSendOperation: 'sensor_op',
+        packetReceiveOperation: 'control_op',
+        characterServer: 'missing_char_server',
+        characterSendOperation: 'missing_char_send',
+        characterReceiveOperation: 'control_op',
+        characterTransmissionTime: '-2',
+      }),
+      createVisualNetworkDriver({
+        type: 'Unknown_Driver' as never,
+        packetServer: 'sensor_server',
+        packetSendOperation: 'sensor_op',
+        packetReceiveOperation: 'control_op',
+      }),
+      createVisualNetworkDriver({
+        type: 'Packet_Driver',
+        packetServer: 'orphan_server',
+        packetSendOperation: 'sensor_op',
+        packetReceiveOperation: 'control_op',
+      }),
+    ];
+    model.servers.push(
+      createVisualServer('missing_scheduler', {
+        name: 'orphan_server',
+        priority: '1',
+      }),
+    );
+    const validation = validateVisualModel(model);
+    const errors = validation.errors.join('\n');
+    expect(errors).toMatch(
+      /Network "fpn" driver 1: packet send operation "missing_send" does not exist/,
+    );
+    expect(errors).toMatch(
+      /Network "fpn" driver 1: packet receive operation is required/,
+    );
+    expect(errors).toMatch(
+      /Network "fpn" driver 2: packet server "ghost_server" does not exist/,
+    );
+    expect(errors).toMatch(
+      /Network "fpn" driver 2: character server "missing_char_server" does not exist/,
+    );
+    expect(errors).toMatch(
+      /Network "fpn" driver 2: character send operation "missing_char_send" does not exist/,
+    );
+    expect(errors).toMatch(
+      /Network "fpn" driver 2: character transmission time must be >= 0/,
+    );
+    expect(errors).toMatch(
+      /Network "fpn" driver 3: unsupported type "Unknown_Driver"/,
+    );
+    expect(errors).toMatch(
+      /Network "fpn" driver 4: packet server "orphan_server" is not attached to a schedulable scheduler or network resource/,
+    );
   });
 
   it('creates default Fixed_Priority_Network resources and validates their fields', () => {

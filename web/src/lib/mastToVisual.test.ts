@@ -150,6 +150,262 @@ describe('MAST text to visual model parser', () => {
     );
   });
 
+  it('round-trips Fixed_Priority_Network List_of_Drivers for Packet, Character and RTEP drivers', () => {
+    const text = `Model ( Model_Name => fpn_drivers );
+Processing_Resource ( Type => Regular_Processor, Name => cpu1, Speed_Factor => 1 );
+Processing_Resource ( Type => Regular_Processor, Name => cpu2, Speed_Factor => 1 );
+Processing_Resource ( Type => Regular_Processor, Name => cpu3, Speed_Factor => 1 );
+Scheduler ( Type => Primary_Scheduler, Name => sched1, Host => cpu1, Policy => ( Type => Fixed_Priority, Max_Priority => 100, Min_Priority => 1 ) );
+Scheduler ( Type => Primary_Scheduler, Name => sched2, Host => cpu2, Policy => ( Type => Fixed_Priority, Max_Priority => 100, Min_Priority => 1 ) );
+Scheduler ( Type => Primary_Scheduler, Name => sched3, Host => cpu3, Policy => ( Type => Fixed_Priority, Max_Priority => 100, Min_Priority => 1 ) );
+Processing_Resource (
+  Type => Fixed_Priority_Network,
+  Name => net,
+  Max_Priority => 600,
+  Min_Priority => 1,
+  Packet_Worst_Overhead => 25,
+  Packet_Avg_Overhead => 20,
+  Packet_Best_Overhead => 15,
+  Transmission => Full_Duplex,
+  Max_Blocking => 7.5,
+  Max_Packet_Transmission_Time => 300,
+  Min_Packet_Transmission_Time => 150,
+  Speed_Factor => 2,
+  List_of_Drivers => (
+    ( Type => Packet_Driver, Message_Partitioning => YES, RTA_Overhead_Model => COUPLED,
+      Packet_Server => pkt_srv1, Packet_Send_Operation => send1, Packet_Receive_Operation => recv1 ),
+    ( Type => Character_Packet_Driver, Message_Partitioning => NO, RTA_Overhead_Model => DECOUPLED,
+      Packet_Server => pkt_srv2, Packet_Send_Operation => send2, Packet_Receive_Operation => recv2,
+      Character_Server => char_srv, Character_Send_Operation => char_send, Character_Receive_Operation => char_recv,
+      Character_Transmission_Time => 12.5 ),
+    ( Type => RTEP_Packet_Driver, Message_Partitioning => YES, RTA_Overhead_Model => COUPLED,
+      Packet_Server => pkt_srv3, Packet_Send_Operation => send3, Packet_Receive_Operation => recv3,
+      Number_Of_Stations => 10, Token_Delay => 2.5, Failure_Timeout => 100,
+      Token_Transmission_Retries => 3, Packet_Transmission_Retries => 4,
+      Packet_Interrupt_Server => char_srv, Packet_ISR_Operation => isr_op,
+      Token_Check_Operation => tok_check, Token_Manage_Operation => tok_manage,
+      Packet_Discard_Operation => pkt_discard, Token_Retransmission_Operation => tok_retx,
+      Packet_Retransmission_Operation => pkt_retx )
+  )
+);
+Scheduling_Server ( Type => Regular, Name => pkt_srv1, Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 10, Preassigned => NO ), Scheduler => sched1 );
+Scheduling_Server ( Type => Regular, Name => pkt_srv2, Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 10, Preassigned => NO ), Scheduler => sched2 );
+Scheduling_Server ( Type => Regular, Name => char_srv, Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 9, Preassigned => NO ), Scheduler => sched2 );
+Scheduling_Server ( Type => Regular, Name => pkt_srv3, Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 10, Preassigned => NO ), Scheduler => sched3 );
+Scheduling_Server ( Type => Fixed_Priority, Name => net_srv, Server_Sched_Parameters => ( Type => Non_Preemptible_FP_Policy, The_Priority => 5, Preassigned => NO ), Server_Processing_Resource => net );
+Operation ( Type => Simple, Name => send1, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => recv1, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => send2, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => recv2, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => send3, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => recv3, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => char_send, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => char_recv, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => isr_op, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => tok_check, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => tok_manage, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => pkt_discard, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => tok_retx, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => pkt_retx, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => app_op, Worst_Case_Execution_Time => 5 );
+Transaction ( Type => Regular, Name => tx,
+  External_Events => ( ( Type => Periodic, Name => e, Period => 100 ) ),
+  Internal_Events => ( ( Type => Regular, Name => out, Timing_Requirements => ( Type => Hard_Global_Deadline, Deadline => 100, Referenced_Event => e ) ) ),
+  Event_Handlers => ( ( Type => Activity, Input_Event => e, Output_Event => out, Activity_Operation => app_op, Activity_Server => net_srv ) ) );`;
+    const parsed = parseMastToVisual(text);
+    expect(parsed.parsed).toBe(true);
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.unsupported).toEqual([]);
+    expect(parsed.unsupported.join('\n')).not.toContain(
+      'List_of_Drivers on Fixed_Priority_Network is not supported',
+    );
+    const net = parsed.model.networks[0];
+    expect(net).toMatchObject({
+      name: 'net',
+      type: 'Fixed_Priority_Network',
+      maxPriority: '600',
+      minPriority: '1',
+      packetWorstOverhead: '25',
+      packetAvgOverhead: '20',
+      packetBestOverhead: '15',
+      transmission: 'FULL_DUPLEX',
+      maxBlocking: '7.5',
+      speedFactor: '2',
+      maxPacketTransmissionTime: '300',
+      minPacketTransmissionTime: '150',
+    });
+    expect(net.drivers).toHaveLength(3);
+    expect(net.drivers[0]).toMatchObject({
+      type: 'Packet_Driver',
+      messagePartitioning: true,
+      rtaOverheadModel: 'COUPLED',
+      packetServer: 'pkt_srv1',
+      packetSendOperation: 'send1',
+      packetReceiveOperation: 'recv1',
+    });
+    expect(net.drivers[1]).toMatchObject({
+      type: 'Character_Packet_Driver',
+      messagePartitioning: false,
+      rtaOverheadModel: 'DECOUPLED',
+      packetServer: 'pkt_srv2',
+      characterServer: 'char_srv',
+      characterSendOperation: 'char_send',
+      characterReceiveOperation: 'char_recv',
+      characterTransmissionTime: '12.5',
+    });
+    expect(net.drivers[2]).toMatchObject({
+      type: 'RTEP_Packet_Driver',
+      numberOfStations: '10',
+      tokenDelay: '2.5',
+      failureTimeout: '100',
+      tokenTransmissionRetries: '3',
+      packetTransmissionRetries: '4',
+      packetInterruptServer: 'char_srv',
+      packetIsrOperation: 'isr_op',
+      tokenCheckOperation: 'tok_check',
+      tokenManageOperation: 'tok_manage',
+      packetDiscardOperation: 'pkt_discard',
+      tokenRetransmissionOperation: 'tok_retx',
+      packetRetransmissionOperation: 'pkt_retx',
+    });
+    expect(validateVisualModel(parsed.model).errors).toEqual([]);
+
+    const generated = generateMastModel(parsed.model, 'fpn_drivers', '2026-12-28');
+    expect(generated.validation.errors).toEqual([]);
+    expect(generated.text).toContain(
+      'Type                          => Fixed_Priority_Network',
+    );
+    expect(generated.text).toContain('Transmission                  => FULL_DUPLEX');
+    expect(generated.text).toContain('Max_Blocking                  => 7.5');
+    expect(generated.text).toContain('Speed_Factor                  => 2.00');
+    expect(generated.text).toContain('List_of_Drivers');
+    expect(generated.text).toContain('Type => Packet_Driver');
+    expect(generated.text).toContain('Type => Character_Packet_Driver');
+    expect(generated.text).toContain('Type => RTEP_Packet_Driver');
+    expect(generated.text).toContain('Character_Transmission_Time => 12.5');
+    expect(generated.text).toContain('Packet_Retransmission_Operation => pkt_retx');
+
+    const reparsed = parseMastToVisual(generated.text);
+    expect(reparsed.parsed).toBe(true);
+    expect(reparsed.unsupported).toEqual([]);
+    const reparsedNet = reparsed.model.networks[0];
+    expect(reparsedNet).toMatchObject({
+      type: 'Fixed_Priority_Network',
+      transmission: 'FULL_DUPLEX',
+      maxBlocking: '7.5',
+      speedFactor: '2.00',
+      packetWorstOverhead: '25.00',
+      maxPacketTransmissionTime: '300.00',
+      minPacketTransmissionTime: '150.00',
+    });
+    expect(reparsedNet.drivers).toHaveLength(3);
+    expect(reparsedNet.drivers.map((driver) => driver.type)).toEqual([
+      'Packet_Driver',
+      'Character_Packet_Driver',
+      'RTEP_Packet_Driver',
+    ]);
+    expect(reparsedNet.drivers[1]).toMatchObject({
+      characterServer: 'char_srv',
+      characterTransmissionTime: '12.5',
+      messagePartitioning: false,
+      rtaOverheadModel: 'DECOUPLED',
+    });
+    expect(reparsedNet.drivers[2]).toMatchObject({
+      numberOfStations: '10',
+      tokenDelay: '2.5',
+      failureTimeout: '100.00',
+      packetInterruptServer: 'char_srv',
+      packetRetransmissionOperation: 'pkt_retx',
+    });
+    expect(validateVisualModel(reparsed.model).errors).toEqual([]);
+
+    if (existsSync(WASM)) {
+      const dir = mkdtempSync(path.join(tmpdir(), 'mast-fpn-drivers-'));
+      try {
+        writeFileSync(path.join(dir, 'model.txt'), generated.text);
+        const run = spawnSync(
+          process.execPath,
+          ['--no-warnings', RUN_WASI, WASM, 'parse', 'model.txt'],
+          { cwd: dir, encoding: 'utf8', timeout: 30_000 },
+        );
+        expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+        expect(run.stdout).toContain('Final analysis status: DONE');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('parses inline driver servers and operations on Fixed_Priority_Network', () => {
+    const text = `Model ( Model_Name => inline_drivers );
+Processing_Resource ( Type => Fixed_Priority_Processor, Name => CPU_1, Max_Priority => 200, Min_Priority => 1 );
+Processing_Resource (
+  Type => Fixed_Priority_Network,
+  Name => net,
+  Max_Priority => 100,
+  Min_Priority => 1,
+  Packet_Worst_Overhead => 1,
+  Packet_Avg_Overhead => 1,
+  Packet_Best_Overhead => 1,
+  Max_Packet_Transmission_Time => 10,
+  Min_Packet_Transmission_Time => 10,
+  List_of_Drivers => (
+    ( Type => Packet_Driver, Message_Partitioning => NO, RTA_Overhead_Model => COUPLED,
+      Packet_Server => ( Type => Fixed_Priority, Name => inline_srv,
+        Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 5, Preassigned => NO ),
+        Server_Processing_Resource => CPU_1 ),
+      Packet_Send_Operation => ( Type => Simple, Name => inline_send, Worst_Case_Execution_Time => 2 ),
+      Packet_Receive_Operation => ( Type => Simple, Name => inline_receive, Worst_Case_Execution_Time => 2 ) )
+  )
+);
+Operation ( Type => Simple, Name => app_op, Worst_Case_Execution_Time => 1 );
+Transaction ( Type => Regular, Name => tx,
+  External_Events => ( ( Type => Periodic, Name => e, Period => 100 ) ),
+  Internal_Events => ( ( Type => Regular, Name => out, Timing_Requirements => ( Type => Hard_Global_Deadline, Deadline => 100, Referenced_Event => e ) ) ),
+  Event_Handlers => ( ( Type => Activity, Input_Event => e, Output_Event => out, Activity_Operation => app_op, Activity_Server => inline_srv ) ) );`;
+    const parsed = parseMastToVisual(text);
+    expect(parsed.parsed).toBe(true);
+    expect(parsed.unsupported).toEqual([]);
+    expect(parsed.model.servers.map((server) => server.name)).toContain('inline_srv');
+    expect(parsed.model.operations.map((operation) => operation.name)).toEqual(
+      expect.arrayContaining(['inline_send', 'inline_receive', 'app_op']),
+    );
+    expect(parsed.model.networks[0].drivers[0]).toMatchObject({
+      type: 'Packet_Driver',
+      packetServer: 'inline_srv',
+      packetSendOperation: 'inline_send',
+      packetReceiveOperation: 'inline_receive',
+    });
+    expect(validateVisualModel(parsed.model).errors).toEqual([]);
+    const generated = generateMastModel(parsed.model, 'inline_drivers', '2026-12-28');
+    expect(generated.validation.errors).toEqual([]);
+    expect(generated.text).toContain('Name => inline_srv');
+    expect(generated.text).toContain('Name => inline_send');
+    expect(generated.text).toContain('Packet_Server => inline_srv');
+    const reparsed = parseMastToVisual(generated.text);
+    expect(reparsed.unsupported).toEqual([]);
+    expect(reparsed.model.networks[0].drivers[0]).toMatchObject({
+      packetServer: 'inline_srv',
+      packetSendOperation: 'inline_send',
+      packetReceiveOperation: 'inline_receive',
+    });
+    if (existsSync(WASM)) {
+      const dir = mkdtempSync(path.join(tmpdir(), 'mast-fpn-inline-'));
+      try {
+        writeFileSync(path.join(dir, 'model.txt'), generated.text);
+        const run = spawnSync(
+          process.execPath,
+          ['--no-warnings', RUN_WASI, WASM, 'parse', 'model.txt'],
+          { cwd: dir, encoding: 'utf8', timeout: 30_000 },
+        );
+        expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+        expect(run.stdout).toContain('Final analysis status: DONE');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
   it('round-trips the linear_transactions_only network, system timers, servers and jitter', () => {
     const text = readFileSync(
       path.resolve(

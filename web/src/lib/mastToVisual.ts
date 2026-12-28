@@ -450,6 +450,19 @@ export function parseMastToVisual(text: string): MastToVisualResult {
     record: MastRecord;
     policyRecord?: MastRecord;
   }> = [];
+  const predeclaredServerNames = new Set<string>();
+  const predeclaredOperationNames = new Set<string>();
+  for (const element of elements) {
+    const record = asRecord(element.value);
+    if (!record) continue;
+    if (element.kind === 'scheduling_server') {
+      predeclaredServerNames.add(strField(record, 'name', '').trim().toLowerCase());
+    } else if (element.kind === 'operation') {
+      predeclaredOperationNames.add(strField(record, 'name', '').trim().toLowerCase());
+    }
+  }
+  const queuedInlineServerNames = new Set<string>();
+  const queuedInlineOperationNames = new Set<string>();
   const legacyContextSwitchByProcessor = new Map<
     string,
     { worst: string; avg: string; best: string }
@@ -489,6 +502,40 @@ export function parseMastToVisual(text: string): MastToVisualResult {
   };
 
   const parseDriver = (driverRecord: MastRecord) => {
+    const driverReference = (
+      fieldName: string,
+      kind: 'server' | 'operation',
+    ): string => {
+      const raw = field(driverRecord, fieldName);
+      const direct = scalar(raw);
+      if (direct !== undefined) return direct;
+      const inline = asRecord(raw);
+      if (!inline) return '';
+      const inlineName = strField(inline, 'name', '');
+      if (!inlineName.trim()) {
+        unsupported.push(
+          `Network driver: inline ${kind} in "${fieldName}" is missing Name`,
+        );
+        return '';
+      }
+      const key = inlineName.trim().toLowerCase();
+      if (kind === 'server') {
+        if (
+          !predeclaredServerNames.has(key) &&
+          !queuedInlineServerNames.has(key)
+        ) {
+          queuedInlineServerNames.add(key);
+          elements.push({ kind: 'scheduling_server', value: inline });
+        }
+      } else if (
+        !predeclaredOperationNames.has(key) &&
+        !queuedInlineOperationNames.has(key)
+      ) {
+        queuedInlineOperationNames.add(key);
+        elements.push({ kind: 'operation', value: inline });
+      }
+      return inlineName;
+    };
     const rawType = strField(driverRecord, 'type', 'Packet_Driver');
     const type =
       rawType.toLowerCase() === 'character_packet_driver'
@@ -509,23 +556,20 @@ export function parseMastToVisual(text: string): MastToVisualResult {
       messagePartitioning: boolField(driverRecord, 'message_partitioning', false),
       rtaOverheadModel:
         rtaRaw.toLowerCase() === 'decoupled' ? 'DECOUPLED' : 'COUPLED',
-      packetServer: strField(driverRecord, 'packet_server', ''),
-      packetSendOperation: strField(driverRecord, 'packet_send_operation', ''),
-      packetReceiveOperation: strField(
-        driverRecord,
+      packetServer: driverReference('packet_server', 'server'),
+      packetSendOperation: driverReference('packet_send_operation', 'operation'),
+      packetReceiveOperation: driverReference(
         'packet_receive_operation',
-        '',
+        'operation',
       ),
-      characterServer: strField(driverRecord, 'character_server', ''),
-      characterSendOperation: strField(
-        driverRecord,
+      characterServer: driverReference('character_server', 'server'),
+      characterSendOperation: driverReference(
         'character_send_operation',
-        '',
+        'operation',
       ),
-      characterReceiveOperation: strField(
-        driverRecord,
+      characterReceiveOperation: driverReference(
         'character_receive_operation',
-        '',
+        'operation',
       ),
       characterTransmissionTime: numField(
         driverRecord,
@@ -545,28 +589,24 @@ export function parseMastToVisual(text: string): MastToVisualResult {
         'packet_transmission_retries',
         '',
       ),
-      packetInterruptServer: strField(
-        driverRecord,
+      packetInterruptServer: driverReference(
         'packet_interrupt_server',
-        '',
+        'server',
       ),
-      packetIsrOperation: strField(driverRecord, 'packet_isr_operation', ''),
-      tokenCheckOperation: strField(driverRecord, 'token_check_operation', ''),
-      tokenManageOperation: strField(driverRecord, 'token_manage_operation', ''),
-      packetDiscardOperation: strField(
-        driverRecord,
+      packetIsrOperation: driverReference('packet_isr_operation', 'operation'),
+      tokenCheckOperation: driverReference('token_check_operation', 'operation'),
+      tokenManageOperation: driverReference('token_manage_operation', 'operation'),
+      packetDiscardOperation: driverReference(
         'packet_discard_operation',
-        '',
+        'operation',
       ),
-      tokenRetransmissionOperation: strField(
-        driverRecord,
+      tokenRetransmissionOperation: driverReference(
         'token_retransmission_operation',
-        '',
+        'operation',
       ),
-      packetRetransmissionOperation: strField(
-        driverRecord,
+      packetRetransmissionOperation: driverReference(
         'packet_retransmission_operation',
-        '',
+        'operation',
       ),
     });
   };
@@ -588,11 +628,7 @@ export function parseMastToVisual(text: string): MastToVisualResult {
       const type = strField(record, 'type', 'Regular_Processor');
       const name = strField(record, 'name', 'processor');
       if (type.toLowerCase() === 'fixed_priority_network') {
-        if (field(record, 'list_of_drivers') !== undefined) {
-          unsupported.push(
-            `Network "${name}": List_of_Drivers on Fixed_Priority_Network is not supported`,
-          );
-        }
+        const transmissionRaw = strField(record, 'transmission', 'HALF_DUPLEX');
         model.networks.push(
           createVisualNetwork({
             name,
@@ -602,6 +638,12 @@ export function parseMastToVisual(text: string): MastToVisualResult {
             packetWorstOverhead: numField(record, 'packet_worst_overhead', '0.00'),
             packetAvgOverhead: numField(record, 'packet_avg_overhead', '0.00'),
             packetBestOverhead: numField(record, 'packet_best_overhead', '0.00'),
+            transmission:
+              transmissionRaw.toLowerCase() === 'full_duplex'
+                ? 'FULL_DUPLEX'
+                : 'HALF_DUPLEX',
+            maxBlocking: numField(record, 'max_blocking', '0.00'),
+            speedFactor: numField(record, 'speed_factor', '1.00'),
             maxPacketTransmissionTime: numField(
               record,
               'max_packet_transmission_time',
@@ -611,6 +653,9 @@ export function parseMastToVisual(text: string): MastToVisualResult {
               record,
               'min_packet_transmission_time',
               '1.00',
+            ),
+            drivers: recordList(field(record, 'list_of_drivers')).map(
+              parseDriver,
             ),
           }),
         );

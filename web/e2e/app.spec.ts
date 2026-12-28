@@ -3035,25 +3035,20 @@ Transaction ( Type => Regular, Name => C,
     await editor.click();
     await editor.fill(`Model ( Model_Name => mixed );
 Processing_Resource ( Type => Regular_Processor, Name => cpu );
-Scheduler ( Type => Primary_Scheduler, Name => cpu, Host => cpu, Policy => ( Type => Fixed_Priority ) );
-Scheduling_Server ( Type => Regular, Name => EDF_Scheduler, Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 2, Preassigned => NO ), Scheduler => cpu );
-Processing_Resource ( Type => Fixed_Priority_Network, Name => net, Max_Priority => 100, Min_Priority => 1,
-  Packet_Worst_Overhead => 1, Packet_Avg_Overhead => 1, Packet_Best_Overhead => 1,
-  Max_Packet_Transmission_Time => 1, Min_Packet_Transmission_Time => 1,
-  List_of_Drivers => ( ( Type => Packet_Driver, Message_Partitioning => NO, RTA_Overhead_Model => COUPLED,
-    Packet_Server => EDF_Scheduler, Packet_Send_Operation => op, Packet_Receive_Operation => op ) ) );
+Scheduler ( Type => Primary_Scheduler, Name => cpu, Host => cpu, Policy => ( Type => Fixed_Priority, Max_Priority => 100, Min_Priority => 1 ) );
+Scheduling_Server ( Type => Regular, Name => srv, Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 2, Preassigned => NO ), Scheduler => cpu );
 Operation ( Type => Simple, Name => op, Worst_Case_Execution_Time => 1 );
 Transaction ( Type => Regular, Name => tx,
   External_Events => ( ( Type => Periodic, Name => ev, Period => 10 ) ),
-  Internal_Events => ( ( Type => Regular, Name => out ) ),
-  Event_Handlers => ( ( Type => Activity, Input_Event => ev, Output_Event => out, Activity_Operation => op, Activity_Server => EDF_Scheduler ) ) );`);
+  Internal_Events => ( ( Type => Regular, Name => out1, Timing_Requirements => ( Type => Hard_Global_Deadline, Deadline => 10, Referenced_Event => ev ) ), ( Type => Regular, Name => out2 ) ),
+  Event_Handlers => ( ( Type => Query_Server, Input_Event => ev, Output_Events_List => ( out1, out2 ), Request_Policy => Prioritized ) ) );`);
     await expect(page.getByTestId('save-text-button')).toBeEnabled();
     await page.getByTestId('save-text-button').click();
     await expect(page.getByTestId('text-dirty-label')).toHaveCount(0);
     await openPage(page, 'visual');
     await expect(page.getByTestId('text-visual-panel')).toBeVisible();
     await expect(page.getByTestId('text-visual-unsupported')).toContainText(
-      'List_of_Drivers on Fixed_Priority_Network is not supported',
+      'Handler in "tx": unsupported request policy "Prioritized"',
     );
     await expect(page.locator('.visual-readonly-banner')).toBeVisible();
     await expect(page.getByTestId('add-processor-button')).toBeDisabled();

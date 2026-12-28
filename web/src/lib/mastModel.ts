@@ -883,9 +883,9 @@ export function normalizeVisualModel(input: unknown): VisualModel {
                     ...driver,
                     id: driver.id ?? makeId('drv'),
                     type:
-                      driver.type === 'Character_Packet_Driver' ||
-                      driver.type === 'RTEP_Packet_Driver'
-                        ? driver.type
+                      typeof driver.type === 'string' &&
+                      driver.type.trim() !== ''
+                        ? (driver.type as NetworkDriverType)
                         : 'Packet_Driver',
                     rtaOverheadModel:
                       driver.rtaOverheadModel === 'DECOUPLED'
@@ -1316,19 +1316,25 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
       );
     }
     const isPacketNetwork = network.type === 'Packet_Based_Network';
+    const transmission = (network.transmission || 'HALF_DUPLEX').toUpperCase();
+    if (transmission !== 'HALF_DUPLEX' && transmission !== 'FULL_DUPLEX') {
+      errors.push(
+        `Network "${network.name}": transmission must be HALF_DUPLEX or FULL_DUPLEX.`,
+      );
+    }
+    const maxBlocking = parseNumber(network.maxBlocking);
+    if (!Number.isFinite(maxBlocking) || maxBlocking < 0) {
+      errors.push(`Network "${network.name}": max blocking must be >= 0.`);
+    }
+    const speedFactor = parseNumber(network.speedFactor);
+    if (!Number.isFinite(speedFactor) || speedFactor <= 0) {
+      errors.push(`Network "${network.name}": speed factor must be positive.`);
+    }
     if (isPacketNetwork) {
-      const transmission = (network.transmission || 'HALF_DUPLEX').toUpperCase();
-      if (transmission !== 'HALF_DUPLEX' && transmission !== 'FULL_DUPLEX') {
-        errors.push(
-          `Network "${network.name}": transmission must be HALF_DUPLEX or FULL_DUPLEX.`,
-        );
-      }
       for (const [field, value, allowZero] of [
         ['throughput', network.throughput, false],
-        ['max blocking', network.maxBlocking, true],
         ['max packet size', network.maxPacketSize, false],
         ['min packet size', network.minPacketSize, false],
-        ['speed factor', network.speedFactor, false],
         ['packet overhead max size', network.packetOverheadMaxSize, true],
         ['packet overhead avg size', network.packetOverheadAvgSize, true],
         ['packet overhead min size', network.packetOverheadMinSize, true],
@@ -1396,8 +1402,28 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
       );
     }
     const seenDrivers = new Set<string>();
-    for (const driver of network.drivers ?? []) {
-      const driverLabel = `${network.name} driver`;
+    const serverByName = new Map(
+      model.servers.map((item) => [item.name.trim().toLowerCase(), item]),
+    );
+    const checkDriverServerAttached = (
+      serverName: string,
+      role: string,
+      driverLabel: string,
+    ) => {
+      const server = serverByName.get(serverName.trim().toLowerCase());
+      if (!server) return;
+      const schedulerKey = server.scheduler.trim().toLowerCase();
+      if (
+        !schedulerByName.has(schedulerKey) &&
+        !networkByName.has(schedulerKey)
+      ) {
+        errors.push(
+          `${driverLabel}: ${role} "${serverName}" is not attached to a schedulable scheduler or network resource.`,
+        );
+      }
+    };
+    for (const [driverIndex, driver] of (network.drivers ?? []).entries()) {
+      const driverLabel = `Network "${network.name}" driver ${driverIndex + 1}`;
       if (
         driver.type !== 'Packet_Driver' &&
         driver.type !== 'Character_Packet_Driver' &&
@@ -1425,6 +1451,12 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
         errors.push(
           `${driverLabel}: packet server "${driver.packetServer}" does not exist.`,
         );
+      } else {
+        checkDriverServerAttached(
+          driver.packetServer,
+          'packet server',
+          driverLabel,
+        );
       }
       for (const [label, value] of [
         ['packet send operation', driver.packetSendOperation],
@@ -1444,20 +1476,24 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
           );
         }
       }
-      if (driver.type === 'Packet_Driver') {
-        if (!driver.packetSendOperation.trim()) {
-          errors.push(`${driverLabel}: packet send operation is required.`);
-        }
-        if (!driver.packetReceiveOperation.trim()) {
-          errors.push(`${driverLabel}: packet receive operation is required.`);
-        }
+      if (!driver.packetSendOperation.trim()) {
+        errors.push(`${driverLabel}: packet send operation is required.`);
+      }
+      if (!driver.packetReceiveOperation.trim()) {
+        errors.push(`${driverLabel}: packet receive operation is required.`);
       }
       for (const [label, value] of [
         ['character server', driver.characterServer ?? ''],
         ['packet interrupt server', driver.packetInterruptServer ?? ''],
       ] as const) {
-        if (value.trim() && !serverNames.has(value.trim().toLowerCase())) {
-          errors.push(`${driverLabel}: ${label} "${value}" does not exist.`);
+        if (value.trim()) {
+          if (!serverNames.has(value.trim().toLowerCase())) {
+            errors.push(
+              `${driverLabel}: ${label} "${value}" does not exist.`,
+            );
+          } else {
+            checkDriverServerAttached(value, label, driverLabel);
+          }
         }
       }
       if (
@@ -2663,8 +2699,17 @@ Model (
    Packet_Worst_Overhead         => ${fmtField(network.packetWorstOverhead, 0)},
    Packet_Avg_Overhead           => ${fmtField(network.packetAvgOverhead, 0)},
    Packet_Best_Overhead          => ${fmtField(network.packetBestOverhead, 0)},
+   Transmission                  => ${network.transmission === 'FULL_DUPLEX' ? 'FULL_DUPLEX' : 'HALF_DUPLEX'},
+   Max_Blocking                  => ${fmtField(network.maxBlocking, 0)},
    Max_Packet_Transmission_Time  => ${fmtField(network.maxPacketTransmissionTime, 1)},
-   Min_Packet_Transmission_Time  => ${fmtField(network.minPacketTransmissionTime, 1)});`);
+   Min_Packet_Transmission_Time  => ${fmtField(network.minPacketTransmissionTime, 1)},${network.drivers.length > 0 ? `
+   List_of_Drivers               =>
+      (
+${network.drivers
+  .map((driver) => indentBlock(generateNetworkDriver(driver), 8))
+  .join(',\n')}
+      ),` : ''}
+   Speed_Factor                  => ${fmtField(network.speedFactor, 1)});`);
     }
   }
 
