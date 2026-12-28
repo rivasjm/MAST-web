@@ -12,6 +12,8 @@ import {
   type SimpleTaskProjection,
 } from '../lib/simpleTasks';
 import { Icon } from './Icon';
+import { ScreenHelp } from './ScreenHelp';
+import { usePropertiesResizer } from './usePropertiesResizer';
 
 interface SimpleContextMenu {
   kind: 'task' | 'resource' | 'canvas';
@@ -48,6 +50,7 @@ export function SimpleTasksEditor({
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [selectedResourceId, setSelectedResourceId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<SimpleContextMenu | null>(null);
+  const propertiesResizer = usePropertiesResizer();
 
   const selectedTask = projection.tasks.find((task) => task.id === selectedTaskId);
   const selectedResource = projection.resources.find(
@@ -273,12 +276,25 @@ export function SimpleTasksEditor({
             New Shared Resource
           </button>
         </div>
-        <span className="visual-toolbar-hint">
-          Select a task rectangle to edit WCET, period and deadline
-        </span>
+        <ScreenHelp title="Simple tasks" icon="clock" testId="simple-help">
+          <p>
+            This screen is a compact editor for systems made of periodic tasks
+            and shared resources. Each task is shown as a rectangle with its
+            timing parameters.
+          </p>
+          <p>
+            Select a task to edit its WCET, period, deadline and scheduling
+            parameters. Shared resources use immediate ceiling semantics and
+            can be assigned to tasks.
+          </p>
+          <ul>
+            <li>Use the scheduling policy selector and RM priorities to configure the scheduler.</li>
+            <li>Right-click the canvas or a task to add, rename or delete elements.</li>
+          </ul>
+        </ScreenHelp>
       </div>
 
-      <div className="simple-editor-body">
+      <div className="simple-editor-body" style={propertiesResizer.paneStyle}>
         <div className="simple-editor-main">
           <div
             className="simple-task-canvas"
@@ -416,6 +432,13 @@ export function SimpleTasksEditor({
           </div>
         </div>
 
+        <div
+          className={`visual-properties-resizer${
+            propertiesResizer.resizing ? ' resizing' : ''
+          }`}
+          data-testid="simple-properties-resizer"
+          {...propertiesResizer.resizerProps}
+        />
         <aside
           className="visual-properties simple-properties"
           data-testid="simple-properties"
@@ -424,12 +447,18 @@ export function SimpleTasksEditor({
             <>
               <div className="visual-properties-head">
                 <div>
-                  <p className="eyebrow">Periodic task</p>
+                  <p className="eyebrow">Properties</p>
                   <h3>{selectedTask.name || '(unnamed task)'}</h3>
+                  <p
+                    className="visual-properties-type"
+                    data-testid="simple-element-type"
+                  >
+                    Periodic Task
+                  </p>
                 </div>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-icon btn-small simple-properties-delete"
+                  className="btn btn-ghost btn-icon btn-small visual-properties-delete"
                   onClick={() => {
                     onChange(deleteSimpleTask(model, selectedTask.id));
                     setSelectedTaskId(null);
@@ -586,12 +615,18 @@ export function SimpleTasksEditor({
             <>
               <div className="visual-properties-head">
                 <div>
-                  <p className="eyebrow">Shared resource</p>
+                  <p className="eyebrow">Properties</p>
                   <h3>{selectedResource.name || '(unnamed resource)'}</h3>
+                  <p
+                    className="visual-properties-type"
+                    data-testid="simple-element-type"
+                  >
+                    Immediate Ceiling Resource
+                  </p>
                 </div>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-icon btn-small simple-properties-delete"
+                  className="btn btn-ghost btn-icon btn-small visual-properties-delete"
                   onClick={() => {
                     onChange(deleteSimpleResource(model, selectedResource.id));
                     setSelectedResourceId(null);

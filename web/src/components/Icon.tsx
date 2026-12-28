@@ -9,6 +9,7 @@ export type IconName =
   | 'alertTriangle'
   | 'alertOctagon'
   | 'info'
+  | 'help'
   | 'fileText'
   | 'folderOpen'
   | 'download'
@@ -88,6 +89,13 @@ const PATHS: Record<IconName, ReactElement> = {
       <circle cx="12" cy="12" r="9" />
       <path d="M12 11v5" />
       <path d="M12 8h.01" />
+    </>
+  ),
+  help: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.4 9.3a2.7 2.7 0 1 1 3.8 2.4c-.8.4-1.2.9-1.2 1.7" />
+      <path d="M12 16.5h.01" />
     </>
   ),
   fileText: (

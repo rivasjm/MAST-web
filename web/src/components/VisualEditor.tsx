@@ -46,7 +46,9 @@ import {
 import type { VisualFocusTarget } from '../lib/workbench';
 import { HelpTip } from './HelpTip';
 import { Icon } from './Icon';
+import { ScreenHelp } from './ScreenHelp';
 import { Tabs } from './Tabs';
+import { usePropertiesResizer } from './usePropertiesResizer';
 import {
   VisualCanvasBoard,
   type CanvasLink,
@@ -801,6 +803,10 @@ function formatTimingType(timingType: string): string {
   return timingType.replace(/_/g, ' ');
 }
 
+function formatElementType(raw: string): string {
+  return raw.replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function internalEventSummary(event: VisualInternalEvent): string {
   if (!event.timingType) return 'No timing req.';
   if (event.timingType === 'Composite') {
@@ -1207,6 +1213,7 @@ export function VisualEditor({
   const [selection, setSelection] = useState<Selection | null>(null);
   const [txMenu, setTxMenu] = useState<TxContextMenuState | null>(null);
   const [canvasMenu, setCanvasMenu] = useState<CanvasContextMenuState | null>(null);
+  const propertiesResizer = usePropertiesResizer();
 
   useEffect(() => {
     if (!focusSelection) return;
@@ -2863,6 +2870,30 @@ export function VisualEditor({
       selectedOperation?.name ??
         selectedTransaction?.name ??
         '';
+
+  const selectedTypeLabel = selectedTransactionEvent
+    ? selectedTransactionEvent.source === 'external'
+      ? `${formatElementType(
+          (selectedTransactionEvent.event as VisualExternalEvent).type,
+        )} External Event`
+      : 'Internal Event'
+    : selectedTransactionHandler
+      ? `${formatElementType(selectedTransactionHandler.handler.type)} Event Handler`
+      : selectedProcessor
+        ? formatElementType(selectedProcessor.type || 'Regular_Processor')
+        : selectedNetwork
+          ? formatElementType(selectedNetwork.type)
+          : selectedScheduler
+            ? formatElementType(selectedScheduler.type || 'Primary_Scheduler')
+            : selectedServer
+              ? `${formatElementType(selectedServer.type || 'Regular')} Scheduling Server`
+              : selectedShared
+                ? formatElementType(selectedShared.type)
+                : selectedOperation
+                  ? `${formatElementType(selectedOperation.type)} Operation`
+                  : selectedTransaction
+                    ? `${formatElementType(selectedTransaction.type)} Transaction`
+                    : '';
 
   let eventDataRows: Array<[string, string]> = [];
   if (selectedTransactionEvent) {
@@ -5767,27 +5798,24 @@ export function VisualEditor({
       <>
         <div className="visual-properties-head">
           <div>
-            <p className="eyebrow">
-              {selectedTransactionEvent
-                ? selectedTransactionEvent.source === 'external'
-                  ? 'External event'
-                  : 'Internal event'
-                : selectedTransactionHandler
-                  ? 'Event handler'
-                  : 'Properties'}
-            </p>
+            <p className="eyebrow">Properties</p>
             <h3>{selectedLabel}</h3>
+            {selectedTypeLabel && (
+              <p className="visual-properties-type" data-testid="prop-element-type">
+                {selectedTypeLabel}
+              </p>
+            )}
           </div>
           <button
             type="button"
-            className="btn btn-ghost btn-icon btn-small"
+            className="btn btn-ghost btn-icon btn-small visual-properties-delete"
             onClick={deleteSelected}
             disabled={readOnly}
             title="Delete selected object"
             aria-label={`Delete ${selectedLabel}`}
             data-testid="prop-delete-button"
           >
-            <Icon name="trash" size={14} />
+            <Icon name="trash" size={21} />
           </button>
         </div>
         <div className="visual-properties-body">
@@ -6052,6 +6080,16 @@ export function VisualEditor({
     );
   };
 
+  const renderPropertiesResizer = () => (
+    <div
+      className={`visual-properties-resizer${
+        propertiesResizer.resizing ? ' resizing' : ''
+      }`}
+      data-testid="visual-properties-resizer"
+      {...propertiesResizer.resizerProps}
+    />
+  );
+
   const pageForId = page;
 
   return (
@@ -6184,9 +6222,25 @@ export function VisualEditor({
                     New Secondary Scheduler
                   </button>
                 </div>
-                  <span className="visual-toolbar-hint">Click to select · drag to arrange · right-click to select</span>
+                  <ScreenHelp title="Resources" icon="cpu" testId="visual-help-resources">
+                    <p>
+                      This screen defines the computing platform of your system:
+                      processors (CPUs), their associated schedulers, and
+                      fixed-priority networks.
+                    </p>
+                    <p>
+                      Add processors and networks here, then create primary or
+                      secondary schedulers and attach them to a processor. A
+                      secondary scheduler is hosted by a scheduling server, so
+                      create the server first on the Servers screen.
+                    </p>
+                    <ul>
+                      <li>Select a node to edit its properties in the Properties panel.</li>
+                      <li>Drag nodes to arrange the diagram, or right-click the canvas for quick actions.</li>
+                    </ul>
+                  </ScreenHelp>
               </div>
-              <div className="visual-page-body">
+              <div className="visual-page-body" style={propertiesResizer.paneStyle}>
                 <div
                   className="visual-canvas-pane"
                   onContextMenu={(event) => handleCanvasContextMenu(event, page)}
@@ -6198,6 +6252,7 @@ export function VisualEditor({
                     ariaLabel="Processing resources and schedulers diagram"
                   />
                 </div>
+                {renderPropertiesResizer()}
                 <aside className="visual-properties" data-testid="visual-properties">
                   {renderInspector()}
                 </aside>
@@ -6242,9 +6297,24 @@ export function VisualEditor({
                     RM priorities
                   </button>
                 </div>
-                  <span className="visual-toolbar-hint">Servers are grouped inside their scheduler container; edit policy and priority in Properties</span>
+                  <ScreenHelp title="Servers" icon="fileText" testId="visual-help-servers">
+                    <p>
+                      This screen defines the scheduling servers (tasks) that
+                      run on your schedulers. Servers are grouped inside their
+                      scheduler container.
+                    </p>
+                    <p>
+                      Each server sets the scheduling policy and its parameters,
+                      such as fixed priority, EDF deadline, polling or sporadic
+                      server settings, and preemption behavior.
+                    </p>
+                    <ul>
+                      <li>Select a server to edit its policy and priority in the Properties panel.</li>
+                      <li>Use RM priorities to assign rate-monotonic priorities automatically.</li>
+                    </ul>
+                  </ScreenHelp>
               </div>
-              <div className="visual-page-body">
+              <div className="visual-page-body" style={propertiesResizer.paneStyle}>
                 <div
                   className="visual-canvas-pane"
                   onContextMenu={(event) => handleCanvasContextMenu(event, page)}
@@ -6256,6 +6326,7 @@ export function VisualEditor({
                     ariaLabel="Scheduling servers diagram"
                   />
                 </div>
+                {renderPropertiesResizer()}
                 <aside className="visual-properties" data-testid="visual-properties">
                   {renderInspector()}
                 </aside>
@@ -6278,9 +6349,24 @@ export function VisualEditor({
                     New Shared Resource
                   </button>
                 </div>
-                  <span className="visual-toolbar-hint">Priority inheritance, immediate ceiling, and SRP resources</span>
+                  <ScreenHelp title="Shared resources" icon="database" testId="visual-help-shared">
+                    <p>
+                      This screen defines the shared resources that operations
+                      lock and unlock to protect critical sections and access to
+                      shared devices.
+                    </p>
+                    <p>
+                      Choose a resource type to model priority inheritance,
+                      immediate ceiling, or SRP (Stack Resource Policy)
+                      synchronization.
+                    </p>
+                    <ul>
+                      <li>Select a resource to edit its name, type and ceiling or priority settings in Properties.</li>
+                      <li>Operations reference shared resources when they lock or unlock them.</li>
+                    </ul>
+                  </ScreenHelp>
               </div>
-              <div className="visual-page-body">
+              <div className="visual-page-body" style={propertiesResizer.paneStyle}>
                 <div
                   className="visual-canvas-pane"
                   onContextMenu={(event) => handleCanvasContextMenu(event, page)}
@@ -6299,6 +6385,7 @@ export function VisualEditor({
                     />
                   )}
                 </div>
+                {renderPropertiesResizer()}
                 <aside className="visual-properties" data-testid="visual-properties">
                   {renderInspector()}
                 </aside>
@@ -6331,9 +6418,25 @@ export function VisualEditor({
                     New Composite Operation
                   </button>
                 </div>
-                  <span className="visual-toolbar-hint">Simple operations have execution times; composite and enclosing operations may reference other operations</span>
+                  <ScreenHelp title="Operations" icon="code" testId="visual-help-operations">
+                    <p>
+                      This screen defines the operations performed by event
+                      handlers, including their execution times and resource
+                      usage.
+                    </p>
+                    <p>
+                      Simple operations have a worst-case execution time and can
+                      lock and unlock shared resources. Composite and enclosing
+                      operations may reference other operations to build
+                      execution hierarchies.
+                    </p>
+                    <ul>
+                      <li>Select an operation to edit its type, timing and shared resources in Properties.</li>
+                      <li>Execution times and resource usage are used by the schedulability analysis.</li>
+                    </ul>
+                  </ScreenHelp>
               </div>
-              <div className="visual-page-body">
+              <div className="visual-page-body" style={propertiesResizer.paneStyle}>
                 <div
                   className="visual-canvas-pane"
                   onContextMenu={(event) => handleCanvasContextMenu(event, page)}
@@ -6345,6 +6448,7 @@ export function VisualEditor({
                     ariaLabel="Operations diagram"
                   />
                 </div>
+                {renderPropertiesResizer()}
                 <aside className="visual-properties" data-testid="visual-properties">
                   {renderInspector()}
                 </aside>
@@ -6367,9 +6471,24 @@ export function VisualEditor({
                     New Transaction
                   </button>
                 </div>
-                  <span className="visual-toolbar-hint">Each event handler is a box; events are clickable arrows between them</span>
+                  <ScreenHelp title="Transactions" icon="arrowRight" testId="visual-help-transactions">
+                    <p>
+                      This screen models the transactions (tasks) of your
+                      system: their external and internal events, event
+                      handlers, and the operations and servers they use.
+                    </p>
+                    <p>
+                      Each event handler is shown as a box, and events are
+                      clickable arrows between handlers. Use the canvas
+                      context menu to add events or handlers and connect them.
+                    </p>
+                    <ul>
+                      <li>Select any event, handler or transaction to edit its timing, operation and server in Properties.</li>
+                      <li>Handlers connect the task timing model to the operations and servers that execute it.</li>
+                    </ul>
+                  </ScreenHelp>
               </div>
-              <div className="visual-page-body">
+              <div className="visual-page-body" style={propertiesResizer.paneStyle}>
                 <div
                   className="visual-canvas-pane"
                   onContextMenu={(event) => handleCanvasContextMenu(event, page)}
@@ -6381,6 +6500,7 @@ export function VisualEditor({
                     ariaLabel="Transactions diagram"
                   />
                 </div>
+                {renderPropertiesResizer()}
                 <aside className="visual-properties" data-testid="visual-properties">
                   {renderInspector()}
                 </aside>
