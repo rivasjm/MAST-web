@@ -45,7 +45,7 @@ import {
 } from '../lib/mastModel';
 import type { VisualFocusTarget } from '../lib/workbench';
 import { HelpTip } from './HelpTip';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 import { ScreenHelp } from './ScreenHelp';
 import { Tabs } from './Tabs';
 import { usePropertiesResizer } from './usePropertiesResizer';
@@ -69,6 +69,16 @@ interface VisualEditorProps {
   page?: VisualPage;
   onPageChange?: (page: VisualPage) => void;
   focusSelection?: (VisualFocusTarget & { token: number }) | null;
+  restoreSelection?: {
+    token: number;
+    selection: VisualSelectionState | null;
+  } | null;
+  onRestoreSelectionApplied?: (token: number) => void;
+  onSelectionChange?: (selection: VisualSelectionState | null) => void;
+  onVisualNavigate?: (navigation: {
+    page: VisualPage;
+    selection: VisualSelectionState;
+  }) => void;
 }
 
 export type VisualPage =
@@ -88,13 +98,15 @@ type SelectionKind =
   | 'transaction-event'
   | 'transaction-handler';
 
-interface Selection {
+export interface VisualSelectionState {
   kind: SelectionKind;
   id: string;
   /** Transaction that owns an event when kind is 'transaction-event'. */
   transactionId?: string;
   eventSource?: 'external' | 'internal';
 }
+
+type Selection = VisualSelectionState;
 
 const NODE_W = 184;
 const NODE_H = 74;
@@ -469,6 +481,15 @@ function txEventRef(tx: VisualTransaction, rawName: string): TxEventRef | null {
     return { source: 'internal', id: internal.id, name: internal.name, internal };
   }
   return { source: 'unknown', id: `unknown:${name}`, name };
+}
+
+function findModelItemByName<T extends { name: string }>(
+  items: T[],
+  name: string,
+): T | undefined {
+  const key = name.trim().toLowerCase();
+  if (!key) return undefined;
+  return items.find((item) => item.name.trim().toLowerCase() === key);
 }
 
 function handlerInputNames(handler: VisualEventHandler): string[] {
@@ -865,6 +886,7 @@ interface TxCreatedRef {
 interface TxMenuItem {
   label: string;
   testId: string;
+  icon?: IconName;
   danger?: boolean;
   separatorBefore?: boolean;
   disabled?: boolean;
@@ -1225,6 +1247,10 @@ export function VisualEditor({
   page: controlledPage,
   onPageChange,
   focusSelection = null,
+  restoreSelection = null,
+  onRestoreSelectionApplied,
+  onSelectionChange,
+  onVisualNavigate,
 }: VisualEditorProps) {
   const [internalPage, setInternalPage] = useState<VisualPage>('resources');
   const page = controlledPage ?? internalPage;
@@ -1316,6 +1342,22 @@ export function VisualEditor({
   }, [focusSelection?.token]);
 
   useEffect(() => {
+    if (!restoreSelection) return;
+    setSelection(restoreSelection.selection);
+    setTxMenu(null);
+    setCanvasMenu(null);
+    onRestoreSelectionApplied?.(restoreSelection.token);
+    // Apply once per history restore request token.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restoreSelection?.token]);
+
+  useEffect(() => {
+    onSelectionChange?.(selection);
+    // Notify the host so history entries can preserve the current selection.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selection]);
+
+  useEffect(() => {
     if (!txMenu && !canvasMenu) return;
     const close = () => {
       setTxMenu(null);
@@ -1363,6 +1405,34 @@ export function VisualEditor({
     extra?: Pick<Selection, 'transactionId' | 'eventSource'>,
   ) => {
     setSelection({ kind, id, ...extra });
+  };
+
+  const openOperationFromHandler = (operationName: string) => {
+    const operation = findModelItemByName(model.operations, operationName);
+    if (!operation) return;
+    const nextSelection: VisualSelectionState = {
+      kind: 'operation',
+      id: operation.id,
+    };
+    onVisualNavigate?.({ page: 'operations', selection: nextSelection });
+    setTxMenu(null);
+    setCanvasMenu(null);
+    select('operation', operation.id);
+    setPage('operations');
+  };
+
+  const openServerFromHandler = (serverName: string) => {
+    const server = findModelItemByName(model.servers, serverName);
+    if (!server) return;
+    const nextSelection: VisualSelectionState = {
+      kind: 'server',
+      id: server.id,
+    };
+    onVisualNavigate?.({ page: 'servers', selection: nextSelection });
+    setTxMenu(null);
+    setCanvasMenu(null);
+    select('server', server.id);
+    setPage('servers');
   };
 
   const isSelected = (kind: SelectionKind, id: string) =>
@@ -2760,15 +2830,13 @@ export function VisualEditor({
                   selection?.kind === 'transaction-handler' &&
                   selection.transactionId === transaction.id &&
                   selection.id === handler.id;
-                const handlerOperation = model.operations.find(
-                  (item) =>
-                    item.name.trim().toLowerCase() ===
-                    handler.operation.trim().toLowerCase(),
+                const handlerOperation = findModelItemByName(
+                  model.operations,
+                  handler.operation,
                 );
-                const handlerServer = model.servers.find(
-                  (item) =>
-                    item.name.trim().toLowerCase() ===
-                    handler.server.trim().toLowerCase(),
+                const handlerServer = findModelItemByName(
+                  model.servers,
+                  handler.server,
                 );
                 const box = handlerBoxContent(handler, handlerOperation, handlerServer);
                 return (
@@ -3184,52 +3252,108 @@ export function VisualEditor({
               )}
             </div>
             <div className="visual-field-grid">
-              <Field label="Operation">
-                <select
-                  value={handler.operation}
-                  onChange={(input) =>
-                    updateHandler(tx.id, handler.id, {
-                      operation: input.target.value,
-                    })
-                  }
-                  data-testid={`tx-handler-operation-${handlerIndex}`}
-                >
-                  <option value="">(none)</option>
-                  {withCurrent(
-                    model.operations.map((operation) => operation.name),
+              <div className="visual-field-with-action">
+                <Field label="Operation">
+                  <select
+                    value={handler.operation}
+                    onChange={(input) =>
+                      updateHandler(tx.id, handler.id, {
+                        operation: input.target.value,
+                      })
+                    }
+                    data-testid={`tx-handler-operation-${handlerIndex}`}
+                  >
+                    <option value="">(none)</option>
+                    {withCurrent(
+                      model.operations.map((operation) => operation.name),
+                      handler.operation,
+                    )
+                      .filter(Boolean)
+                      .map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                  </select>
+                </Field>
+                {(() => {
+                  const operation = findModelItemByName(
+                    model.operations,
                     handler.operation,
-                  )
-                    .filter(Boolean)
-                    .map((name) => (
-                      <option key={name} value={name}>
-                        {name}
-                      </option>
-                    ))}
-                </select>
-              </Field>
-              <Field label="Server">
-                <select
-                  value={handler.server}
-                  onChange={(input) =>
-                    updateHandler(tx.id, handler.id, {
-                      server: input.target.value,
-                    })
-                  }
-                  data-testid={`tx-handler-server-${handlerIndex}`}
-                >
-                  <option value="">(none)</option>
-                  {withCurrent(
-                    model.servers.map((server) => server.name),
+                  );
+                  return (
+                    <button
+                      type="button"
+                      className="visual-field-link-button"
+                      onClick={() => openOperationFromHandler(handler.operation)}
+                      disabled={!operation}
+                      title={
+                        operation
+                          ? `Open operation ${operation.name} in Operations`
+                          : 'No matching operation to open'
+                      }
+                      aria-label={
+                        operation
+                          ? `Open operation ${operation.name}`
+                          : 'Open operation'
+                      }
+                      data-testid={`tx-handler-open-operation-${handlerIndex}`}
+                    >
+                      <Icon name="arrowRight" size={12} />
+                    </button>
+                  );
+                })()}
+              </div>
+              <div className="visual-field-with-action">
+                <Field label="Server">
+                  <select
+                    value={handler.server}
+                    onChange={(input) =>
+                      updateHandler(tx.id, handler.id, {
+                        server: input.target.value,
+                      })
+                    }
+                    data-testid={`tx-handler-server-${handlerIndex}`}
+                  >
+                    <option value="">(none)</option>
+                    {withCurrent(
+                      model.servers.map((server) => server.name),
+                      handler.server,
+                    )
+                      .filter(Boolean)
+                      .map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                  </select>
+                </Field>
+                {(() => {
+                  const server = findModelItemByName(
+                    model.servers,
                     handler.server,
-                  )
-                    .filter(Boolean)
-                    .map((name) => (
-                      <option key={name} value={name}>
-                        {name}
-                      </option>
-                    ))}
-                </select>
-              </Field>
+                  );
+                  return (
+                    <button
+                      type="button"
+                      className="visual-field-link-button"
+                      onClick={() => openServerFromHandler(handler.server)}
+                      disabled={!server}
+                      title={
+                        server
+                          ? `Open server ${server.name} in Servers`
+                          : 'No matching server to open'
+                      }
+                      aria-label={
+                        server ? `Open server ${server.name}` : 'Open server'
+                      }
+                      data-testid={`tx-handler-open-server-${handlerIndex}`}
+                    >
+                      <Icon name="arrowRight" size={12} />
+                    </button>
+                  );
+                })()}
+              </div>
             </div>
           </>
         )}
@@ -5987,6 +6111,39 @@ export function VisualEditor({
       } else if (target.kind === 'handler') {
         add('Add event handler after', 'tx-menu-add-handler-after', 'handler', 'after');
         add('Add internal event after', 'tx-menu-add-internal-event-after', 'internal-event', 'after');
+        const handler = tx.handlers.find((item) => item.id === target.id);
+        if (
+          handler &&
+          (handler.type === 'Activity' ||
+            handler.type === 'System_Timed_Activity')
+        ) {
+          const operation = findModelItemByName(
+            model.operations,
+            handler.operation,
+          );
+          const server = findModelItemByName(model.servers, handler.server);
+          txMenuItems.push({
+            label: 'Open operation',
+            testId: 'tx-menu-open-operation',
+            icon: 'arrowRight',
+            separatorBefore: true,
+            disabled: !operation,
+            title: operation
+              ? `Open operation ${operation.name} in Operations`
+              : 'No matching operation to open',
+            action: () => openOperationFromHandler(handler.operation),
+          });
+          txMenuItems.push({
+            label: 'Open server',
+            testId: 'tx-menu-open-server',
+            icon: 'arrowRight',
+            disabled: !server,
+            title: server
+              ? `Open server ${server.name} in Servers`
+              : 'No matching server to open',
+            action: () => openServerFromHandler(handler.server),
+          });
+        }
         remove('Delete event handler');
       } else if (target.kind === 'external-event') {
         add('Add event handler after', 'tx-menu-add-handler-after', 'handler', 'after');
@@ -6630,7 +6787,10 @@ export function VisualEditor({
                   item.action();
                 }}
               >
-                <Icon name={item.danger ? 'trash' : 'plus'} size={12} />
+                <Icon
+                  name={item.danger ? 'trash' : item.icon ?? 'plus'}
+                  size={12}
+                />
                 {item.label}
               </button>
             </Fragment>

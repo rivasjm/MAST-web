@@ -6067,6 +6067,49 @@ select:disabled {
   gap: 2px;
 }
 
+.visual-field-with-action {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.visual-field-with-action > .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.visual-field-link-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--accent-strong);
+  cursor: pointer;
+}
+
+.visual-field-link-button:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.visual-field-link-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.visual-field-link-button:disabled {
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .visual-field > span {
   font-size: 9.5px;
   letter-spacing: 0.05em;

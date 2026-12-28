@@ -7,7 +7,11 @@ import {
   type TimelineStatsUiState,
 } from './components/TimelineEditor';
 import { TextEditor } from './components/TextEditor';
-import { VisualEditor, type VisualPage } from './components/VisualEditor';
+import {
+  VisualEditor,
+  type VisualPage,
+  type VisualSelectionState,
+} from './components/VisualEditor';
 import { AnalysisPage } from './components/AnalysisPage';
 import { BottomDock } from './components/BottomDock';
 import { Explorer } from './components/Explorer';
@@ -233,10 +237,16 @@ function comparableModelText(text: string): string {
     .trim();
 }
 
+interface VisualHistoryState {
+  page: VisualPage;
+  selection: VisualSelectionState | null;
+}
+
 interface AppHistoryState {
   mastWeb: true;
   caseId: string | null;
   page: EditorPage | null;
+  visual?: VisualHistoryState;
 }
 
 const EDITOR_PAGES: EditorPage[] = [
@@ -245,6 +255,14 @@ const EDITOR_PAGES: EditorPage[] = [
   'text',
   'analysis',
   'timeline',
+];
+
+const VISUAL_PAGES: VisualPage[] = [
+  'resources',
+  'servers',
+  'shared',
+  'operations',
+  'transactions',
 ];
 
 function parseAppHistoryState(value: unknown): AppHistoryState | null {
@@ -257,14 +275,57 @@ function parseAppHistoryState(value: unknown): AppHistoryState | null {
     EDITOR_PAGES.includes(state.page as EditorPage)
       ? (state.page as EditorPage)
       : null;
-  return { mastWeb: true, caseId, page };
+  let visual: VisualHistoryState | undefined;
+  if (state.visual && typeof state.visual === 'object') {
+    const raw = state.visual as {
+      page?: unknown;
+      selection?: unknown;
+    };
+    if (
+      typeof raw.page === 'string' &&
+      VISUAL_PAGES.includes(raw.page as VisualPage)
+    ) {
+      let selection: VisualSelectionState | null | undefined;
+      if (raw.selection === null) {
+        selection = null;
+      } else if (raw.selection && typeof raw.selection === 'object') {
+        const rawSelection = raw.selection as Partial<VisualSelectionState>;
+        if (
+          typeof rawSelection.kind === 'string' &&
+          typeof rawSelection.id === 'string'
+        ) {
+          selection = {
+            kind: rawSelection.kind,
+            id: rawSelection.id,
+            ...(typeof rawSelection.transactionId === 'string'
+              ? { transactionId: rawSelection.transactionId }
+              : {}),
+            ...(rawSelection.eventSource === 'external' ||
+            rawSelection.eventSource === 'internal'
+              ? { eventSource: rawSelection.eventSource }
+              : {}),
+          };
+        }
+      }
+      if (selection !== undefined) {
+        visual = { page: raw.page as VisualPage, selection };
+      }
+    }
+  }
+  return { mastWeb: true, caseId, page, ...(visual ? { visual } : {}) };
 }
 
 function appHistoryState(
   caseId: string | null,
   page: EditorPage | null,
+  visual?: VisualHistoryState,
 ): AppHistoryState {
-  return { mastWeb: true, caseId, page: caseId ? page : null };
+  return {
+    mastWeb: true,
+    caseId,
+    page: caseId ? page : null,
+    ...(caseId && page === 'visual' && visual ? { visual } : {}),
+  };
 }
 
 function latestAnalysisSnapshots(
@@ -353,6 +414,14 @@ export default function App() {
     token: number;
     target: VisualFocusTarget;
   } | null>(null);
+  const [visualSelectionRestore, setVisualSelectionRestore] = useState<{
+    caseId: string;
+    token: number;
+    selection: VisualSelectionState | null;
+  } | null>(null);
+  const visualSelectionRef = useRef<Record<string, VisualSelectionState | null>>(
+    {},
+  );
   const [bottomPanelOpen, setBottomPanelOpen] = useState(false);
   const [bottomPanelTab, setBottomPanelTab] = useState<BottomTab>(
     initialDraft?.bottomPanelTab ?? 'problems',
@@ -973,14 +1042,28 @@ export default function App() {
       setOpenCaseIds((previous) =>
         previous.includes(system.id) ? previous : [...previous, system.id],
       );
+      const restoreVisualState = () => {
+        if (!next.visual) return;
+        setVisualPages((previous) => ({
+          ...previous,
+          [system.id]: next.visual!.page,
+        }));
+        setVisualSelectionRestore({
+          caseId: system.id,
+          token: Date.now(),
+          selection: next.visual!.selection,
+        });
+      };
       if (activeCaseIdRef.current === system.id) {
         setSelectedCaseId(system.id);
         setCasePages((previous) => ({
           ...previous,
           [system.id]: resolvedPage,
         }));
+        restoreVisualState();
         return;
       }
+      restoreVisualState();
       activateCase(system.id, resolvedPage);
     };
     window.addEventListener('popstate', onPopState);
@@ -3190,6 +3273,51 @@ export default function App() {
                                     }
                                   : null
                               }
+                              restoreSelection={
+                                visualSelectionRestore &&
+                                visualSelectionRestore.caseId === activeCaseId
+                                  ? {
+                                      token: visualSelectionRestore.token,
+                                      selection: visualSelectionRestore.selection,
+                                    }
+                                  : null
+                              }
+                              onRestoreSelectionApplied={(token) => {
+                                setVisualSelectionRestore((current) =>
+                                  current && current.token === token
+                                    ? null
+                                    : current,
+                                );
+                              }}
+                              onSelectionChange={(nextSelection) => {
+                                if (activeCaseId) {
+                                  visualSelectionRef.current[activeCaseId] =
+                                    nextSelection;
+                                }
+                              }}
+                              onVisualNavigate={(navigation) => {
+                                if (!activeCaseId) return;
+                                const currentVisualPage =
+                                  visualPages[activeCaseId] ?? 'resources';
+                                const currentSelection =
+                                  visualSelectionRef.current[activeCaseId] ?? null;
+                                window.history.replaceState(
+                                  appHistoryState(activeCaseId, 'visual', {
+                                    page: currentVisualPage,
+                                    selection: currentSelection,
+                                  }),
+                                  '',
+                                  window.location.href,
+                                );
+                                window.history.pushState(
+                                  appHistoryState(activeCaseId, 'visual', {
+                                    page: navigation.page,
+                                    selection: navigation.selection,
+                                  }),
+                                  '',
+                                  window.location.href,
+                                );
+                              }}
                               onChange={handleVisualChange}
                               onSave={() => void handleSaveVisual()}
                               onDiscard={handleDiscardChanges}

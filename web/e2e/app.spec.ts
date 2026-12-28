@@ -2225,6 +2225,33 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     await page.getByTestId('tx-activity-t_1-1').click();
     await expect(page.getByTestId('tx-handler-operation-1')).toHaveValue('s1');
     await expect(page.getByTestId('tx-handler-server-1')).toHaveValue('task_1');
+
+    // Sidebar arrow buttons navigate to the handler's operation and server,
+    // and browser Back restores the transaction handler selection.
+    await page.getByTestId('tx-handler-open-operation-1').click();
+    await expect(page.getByTestId('visual-tab-operations')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.getByTestId('prop-operation-name')).toHaveValue('s1');
+    await page.goBack();
+    await expect(page.getByTestId('visual-tab-transactions')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.getByTestId('tx-handler-operation-1')).toHaveValue('s1');
+    await page.getByTestId('tx-handler-open-server-1').click();
+    await expect(page.getByTestId('visual-tab-servers')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.getByTestId('prop-server-name')).toHaveValue('task_1');
+    await page.goBack();
+    await expect(page.getByTestId('visual-tab-transactions')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.getByTestId('tx-handler-server-1')).toHaveValue('task_1');
     // Selecting events/activities alone does not convert the text case.
     expect(errors).toEqual([]);
   });
@@ -2545,6 +2572,8 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     await expect(menu).toContainText('Add internal event after');
     await expect(menu).not.toContainText('Add external event');
     await expect(menu).not.toContainText('before');
+    await expect(menu).toContainText('Open operation');
+    await expect(menu).toContainText('Open server');
     await expect(menu).toContainText('Delete event handler');
     await page.getByTestId('tx-menu-add-handler-after').click();
     await expect(
