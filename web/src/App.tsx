@@ -1745,7 +1745,10 @@ export default function App() {
           : recoveredCaseId;
       let openIds = draftOpen;
       if (openIds.length === 0 && activeId) openIds = [activeId];
-      if (openIds.length === 0 && systems.length > 0) {
+      // Auto-open a starter system only on a brand-new workspace. If a draft
+      // exists with no open/active systems (e.g. after Reset or closing every
+      // tab), preserve that empty workspace across refreshes.
+      if (openIds.length === 0 && systems.length > 0 && !initialDraft) {
         const preferred =
           systems.find((item) => item.origin === VISUAL_TEMPLATE_ORIGIN) ??
           systems[0];
@@ -2810,7 +2813,21 @@ export default function App() {
       clearDraft();
       await ensureBuiltInCases([], 'reset');
       // After a full reset, start with the initial systems listed but none
-      // open; the user picks a system explicitly.
+      // open; the user picks a system explicitly. Persist that empty state so
+      // a browser refresh does not auto-open a starter system.
+      saveDraft({
+        version: 2,
+        view: 'workspace',
+        activeSystemId: null,
+        selectedExampleId: null,
+        editorTab: 'visual',
+        activeKey: 'none',
+        drafts: {},
+        openCaseIds: [],
+        casePages: {},
+        bottomPanelTab: 'problems',
+        bottomPanelOpen: false,
+      });
       await refreshStorageEstimate();
     } catch (error) {
       handleStorageError(error, 'Could not reset');

@@ -3902,6 +3902,17 @@ Transaction ( Type => Regular, Name => tx,
     await expect(page.getByTestId('log-table')).toContainText(
       `Reset to ${SEEDED_CASES} initial systems`,
     );
+
+    // Refreshing the browser keeps the post-Reset empty workspace.
+    await page.reload({ waitUntil: 'networkidle' });
+    await expect(
+      page.getByTestId('example-dir-toggle-root').locator('.count-pill'),
+    ).toHaveText(String(SEEDED_CASES));
+    await expect(page.getByTestId('status-active-case')).toContainText(
+      'No system open',
+    );
+    await expect(page.getByTestId('editor-empty')).toBeVisible();
+    await expect(page.getByTestId('editor-tab')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
