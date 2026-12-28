@@ -968,11 +968,6 @@ export function ResultsTabs({
               MAST text
             </button>
           </div>
-          <span className="results-mode-note">
-            {mode === 'visual'
-              ? 'Global, processor, transaction and task results'
-              : 'Raw mast_analysis output'}
-          </span>
         </div>
         <div className="result-actions">
           <button

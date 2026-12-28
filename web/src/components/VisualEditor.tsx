@@ -118,13 +118,23 @@ function serverPolicyLabel(server: VisualServer): string {
   }
   return `Fixed priority P=${server.priority}`;
 }
+
+function serverSchedulingParameterSummary(server: VisualServer): string {
+  if (server.policy === 'edf') {
+    return `Deadline ${server.deadline.trim() || '—'}`;
+  }
+  if (server.policy === 'sporadic_server') {
+    return `Priority ${server.normalPriority?.trim() || server.priority.trim() || '—'}`;
+  }
+  return `Priority ${server.priority.trim() || '—'}`;
+}
 const TX_W = 330;
 const TX_EVENT_W = 98;
 const TX_ACTIVITY_W = 142;
 const TX_FLOW_GAP = 4;
 const TX_FLOW_PAD = 8;
 const TX_HEADER_H = 27;
-const TX_ROW_H = 50;
+const TX_ROW_H = 56;
 const TX_ROW_GAP = 6;
 
 function uniqueName(existing: string[], base: string): string {
@@ -479,15 +489,25 @@ function handlerOutputNames(handler: VisualEventHandler): string[] {
   return handler.outputEvent.trim() !== '' ? [handler.outputEvent] : [];
 }
 
-function handlerBoxContent(handler: VisualEventHandler): {
+function handlerBoxContent(
+  handler: VisualEventHandler,
+  operation?: VisualOperation,
+  server?: VisualServer,
+): {
   title: string;
   subtitle: string;
+  meta?: string;
   badge?: string;
 } {
   if (handler.type === 'Activity' || handler.type === 'System_Timed_Activity') {
+    const metaParts = [
+      `C=${operation?.worstExecution.trim() || '—'}`,
+      ...(server ? [serverSchedulingParameterSummary(server)] : []),
+    ];
     return {
       title: handler.operation || '(no operation)',
       subtitle: handler.server || '(no server)',
+      meta: metaParts.join(' · '),
       badge: handler.type === 'System_Timed_Activity' ? 'system timed' : undefined,
     };
   }
@@ -2738,7 +2758,17 @@ export function VisualEditor({
                   selection?.kind === 'transaction-handler' &&
                   selection.transactionId === transaction.id &&
                   selection.id === handler.id;
-                const box = handlerBoxContent(handler);
+                const handlerOperation = model.operations.find(
+                  (item) =>
+                    item.name.trim().toLowerCase() ===
+                    handler.operation.trim().toLowerCase(),
+                );
+                const handlerServer = model.servers.find(
+                  (item) =>
+                    item.name.trim().toLowerCase() ===
+                    handler.server.trim().toLowerCase(),
+                );
+                const box = handlerBoxContent(handler, handlerOperation, handlerServer);
                 return (
                   <button
                     type="button"
@@ -2752,7 +2782,9 @@ export function VisualEditor({
                     }}
                     data-testid={`tx-activity-${transaction.name}-${placement.handlerIndex}`}
                     data-handler-type={handler.type}
-                    title={`${handler.type}: ${box.subtitle} (right-click for actions)`}
+                    title={`${handler.type}: ${box.title} @ ${box.subtitle}${
+                      box.meta ? ` · ${box.meta}` : ''
+                    } (right-click for actions)`}
                     onClick={(domEvent) => {
                       domEvent.stopPropagation();
                       select('transaction-handler', handler.id, {
@@ -2775,6 +2807,9 @@ export function VisualEditor({
                   >
                     <span className="tx-activity-title">{box.title}</span>
                     <span className="tx-activity-server">{box.subtitle}</span>
+                    {box.meta && (
+                      <span className="tx-activity-meta">{box.meta}</span>
+                    )}
                     {box.badge && (
                       <span className="tx-activity-badge">{box.badge}</span>
                     )}

@@ -5920,6 +5920,16 @@ select:disabled {
   color: var(--text-2);
 }
 
+.tx-activity-meta {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 8px;
+  color: var(--muted);
+}
+
 .tx-activity-badge {
   margin-top: 1px;
   font-size: 7.5px;

@@ -4,6 +4,7 @@ import { SimpleTasksEditor } from './components/SimpleTasksEditor';
 import {
   TimelineEditor,
   type TimelineSimulationSnapshot,
+  type TimelineStatsUiState,
 } from './components/TimelineEditor';
 import { TextEditor } from './components/TextEditor';
 import { VisualEditor, type VisualPage } from './components/VisualEditor';
@@ -376,6 +377,7 @@ export default function App() {
   const [timelineSimulations, setTimelineSimulations] = useState<
     Record<string, TimelineSimulationSnapshot>
   >({});
+  const timelineStatsUiRef = useRef<Record<string, TimelineStatsUiState>>({});
   const [jumpToLine, setJumpToLine] = useState<{
     line: number;
     token: number;
@@ -3437,6 +3439,16 @@ export default function App() {
                           dirty={hasUnsavedChanges}
                           simulation={activeTimelineSimulation}
                           outdated={timelineOutdated}
+                          statsUi={
+                            activeCaseId
+                              ? timelineStatsUiRef.current[activeCaseId]
+                              : undefined
+                          }
+                          onStatsUiChange={(nextStatsUi) => {
+                            if (activeCaseId) {
+                              timelineStatsUiRef.current[activeCaseId] = nextStatsUi;
+                            }
+                          }}
                           onSimulate={(nextResult) => {
                             if (!activeCaseId) return;
                             const caseId = activeCaseId;

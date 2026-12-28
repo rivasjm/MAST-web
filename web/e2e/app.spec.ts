@@ -1167,6 +1167,14 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.getByTestId('timeline-stats-body')).toBeVisible();
     await expect(statsToggle).toContainText('50.0% busy');
     await expect(statsToggle).toContainText('17 jobs');
+    // Switching tabs and returning keeps the statistics panel expanded.
+    await page.getByTestId('page-tab-analysis').click();
+    await page.getByTestId('page-tab-timeline').click();
+    await expect(page.getByTestId('timeline-stats-body')).toBeVisible();
+    await expect(page.getByTestId('timeline-stats-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
     const statsBox = await statsPanel.boundingBox();
     const scrollBox = await page.getByTestId('timeline-scroll').boundingBox();
     const dockBox = await page.locator('.bottom-dock').boundingBox();
@@ -1315,7 +1323,10 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.getByTestId('timeline-not-simulated')).toHaveCount(0);
     await expect(page.getByTestId('timeline-scroll')).toBeVisible();
     await expect(page.getByTestId('timeline-outdated')).toHaveCount(0);
-    await page.getByTestId('timeline-stats-toggle').click();
+    await expect(page.getByTestId('timeline-stats-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
     await expect(page.getByTestId('timeline-stats-analysis')).toContainText(
       'MAST WCRT from default analysis',
     );

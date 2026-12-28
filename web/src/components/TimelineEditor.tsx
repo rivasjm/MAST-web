@@ -54,12 +54,19 @@ export interface TimelineSimulationSnapshot {
   sourceSignature: string;
 }
 
+export interface TimelineStatsUiState {
+  open: boolean;
+  height: number | null;
+}
+
 interface TimelineEditorProps {
   projection: TimelineSystemProjection;
   systemName: string;
   dirty: boolean;
   simulation: TimelineSimulationSnapshot | null;
   outdated: boolean;
+  statsUi?: TimelineStatsUiState;
+  onStatsUiChange?: (state: TimelineStatsUiState) => void;
   onSimulate: (result: TimelineResult) => void;
   analysis: TimelineAnalysisInfo;
 }
@@ -177,6 +184,8 @@ export function TimelineEditor({
   dirty,
   simulation,
   outdated,
+  statsUi,
+  onStatsUiChange,
   onSimulate,
   analysis,
 }: TimelineEditorProps) {
@@ -198,8 +207,10 @@ export function TimelineEditor({
   const [expandedProcessorIds, setExpandedProcessorIds] = useState<Set<string>>(
     () => new Set(),
   );
-  const [statsOpen, setStatsOpen] = useState(false);
-  const [statsHeight, setStatsHeight] = useState<number | null>(null);
+  const [statsOpen, setStatsOpen] = useState(() => statsUi?.open ?? false);
+  const [statsHeight, setStatsHeight] = useState<number | null>(
+    () => statsUi?.height ?? null,
+  );
   const [statsResizing, setStatsResizing] = useState(false);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const statsPanelRef = useRef<HTMLElement | null>(null);
@@ -219,6 +230,12 @@ export function TimelineEditor({
   const [exportFrom, setExportFrom] = useState('0');
   const [exportTo, setExportTo] = useState(() => String(initialHorizon));
   const [exportError, setExportError] = useState('');
+
+  useEffect(() => {
+    onStatsUiChange?.({ open: statsOpen, height: statsHeight });
+    // Persist the panel UI state so switching tabs and returning restores it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [statsOpen, statsHeight]);
 
   useEffect(() => {
     if (!simulation) {
