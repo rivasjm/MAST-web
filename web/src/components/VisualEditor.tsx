@@ -506,9 +506,11 @@ function handlerBoxContent(
     ];
     return {
       title: handler.operation || '(no operation)',
-      subtitle: handler.server || '(no server)',
+      subtitle:
+        handler.type === 'System_Timed_Activity'
+          ? 'System Timed Activity'
+          : 'Activity',
       meta: metaParts.join(' · '),
-      badge: handler.type === 'System_Timed_Activity' ? 'system timed' : undefined,
     };
   }
   if (handler.type === 'Concentrator' || handler.type === 'Barrier') {
@@ -2782,9 +2784,13 @@ export function VisualEditor({
                     }}
                     data-testid={`tx-activity-${transaction.name}-${placement.handlerIndex}`}
                     data-handler-type={handler.type}
-                    title={`${handler.type}: ${box.title} @ ${box.subtitle}${
-                      box.meta ? ` · ${box.meta}` : ''
-                    } (right-click for actions)`}
+                    title={
+                      box.meta
+                        ? `${handler.type}: ${box.title}${
+                            handler.server ? ` @ ${handler.server}` : ''
+                          } · ${box.meta} (right-click for actions)`
+                        : `${handler.type}: ${box.subtitle} (right-click for actions)`
+                    }
                     onClick={(domEvent) => {
                       domEvent.stopPropagation();
                       select('transaction-handler', handler.id, {

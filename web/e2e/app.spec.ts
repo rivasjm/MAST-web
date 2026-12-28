@@ -2194,9 +2194,11 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
       page.locator('[data-testid^="tx-activity-t_1-"]'),
     ).toHaveCount(2);
     await expect(page.getByTestId('tx-activity-t_1-0')).toContainText('i1');
-    await expect(page.getByTestId('tx-activity-t_1-0')).toContainText('isr_1');
+    await expect(page.getByTestId('tx-activity-t_1-0')).toContainText('Activity');
+    await expect(page.getByTestId('tx-activity-t_1-0')).toContainText('C=');
     await expect(page.getByTestId('tx-activity-t_1-1')).toContainText('s1');
-    await expect(page.getByTestId('tx-activity-t_1-1')).toContainText('task_1');
+    await expect(page.getByTestId('tx-activity-t_1-1')).toContainText('Activity');
+    await expect(page.getByTestId('tx-activity-t_1-1')).toContainText('C=');
     await expect(page.getByTestId('tx-event-t_1-e1')).toBeVisible();
     await expect(page.getByTestId('tx-event-t_1-i1')).toBeVisible();
     await expect(page.getByTestId('tx-event-t_1-o1')).toBeVisible();
@@ -2311,7 +2313,9 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     // Back to a System_Timed_Activity.
     await typeSelect.selectOption('System_Timed_Activity');
     await expectGenerated('Type => System_Timed_Activity');
-    await expect(page.getByTestId('tx-activity-sensor-0')).toContainText('system timed');
+    await expect(page.getByTestId('tx-activity-sensor-0')).toContainText(
+      'System Timed Activity',
+    );
     expect(errors).toEqual([]);
   });
 
