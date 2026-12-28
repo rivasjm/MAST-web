@@ -20,13 +20,18 @@ import {
   createVisualScheduler,
   createVisualServer,
   createVisualSharedResource,
+  createVisualSimpleTimingRequirement,
   createVisualTransaction,
+  SIMPLE_TIMING_REQUIREMENT_TYPES,
+  TIMING_REQUIREMENT_TYPES,
   type ExternalEventType,
   type ServerPolicy,
   type SharedResourceType,
   type SchedulerPolicy,
+  type SimpleTimingRequirementType,
   type TimingRequirementType,
   type VisualEventHandlerType,
+  type VisualSimpleTimingRequirement,
   type VisualModel,
   type VisualProcessor,
   type VisualServer,
@@ -330,25 +335,50 @@ const SHARED_TYPES: SharedResourceType[] = [
   'SRP_Resource',
 ];
 
-const TIMING_TYPES: TimingRequirementType[] = [
-  'Hard_Global_Deadline',
-  'Soft_Global_Deadline',
-  'Hard_Local_Deadline',
-  'Soft_Local_Deadline',
-];
-
 function timingTypeFromText(
   value: string,
   unsupported: string[],
   label: string,
 ): TimingRequirementType | '' {
   if (!value) return '';
-  const match = TIMING_TYPES.find(
+  const match = TIMING_REQUIREMENT_TYPES.find(
     (item) => item.toLowerCase() === value.trim().toLowerCase(),
   );
   if (match) return match;
   unsupported.push(`${label}: unsupported timing requirement "${value}"`);
   return 'Hard_Global_Deadline';
+}
+
+function simpleTimingTypeFromText(
+  value: string,
+  unsupported: string[],
+  label: string,
+): SimpleTimingRequirementType {
+  const match = SIMPLE_TIMING_REQUIREMENT_TYPES.find(
+    (item) => item.toLowerCase() === value.trim().toLowerCase(),
+  );
+  if (match) return match;
+  unsupported.push(`${label}: unsupported timing requirement "${value}"`);
+  return 'Hard_Global_Deadline';
+}
+
+function parseSimpleTimingRequirementRecord(
+  record: MastRecord,
+  unsupported: string[],
+  label: string,
+): VisualSimpleTimingRequirement {
+  const type = simpleTimingTypeFromText(
+    strField(record, 'type', 'Hard_Global_Deadline'),
+    unsupported,
+    label,
+  );
+  return createVisualSimpleTimingRequirement({
+    type,
+    deadline: numField(record, 'deadline', ''),
+    referencedEvent: strField(record, 'referenced_event', ''),
+    ratio: numField(record, 'ratio', ''),
+    maxOutputJitter: numField(record, 'max_output_jitter', ''),
+  });
 }
 
 function eventTypeFromText(
@@ -850,14 +880,40 @@ export function parseMastToVisual(text: string): MastToVisualResult {
                 `Internal event "${eventName}"`,
               )
             : '';
+          if (timingRecord && timingType === 'Composite') {
+            const requirements = recordList(
+              field(timingRecord, 'requirements_list'),
+            ).map((requirementRecord, reqIndex) =>
+              parseSimpleTimingRequirementRecord(
+                requirementRecord,
+                unsupported,
+                `Internal event "${eventName}" requirement ${reqIndex + 1}`,
+              ),
+            );
+            return createVisualInternalEvent(eventName, {
+              timingType,
+              deadline: '',
+              referencedEvent: '',
+              ratio: '',
+              maxOutputJitter: '',
+              compositeRequirements: requirements,
+            });
+          }
           return createVisualInternalEvent(eventName, {
             timingType,
             deadline: timingRecord
               ? numField(timingRecord, 'deadline', '')
               : '',
             referencedEvent: timingRecord
-              ? numField(timingRecord, 'referenced_event', '')
+              ? strField(timingRecord, 'referenced_event', '')
               : '',
+            ratio: timingRecord
+              ? numField(timingRecord, 'ratio', '')
+              : '',
+            maxOutputJitter: timingRecord
+              ? numField(timingRecord, 'max_output_jitter', '')
+              : '',
+            compositeRequirements: [],
           });
         },
       );

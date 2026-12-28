@@ -492,6 +492,119 @@ Transaction ( Type => Regular, Name => singular_tx,
     }
   });
 
+  it('round-trips all additional timing requirements and nested Composite through MAST text and the real parser', () => {
+    const text = `Model ( Model_Name => timing_reqs );
+Processing_Resource ( Type => Regular_Processor, Name => cpu );
+Scheduler ( Type => Primary_Scheduler, Name => sched, Host => cpu,
+  Policy => ( Type => Fixed_Priority, Max_Priority => 100, Min_Priority => 1 ) );
+Scheduling_Server ( Type => Regular, Name => srv,
+  Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 5, Preassigned => YES ),
+  Scheduler => sched );
+Operation ( Type => Simple, Name => op, Worst_Case_Execution_Time => 1.5 );
+Transaction ( Type => Regular, Name => t_global_ratio,
+  External_Events => ( ( Type => Periodic, Name => e1, Period => 100 ) ),
+  Internal_Events => ( ( Type => Regular, Name => o1,
+    Timing_Requirements => ( Type => Global_Max_Miss_Ratio, Deadline => 50, Referenced_Event => e1, Ratio => 7.5 ) ) ),
+  Event_Handlers => ( ( Type => Activity, Input_Event => e1, Output_Event => o1, Activity_Operation => op, Activity_Server => srv ) ) );
+Transaction ( Type => Regular, Name => t_local_ratio,
+  External_Events => ( ( Type => Periodic, Name => e2, Period => 100 ) ),
+  Internal_Events => ( ( Type => Regular, Name => o2,
+    Timing_Requirements => ( Type => Local_Max_Miss_Ratio, Deadline => 40, Ratio => 2.5 ) ) ),
+  Event_Handlers => ( ( Type => Activity, Input_Event => e2, Output_Event => o2, Activity_Operation => op, Activity_Server => srv ) ) );
+Transaction ( Type => Regular, Name => t_jitter,
+  External_Events => ( ( Type => Periodic, Name => e3, Period => 100 ) ),
+  Internal_Events => ( ( Type => Regular, Name => o3,
+    Timing_Requirements => ( Type => Max_Output_Jitter_Req, Referenced_Event => e3, Max_Output_Jitter => 4 ) ) ),
+  Event_Handlers => ( ( Type => Activity, Input_Event => e3, Output_Event => o3, Activity_Operation => op, Activity_Server => srv ) ) );
+Transaction ( Type => Regular, Name => t_composite,
+  External_Events => ( ( Type => Periodic, Name => e4, Period => 100 ) ),
+  Internal_Events => ( ( Type => Regular, Name => o4,
+    Timing_Requirements => ( Type => Composite,
+      Requirements_List => (
+        ( Type => Hard_Global_Deadline, Deadline => 30, Referenced_Event => e4 ),
+        ( Type => Global_Max_Miss_Ratio, Deadline => 30, Referenced_Event => e4, Ratio => 10 ),
+        ( Type => Local_Max_Miss_Ratio, Deadline => 20, Ratio => 5 ),
+        ( Type => Max_Output_Jitter_Req, Referenced_Event => e4, Max_Output_Jitter => 2 )
+      ) ) ) ),
+  Event_Handlers => ( ( Type => Activity, Input_Event => e4, Output_Event => o4, Activity_Operation => op, Activity_Server => srv ) ) );`;
+    const result = parseMastToVisual(text);
+    expect(result.parsed).toBe(true);
+    expect(result.unsupported).toEqual([]);
+    expect(result.model.transactions[0].internalEvents[0]).toMatchObject({
+      timingType: 'Global_Max_Miss_Ratio',
+      deadline: '50',
+      referencedEvent: 'e1',
+      ratio: '7.5',
+    });
+    expect(result.model.transactions[1].internalEvents[0]).toMatchObject({
+      timingType: 'Local_Max_Miss_Ratio',
+      deadline: '40',
+      referencedEvent: '',
+      ratio: '2.5',
+    });
+    expect(result.model.transactions[2].internalEvents[0]).toMatchObject({
+      timingType: 'Max_Output_Jitter_Req',
+      referencedEvent: 'e3',
+      maxOutputJitter: '4',
+    });
+    const composite = result.model.transactions[3].internalEvents[0];
+    expect(composite.timingType).toBe('Composite');
+    expect(composite.compositeRequirements.map((item) => item.type)).toEqual([
+      'Hard_Global_Deadline',
+      'Global_Max_Miss_Ratio',
+      'Local_Max_Miss_Ratio',
+      'Max_Output_Jitter_Req',
+    ]);
+    expect(composite.compositeRequirements[1]).toMatchObject({
+      deadline: '30',
+      referencedEvent: 'e4',
+      ratio: '10',
+    });
+    expect(composite.compositeRequirements[3]).toMatchObject({
+      referencedEvent: 'e4',
+      maxOutputJitter: '2',
+    });
+    expect(validateVisualModel(result.model).errors).toEqual([]);
+    const generated = generateMastModel(result.model, 'timing_reqs', '2026-12-25');
+    expect(generated.validation.errors).toEqual([]);
+    expect(generated.text).toContain('Type => Global_Max_Miss_Ratio');
+    expect(generated.text).toContain('Type => Local_Max_Miss_Ratio');
+    expect(generated.text).toContain('Type => Max_Output_Jitter_Req');
+    expect(generated.text).toContain('Max_Output_Jitter => 4.00');
+    expect(generated.text).toContain('Type => Composite');
+    expect(generated.text).toContain('Requirements_List');
+    expect(generated.text).toContain('Ratio => 7.5');
+    const reparsed = parseMastToVisual(generated.text);
+    expect(reparsed.parsed).toBe(true);
+    expect(reparsed.unsupported).toEqual([]);
+    expect(
+      reparsed.model.transactions[3].internalEvents[0].compositeRequirements.map(
+        (item) => item.type,
+      ),
+    ).toEqual([
+      'Hard_Global_Deadline',
+      'Global_Max_Miss_Ratio',
+      'Local_Max_Miss_Ratio',
+      'Max_Output_Jitter_Req',
+    ]);
+    expect(validateVisualModel(reparsed.model).errors).toEqual([]);
+    if (existsSync(WASM)) {
+      const dir = mkdtempSync(path.join(tmpdir(), 'mast-timing-reqs-'));
+      try {
+        writeFileSync(path.join(dir, 'model.txt'), generated.text);
+        const run = spawnSync(
+          process.execPath,
+          ['--no-warnings', RUN_WASI, WASM, 'parse', 'model.txt'],
+          { cwd: dir, encoding: 'utf8', timeout: 30_000 },
+        );
+        expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+        expect(run.stdout).toContain('Final analysis status: DONE');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
   it('parses periodic, sporadic and optional timing requirements', () => {
     const text = `Model ( Model_Name => p );
 Processing_Resource ( Type => Regular_Processor, Name => cpu );

@@ -25,11 +25,31 @@ export type ExternalEventType =
   | 'Unbounded'
   | 'Bursty'
   | 'Singular';
-export type TimingRequirementType =
+export type SimpleTimingRequirementType =
   | 'Hard_Global_Deadline'
   | 'Soft_Global_Deadline'
   | 'Hard_Local_Deadline'
-  | 'Soft_Local_Deadline';
+  | 'Soft_Local_Deadline'
+  | 'Global_Max_Miss_Ratio'
+  | 'Local_Max_Miss_Ratio'
+  | 'Max_Output_Jitter_Req';
+
+export type TimingRequirementType = SimpleTimingRequirementType | 'Composite';
+
+export const SIMPLE_TIMING_REQUIREMENT_TYPES: SimpleTimingRequirementType[] = [
+  'Hard_Global_Deadline',
+  'Soft_Global_Deadline',
+  'Hard_Local_Deadline',
+  'Soft_Local_Deadline',
+  'Global_Max_Miss_Ratio',
+  'Local_Max_Miss_Ratio',
+  'Max_Output_Jitter_Req',
+];
+
+export const TIMING_REQUIREMENT_TYPES: TimingRequirementType[] = [
+  ...SIMPLE_TIMING_REQUIREMENT_TYPES,
+  'Composite',
+];
 
 export interface VisualSystemTimer {
   type: string;
@@ -193,6 +213,15 @@ export interface VisualExternalEvent {
   maxArrivals: string;
 }
 
+export interface VisualSimpleTimingRequirement {
+  id: string;
+  type: SimpleTimingRequirementType;
+  deadline: string;
+  referencedEvent: string;
+  ratio: string;
+  maxOutputJitter: string;
+}
+
 export interface VisualInternalEvent {
   id: string;
   name: string;
@@ -200,6 +229,12 @@ export interface VisualInternalEvent {
   timingType: TimingRequirementType | '';
   deadline: string;
   referencedEvent: string;
+  /** Percentage (0..100) for Global/Local_Max_Miss_Ratio. */
+  ratio: string;
+  /** Maximum output jitter for Max_Output_Jitter_Req. */
+  maxOutputJitter: string;
+  /** Nested simple requirements when timingType is Composite. */
+  compositeRequirements: VisualSimpleTimingRequirement[];
 }
 
 export type VisualEventHandlerType =
@@ -484,6 +519,20 @@ export function createVisualExternalEvent(
   };
 }
 
+export function createVisualSimpleTimingRequirement(
+  overrides: Partial<VisualSimpleTimingRequirement> = {},
+): VisualSimpleTimingRequirement {
+  return {
+    id: makeId('treq'),
+    type: 'Hard_Global_Deadline',
+    deadline: '100.00',
+    referencedEvent: '',
+    ratio: '5.00',
+    maxOutputJitter: '1.00',
+    ...overrides,
+  };
+}
+
 export function createVisualInternalEvent(
   name: string,
   overrides: Partial<VisualInternalEvent> = {},
@@ -495,7 +544,57 @@ export function createVisualInternalEvent(
     timingType: 'Hard_Global_Deadline',
     deadline: '100.00',
     referencedEvent: '',
+    ratio: '5.00',
+    maxOutputJitter: '1.00',
+    compositeRequirements: [],
     ...overrides,
+  };
+}
+
+function normalizeSimpleTimingRequirement(
+  raw: Partial<VisualSimpleTimingRequirement>,
+): VisualSimpleTimingRequirement {
+  const type = SIMPLE_TIMING_REQUIREMENT_TYPES.includes(
+    raw.type as SimpleTimingRequirementType,
+  )
+    ? (raw.type as SimpleTimingRequirementType)
+    : 'Hard_Global_Deadline';
+  return {
+    id: raw.id ?? makeId('treq'),
+    type,
+    deadline: raw.deadline ?? '100.00',
+    referencedEvent: raw.referencedEvent ?? '',
+    ratio: raw.ratio ?? '5.00',
+    maxOutputJitter: raw.maxOutputJitter ?? '1.00',
+  };
+}
+
+function normalizeInternalEvent(
+  raw: Partial<VisualInternalEvent>,
+): VisualInternalEvent {
+  const timingTypes: Array<TimingRequirementType | ''> = [
+    '',
+    ...TIMING_REQUIREMENT_TYPES,
+  ];
+  const timingType = timingTypes.includes(raw.timingType as TimingRequirementType | '')
+    ? (raw.timingType as TimingRequirementType | '')
+    : 'Hard_Global_Deadline';
+  return {
+    id: raw.id ?? makeId('int'),
+    name: raw.name ?? 'event',
+    type: 'Regular',
+    timingType,
+    deadline: raw.deadline ?? '100.00',
+    referencedEvent: raw.referencedEvent ?? '',
+    ratio: raw.ratio ?? '5.00',
+    maxOutputJitter: raw.maxOutputJitter ?? '1.00',
+    compositeRequirements: Array.isArray(raw.compositeRequirements)
+      ? raw.compositeRequirements.map((requirement) =>
+          normalizeSimpleTimingRequirement(
+            requirement as Partial<VisualSimpleTimingRequirement>,
+          ),
+        )
+      : [],
   };
 }
 
@@ -825,6 +924,11 @@ export function normalizeVisualModel(input: unknown): VisualModel {
         externalEvents: Array.isArray(transaction.externalEvents)
           ? transaction.externalEvents.map((event) =>
               normalizeExternalEvent(event as Partial<VisualExternalEvent>),
+            )
+          : [],
+        internalEvents: Array.isArray(transaction.internalEvents)
+          ? transaction.internalEvents.map((event) =>
+              normalizeInternalEvent(event as Partial<VisualInternalEvent>),
             )
           : [],
         handlers: Array.isArray(transaction.handlers)
@@ -1655,6 +1759,68 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
     }
   }
 
+  const validateSimpleTimingRequirement = (
+    type: SimpleTimingRequirementType,
+    fields: Pick<
+      VisualSimpleTimingRequirement,
+      'deadline' | 'referencedEvent' | 'ratio' | 'maxOutputJitter'
+    >,
+    label: string,
+    transaction: VisualTransaction,
+  ) => {
+    const deadlineTypes: SimpleTimingRequirementType[] = [
+      'Hard_Global_Deadline',
+      'Soft_Global_Deadline',
+      'Hard_Local_Deadline',
+      'Soft_Local_Deadline',
+      'Global_Max_Miss_Ratio',
+      'Local_Max_Miss_Ratio',
+    ];
+    if (deadlineTypes.includes(type)) {
+      const deadline = parseNumber(fields.deadline);
+      if (!Number.isFinite(deadline) || deadline <= 0) {
+        errors.push(`${label}: deadline must be positive.`);
+      }
+    }
+    if (
+      type === 'Global_Max_Miss_Ratio' ||
+      type === 'Local_Max_Miss_Ratio'
+    ) {
+      const ratio = parseNumber(fields.ratio);
+      if (!Number.isFinite(ratio) || ratio < 0 || ratio > 100) {
+        errors.push(`${label}: ratio must be a number between 0 and 100.`);
+      }
+    }
+    if (type === 'Max_Output_Jitter_Req') {
+      const jitter = parseNumber(fields.maxOutputJitter);
+      if (!Number.isFinite(jitter) || jitter < 0) {
+        errors.push(`${label}: max output jitter must be >= 0.`);
+      }
+    }
+    const requiresReference =
+      type === 'Hard_Global_Deadline' ||
+      type === 'Soft_Global_Deadline' ||
+      type === 'Global_Max_Miss_Ratio' ||
+      type === 'Max_Output_Jitter_Req';
+    if (fields.referencedEvent.trim() !== '') {
+      const refLower = fields.referencedEvent.trim().toLowerCase();
+      const referenced =
+        transaction.externalEvents.find(
+          (item) => item.name.trim().toLowerCase() === refLower,
+        ) ??
+        transaction.internalEvents.find(
+          (item) => item.name.trim().toLowerCase() === refLower,
+        );
+      if (!referenced) {
+        errors.push(
+          `${label}: referenced event "${fields.referencedEvent}" was not found in this transaction.`,
+        );
+      }
+    } else if (requiresReference && transaction.externalEvents.length > 0) {
+      errors.push(`${label}: ${type} requires a referenced event.`);
+    }
+  };
+
   for (const transaction of model.transactions) {
     checkIdentifier(transaction.name, 'Transaction');
     if (transaction.externalEvents.length === 0) {
@@ -1734,29 +1900,26 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
       eventNames.push(event.name.trim());
       eventNamesLower.add(event.name.trim().toLowerCase());
       if (event.timingType === '') continue;
-      const deadline = parseNumber(event.deadline);
-      if (!Number.isFinite(deadline) || deadline <= 0) {
-        errors.push(`Internal event "${event.name}": deadline must be positive.`);
-      }
-      if (event.referencedEvent.trim() !== '') {
-        const refLower = event.referencedEvent.trim().toLowerCase();
-        const referenced = transaction.externalEvents.find(
-          (item) => item.name.trim().toLowerCase() === refLower,
-        ) ?? transaction.internalEvents.find(
-          (item) => item.name.trim().toLowerCase() === refLower,
-        );
-        if (!referenced) {
+      if (event.timingType === 'Composite') {
+        if (event.compositeRequirements.length === 0) {
           errors.push(
-            `Internal event "${event.name}": referenced event "${event.referencedEvent}" was not found in this transaction.`,
+            `Internal event "${event.name}": Composite timing requirement must contain at least one requirement.`,
           );
         }
-      } else if (
-        (event.timingType === 'Hard_Global_Deadline' ||
-          event.timingType === 'Soft_Global_Deadline') &&
-        transaction.externalEvents.length > 0
-      ) {
-        errors.push(
-          `Internal event "${event.name}": ${event.timingType} requires a referenced event.`,
+        event.compositeRequirements.forEach((requirement, reqIndex) => {
+          validateSimpleTimingRequirement(
+            requirement.type,
+            requirement,
+            `Internal event "${event.name}" requirement ${reqIndex + 1} (${requirement.type})`,
+            transaction,
+          );
+        });
+      } else {
+        validateSimpleTimingRequirement(
+          event.timingType,
+          event,
+          `Internal event "${event.name}"`,
+          transaction,
         );
       }
     }
@@ -1796,7 +1959,13 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
           (event) =>
             event.name.trim().toLowerCase() === handler.outputEvent.trim().toLowerCase(),
         );
-        const deadline = outputEvent ? parseNumber(outputEvent.deadline) : Number.NaN;
+        const deadline =
+          outputEvent &&
+          outputEvent.timingType !== '' &&
+          outputEvent.timingType !== 'Max_Output_Jitter_Req' &&
+          outputEvent.timingType !== 'Composite'
+            ? parseNumber(outputEvent.deadline)
+            : Number.NaN;
         const execution = getOperationExecution(model, handler.operation);
         if (
           Number.isFinite(deadline) &&
@@ -1962,22 +2131,110 @@ function generateExternalEvent(event: VisualExternalEvent): string {
   Max_Arrivals => ${fmtInt(event.maxArrivals, 1)} )`;
 }
 
+function simpleTimingRequirementArgs(
+  type: SimpleTimingRequirementType,
+  fields: Pick<
+    VisualSimpleTimingRequirement,
+    'deadline' | 'referencedEvent' | 'ratio' | 'maxOutputJitter'
+  >,
+): string[] {
+  const args = [`Type => ${type}`];
+  const deadlineTypes: SimpleTimingRequirementType[] = [
+    'Hard_Global_Deadline',
+    'Soft_Global_Deadline',
+    'Hard_Local_Deadline',
+    'Soft_Local_Deadline',
+    'Global_Max_Miss_Ratio',
+    'Local_Max_Miss_Ratio',
+  ];
+  if (deadlineTypes.includes(type)) {
+    args.push(`Deadline => ${fmtField(fields.deadline, 1)}`);
+  }
+  if (
+    type === 'Hard_Global_Deadline' ||
+    type === 'Soft_Global_Deadline' ||
+    type === 'Global_Max_Miss_Ratio' ||
+    type === 'Max_Output_Jitter_Req'
+  ) {
+    if (fields.referencedEvent.trim() !== '') {
+      args.push(`Referenced_Event => ${fields.referencedEvent.trim()}`);
+    }
+  }
+  if (
+    type === 'Global_Max_Miss_Ratio' ||
+    type === 'Local_Max_Miss_Ratio'
+  ) {
+    args.push(`Ratio => ${fmtField(fields.ratio, 5)}`);
+  }
+  if (type === 'Max_Output_Jitter_Req') {
+    args.push(`Max_Output_Jitter => ${fmtField(fields.maxOutputJitter, 0)}`);
+  }
+  return args;
+}
+
+function formatSimpleTimingRequirement(
+  type: SimpleTimingRequirementType,
+  fields: Pick<
+    VisualSimpleTimingRequirement,
+    'deadline' | 'referencedEvent' | 'ratio' | 'maxOutputJitter'
+  >,
+  indent: number,
+): string {
+  const pad = ' '.repeat(indent);
+  const argPad = ' '.repeat(indent + 2);
+  const args = simpleTimingRequirementArgs(type, fields);
+  if (args.length === 1) return `${pad}( ${args[0]} )`;
+  const lines = [`${pad}( ${args[0]},`];
+  for (let index = 1; index < args.length - 1; index += 1) {
+    lines.push(`${argPad}${args[index]},`);
+  }
+  lines.push(`${argPad}${args[args.length - 1]} )`);
+  return lines.join('\n');
+}
+
+function formatCompositeTimingRequirement(
+  requirements: VisualSimpleTimingRequirement[],
+  indent: number,
+): string {
+  const pad = ' '.repeat(indent);
+  const argPad = ' '.repeat(indent + 2);
+  const listPad = ' '.repeat(indent + 4);
+  const lines = [
+    `${pad}( Type => Composite,`,
+    `${argPad}Requirements_List =>`,
+    `${listPad}(`,
+  ];
+  requirements.forEach((requirement, index) => {
+    const itemLines = formatSimpleTimingRequirement(
+      requirement.type,
+      requirement,
+      indent + 6,
+    ).split('\n');
+    if (index < requirements.length - 1) {
+      itemLines[itemLines.length - 1] += ',';
+    }
+    lines.push(...itemLines);
+  });
+  lines.push(`${listPad}) )`);
+  return lines.join('\n');
+}
+
 function generateInternalEvent(event: VisualInternalEvent): string {
   if (event.timingType === '') {
     return `( Type => Regular,
   Name => ${event.name.trim()} )`;
   }
+  const timingText =
+    event.timingType === 'Composite'
+      ? formatCompositeTimingRequirement(event.compositeRequirements, 4)
+      : formatSimpleTimingRequirement(event.timingType, event, 4);
   const lines = [
     '( Type => Regular,',
     `  Name => ${event.name.trim()},`,
     '  Timing_Requirements =>',
-    `    ( Type => ${event.timingType},`,
-    `      Deadline => ${fmtField(event.deadline, 1)}` + (event.referencedEvent.trim() !== '' ? ',' : ''),
+    timingText,
   ];
-  if (event.referencedEvent.trim() !== '') {
-    lines.push(`      Referenced_Event => ${event.referencedEvent.trim()}`);
-  }
-  lines.push('    ) )');
+  lines[lines.length - 1] += ' )';
   return lines.join('\n');
 }
 

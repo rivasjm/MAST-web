@@ -2,6 +2,8 @@ import { Fragment, useEffect, useState, type MouseEvent, type ReactNode } from '
 import type { CSSProperties } from 'react';
 import {
   assignRateMonotonicPriorities,
+  SIMPLE_TIMING_REQUIREMENT_TYPES,
+  TIMING_REQUIREMENT_TYPES,
   VISUAL_EVENT_HANDLER_TYPES,
   createVisualEventHandler,
   createVisualExternalEvent,
@@ -13,6 +15,7 @@ import {
   createVisualScheduler,
   createVisualServer,
   createVisualSharedResource,
+  createVisualSimpleTimingRequirement,
   createVisualTransaction,
   findServerDeadline,
   operationLockResources,
@@ -23,6 +26,7 @@ import {
   type ServerPolicy,
   type SharedResourceType,
   type SchedulerPolicy,
+  type SimpleTimingRequirementType,
   type TimingRequirementType,
   type VisualEventHandler,
   type VisualEventHandlerType,
@@ -35,6 +39,7 @@ import {
   type VisualScheduler,
   type VisualServer,
   type VisualSharedResource,
+  type VisualSimpleTimingRequirement,
   type VisualTransaction,
   type VisualValidation,
 } from '../lib/mastModel';
@@ -251,8 +256,11 @@ const VISUAL_FIELD_HELP: Record<string, string> = {
   'Avg interarrival': 'Mean interarrival time (Avg_Interarrival) for Unbounded or Bursty external event arrivals.',
   'Bound interval': 'Length in time units of the bounded arrival window (Bound_Interval) for a Bursty external event.',
   'Max arrivals': 'Maximum number of event arrivals allowed within Bound_Interval for a Bursty external event.',
-  'Timing requirement': 'Internal event Timing_Requirements kind: Hard/Soft Global/Local Deadline. It defines which deadline constraint applies and its reference event.',
-  'Referenced event': 'Event whose activation starts this timing requirement deadline window (Referenced_Event); links a deadline to an external/internal event.',
+  'Timing requirement': 'Internal event Timing_Requirements kind: Hard/Soft Global/Local Deadline, Global/Local Max Miss Ratio, Max Output Jitter Req, or Composite (a list of nested simple requirements evaluated together).',
+  'Referenced event': 'Event whose activation starts this timing requirement deadline/jitter window (Referenced_Event); required by Global deadlines, Global_Max_Miss_Ratio and Max_Output_Jitter_Req.',
+  'Ratio': 'Maximum miss ratio percentage (Ratio) for Global_Max_Miss_Ratio or Local_Max_Miss_Ratio; must be between 0 and 100 (MAST Percentage).',
+  'Max output jitter': 'Maximum allowed output jitter (Max_Output_Jitter) for Max_Output_Jitter_Req, measured relative to Referenced_Event.',
+  'Composite requirements': 'Nested Requirements_List of simple timing requirements evaluated together (all must hold). Allowed items are deadlines, max miss ratios and max output jitter requirements; MAST does not allow a Composite inside another Composite.',
   'Handler type': 'MAST Event_Handler type selecting graph and timing semantics: Activity, System_Timed_Activity, Concentrator, Barrier, Delivery_Server, Query_Server, Multicast, Rate_Divisor, Delay, Offset.',
   'Input event': 'Event consumed by this handler; must be declared in the transaction External_Events or Internal_Events.',
   'Output event': 'Event produced by this handler; must be declared in the transaction Internal_Events.',
@@ -278,7 +286,104 @@ function eventDataHelp(label: string): string | undefined {
   if (label === 'Transaction') return VISUAL_FIELD_HELP['Transaction name'];
   if (label === 'Name') return VISUAL_FIELD_HELP['Event name'];
   if (label === 'Type') return VISUAL_FIELD_HELP['Event type'];
+  if (/^Requirement \d+$/.test(label)) {
+    return VISUAL_FIELD_HELP['Composite requirements'];
+  }
   return visualFieldHelp(label);
+}
+
+const TIMING_TYPE_LABELS: Record<TimingRequirementType, string> = {
+  Hard_Global_Deadline: 'Hard Global Deadline',
+  Soft_Global_Deadline: 'Soft Global Deadline',
+  Hard_Local_Deadline: 'Hard Local Deadline',
+  Soft_Local_Deadline: 'Soft Local Deadline',
+  Global_Max_Miss_Ratio: 'Global Max Miss Ratio',
+  Local_Max_Miss_Ratio: 'Local Max Miss Ratio',
+  Max_Output_Jitter_Req: 'Max Output Jitter Req',
+  Composite: 'Composite',
+};
+
+function timingRequirementUsesDeadline(type: SimpleTimingRequirementType): boolean {
+  return (
+    type === 'Hard_Global_Deadline' ||
+    type === 'Soft_Global_Deadline' ||
+    type === 'Hard_Local_Deadline' ||
+    type === 'Soft_Local_Deadline' ||
+    type === 'Global_Max_Miss_Ratio' ||
+    type === 'Local_Max_Miss_Ratio'
+  );
+}
+
+function timingRequirementUsesReference(type: SimpleTimingRequirementType): boolean {
+  return (
+    type === 'Hard_Global_Deadline' ||
+    type === 'Soft_Global_Deadline' ||
+    type === 'Global_Max_Miss_Ratio' ||
+    type === 'Max_Output_Jitter_Req'
+  );
+}
+
+function timingRequirementUsesRatio(type: SimpleTimingRequirementType): boolean {
+  return (
+    type === 'Global_Max_Miss_Ratio' || type === 'Local_Max_Miss_Ratio'
+  );
+}
+
+function timingRequirementUsesJitter(type: SimpleTimingRequirementType): boolean {
+  return type === 'Max_Output_Jitter_Req';
+}
+
+function timingRequirementSummary(
+  requirement: Pick<
+    VisualSimpleTimingRequirement,
+    'type' | 'deadline' | 'referencedEvent' | 'ratio' | 'maxOutputJitter'
+  >,
+): string {
+  const parts = [TIMING_TYPE_LABELS[requirement.type]];
+  if (timingRequirementUsesDeadline(requirement.type)) {
+    parts.push(`D=${requirement.deadline || '—'}`);
+  }
+  if (timingRequirementUsesReference(requirement.type)) {
+    parts.push(`ref=${requirement.referencedEvent || '—'}`);
+  }
+  if (timingRequirementUsesRatio(requirement.type)) {
+    parts.push(`ratio=${requirement.ratio || '—'}%`);
+  }
+  if (timingRequirementUsesJitter(requirement.type)) {
+    parts.push(`jitter=${requirement.maxOutputJitter || '—'}`);
+  }
+  return parts.join(' · ');
+}
+
+function retargetTimingRequirementReferences(
+  event: VisualInternalEvent,
+  oldName: string,
+  newName: string,
+): VisualInternalEvent {
+  const retarget = (value: string) => (value === oldName ? newName : value);
+  return {
+    ...event,
+    referencedEvent: retarget(event.referencedEvent),
+    compositeRequirements: event.compositeRequirements.map((requirement) => ({
+      ...requirement,
+      referencedEvent: retarget(requirement.referencedEvent),
+    })),
+  };
+}
+
+function clearInternalTimingReferences(
+  event: VisualInternalEvent,
+  eventName: string,
+): VisualInternalEvent {
+  const clear = (value: string) => (value === eventName ? '' : value);
+  return {
+    ...event,
+    referencedEvent: clear(event.referencedEvent),
+    compositeRequirements: event.compositeRequirements.map((requirement) => ({
+      ...requirement,
+      referencedEvent: clear(requirement.referencedEvent),
+    })),
+  };
 }
 
 function Field({
@@ -696,6 +801,19 @@ function formatTimingType(timingType: string): string {
 
 function internalEventSummary(event: VisualInternalEvent): string {
   if (!event.timingType) return 'No timing req.';
+  if (event.timingType === 'Composite') {
+    const count = event.compositeRequirements.length;
+    return `Composite · ${count} req${count === 1 ? '' : 's'}`;
+  }
+  if (event.timingType === 'Max_Output_Jitter_Req') {
+    return `J≤${event.maxOutputJitter || '—'}`;
+  }
+  if (
+    event.timingType === 'Global_Max_Miss_Ratio' ||
+    event.timingType === 'Local_Max_Miss_Ratio'
+  ) {
+    return `D=${event.deadline || '—'} · R=${event.ratio || '—'}%`;
+  }
   if (event.deadline) return `D=${event.deadline}`;
   return formatTimingType(event.timingType).replace(/ Deadline$/, '');
 }
@@ -1028,9 +1146,7 @@ function deleteTransactionTarget(
           ...tx,
           externalEvents: tx.externalEvents.filter((item) => item.id !== target.id),
           internalEvents: tx.internalEvents.map((internal) =>
-            internal.referencedEvent === event.name
-              ? { ...internal, referencedEvent: '' }
-              : internal,
+            clearInternalTimingReferences(internal, event.name),
           ),
           handlers: tx.handlers.map((handler) =>
             handler.inputEvent === event.name
@@ -1045,11 +1161,7 @@ function deleteTransactionTarget(
         ...tx,
         internalEvents: tx.internalEvents
           .filter((item) => item.id !== target.id)
-          .map((internal) =>
-            internal.referencedEvent === event.name
-              ? { ...internal, referencedEvent: '' }
-              : internal,
-          ),
+          .map((internal) => clearInternalTimingReferences(internal, event.name)),
         handlers: tx.handlers.map((handler) => ({
           ...handler,
           inputEvent:
@@ -1794,9 +1906,7 @@ export function VisualEditor({
           internalEvents:
             oldName !== newName
               ? tx.internalEvents.map((event) =>
-                  event.referencedEvent === oldName
-                    ? { ...event, referencedEvent: newName }
-                    : event,
+                  retargetTimingRequirementReferences(event, oldName, newName),
                 )
               : tx.internalEvents,
           handlers:
@@ -1829,8 +1939,12 @@ export function VisualEditor({
           ...tx,
           internalEvents: tx.internalEvents.map((item) => {
             let next = item.id === eventId ? { ...item, ...patch } : item;
-            if (oldName !== newName && item.id !== eventId && item.referencedEvent === oldName) {
-              next = { ...next, referencedEvent: newName };
+            if (oldName !== newName) {
+              next = retargetTimingRequirementReferences(
+                next,
+                oldName,
+                newName,
+              );
             }
             return next;
           }),
@@ -1844,6 +1958,35 @@ export function VisualEditor({
                     handler.outputEvent === oldName ? newName : handler.outputEvent,
                 }))
               : tx.handlers,
+        };
+      }),
+    }));
+  };
+
+  const updateCompositeRequirement = (
+    txId: string,
+    eventId: string,
+    requirementId: string,
+    patch: Partial<VisualSimpleTimingRequirement>,
+  ) => {
+    updateModel((state) => ({
+      ...state,
+      transactions: state.transactions.map((tx) => {
+        if (tx.id !== txId) return tx;
+        return {
+          ...tx,
+          internalEvents: tx.internalEvents.map((event) => {
+            if (event.id !== eventId) return event;
+            return {
+              ...event,
+              compositeRequirements: event.compositeRequirements.map(
+                (requirement) =>
+                  requirement.id === requirementId
+                    ? { ...requirement, ...patch }
+                    : requirement,
+              ),
+            };
+          }),
         };
       }),
     }));
@@ -2764,11 +2907,33 @@ export function VisualEditor({
           int.timingType ? formatTimingType(int.timingType) : 'None (optional)',
         ],
       ];
-      if (int.timingType) {
-        eventDataRows.push(
-          ['Deadline', int.deadline],
-          ['Referenced event', int.referencedEvent || '(none)'],
-        );
+      if (int.timingType === 'Composite') {
+        if (int.compositeRequirements.length === 0) {
+          eventDataRows.push(['Requirements', '(none)']);
+        } else {
+          int.compositeRequirements.forEach((requirement, reqIndex) => {
+            eventDataRows.push([
+              `Requirement ${reqIndex + 1}`,
+              timingRequirementSummary(requirement),
+            ]);
+          });
+        }
+      } else if (int.timingType) {
+        if (timingRequirementUsesDeadline(int.timingType)) {
+          eventDataRows.push(['Deadline', int.deadline]);
+        }
+        if (timingRequirementUsesReference(int.timingType)) {
+          eventDataRows.push([
+            'Referenced event',
+            int.referencedEvent || '(none)',
+          ]);
+        }
+        if (timingRequirementUsesRatio(int.timingType)) {
+          eventDataRows.push(['Ratio', int.ratio]);
+        }
+        if (timingRequirementUsesJitter(int.timingType)) {
+          eventDataRows.push(['Max output jitter', int.maxOutputJitter]);
+        }
       }
     }
   }
@@ -4891,6 +5056,85 @@ export function VisualEditor({
         ...tx.externalEvents.map((event) => event.name),
         ...tx.internalEvents.map((event) => event.name),
       ];
+      type TimingFieldPatch = Partial<
+        Pick<
+          VisualSimpleTimingRequirement,
+          'deadline' | 'referencedEvent' | 'ratio' | 'maxOutputJitter'
+        >
+      >;
+      const renderTimingFieldInputs = (
+        type: SimpleTimingRequirementType,
+        values: Pick<
+          VisualSimpleTimingRequirement,
+          'deadline' | 'referencedEvent' | 'ratio' | 'maxOutputJitter'
+        >,
+        update: (patch: TimingFieldPatch) => void,
+        testId: (
+          field: 'deadline' | 'referenced' | 'ratio' | 'max-output-jitter',
+        ) => string,
+      ) => (
+        <div className="visual-field-grid">
+          {timingRequirementUsesDeadline(type) && (
+            <Field label="Deadline">
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={values.deadline}
+                onChange={(input) => update({ deadline: input.target.value })}
+                data-testid={testId('deadline')}
+              />
+            </Field>
+          )}
+          {timingRequirementUsesReference(type) && (
+            <Field label="Referenced event">
+              <select
+                value={values.referencedEvent}
+                onChange={(input) =>
+                  update({ referencedEvent: input.target.value })
+                }
+                data-testid={testId('referenced')}
+              >
+                <option value="">(none)</option>
+                {withCurrent(eventNames, values.referencedEvent)
+                  .filter(Boolean)
+                  .map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+          )}
+          {timingRequirementUsesRatio(type) && (
+            <Field label="Ratio">
+              <input
+                type="number"
+                step="any"
+                min="0"
+                max="100"
+                value={values.ratio}
+                onChange={(input) => update({ ratio: input.target.value })}
+                data-testid={testId('ratio')}
+              />
+            </Field>
+          )}
+          {timingRequirementUsesJitter(type) && (
+            <Field label="Max output jitter">
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={values.maxOutputJitter}
+                onChange={(input) =>
+                  update({ maxOutputJitter: input.target.value })
+                }
+                data-testid={testId('max-output-jitter')}
+              />
+            </Field>
+          )}
+        </div>
+      );
       body = (
         <>
           <Field label="Transaction name">
@@ -4941,9 +5185,7 @@ export function VisualEditor({
                           (item) => item.id !== event.id,
                         ),
                         internalEvents: tx.internalEvents.map((internal) =>
-                          internal.referencedEvent === event.name
-                            ? { ...internal, referencedEvent: '' }
-                            : internal,
+                          clearInternalTimingReferences(internal, event.name),
                         ),
                         handlers: tx.handlers.map((handler) =>
                           handler.inputEvent === event.name
@@ -5185,9 +5427,11 @@ export function VisualEditor({
                     aria-label={`Remove internal event ${event.name}`}
                     onClick={() =>
                       updateTransaction(tx.id, {
-                        internalEvents: tx.internalEvents.filter(
-                          (item) => item.id !== event.id,
-                        ),
+                        internalEvents: tx.internalEvents
+                          .filter((item) => item.id !== event.id)
+                          .map((internal) =>
+                            clearInternalTimingReferences(internal, event.name),
+                          ),
                         handlers: tx.handlers.map((handler) => ({
                           ...handler,
                           inputEvent:
@@ -5225,50 +5469,120 @@ export function VisualEditor({
                       data-testid={`tx-internal-timing-${index}`}
                     >
                       <option value="">None (optional)</option>
-                      <option value="Hard_Global_Deadline">Hard Global Deadline</option>
-                      <option value="Soft_Global_Deadline">Soft Global Deadline</option>
-                      <option value="Hard_Local_Deadline">Hard Local Deadline</option>
-                      <option value="Soft_Local_Deadline">Soft Local Deadline</option>
+                      {TIMING_REQUIREMENT_TYPES.map((type) => (
+                        <option key={type} value={type}>
+                          {TIMING_TYPE_LABELS[type]}
+                        </option>
+                      ))}
                     </select>
                   </Field>
                 </div>
-                {event.timingType !== '' && (
-                <div className="visual-field-grid">
-                  <Field label="Deadline">
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={event.deadline}
-                      onChange={(input) =>
-                        updateInternalEvent(tx.id, event.id, {
-                          deadline: input.target.value,
-                        })
-                      }
-                      data-testid={`tx-internal-deadline-${index}`}
-                    />
-                  </Field>
-                  <Field label="Referenced event">
-                    <select
-                      value={event.referencedEvent}
-                      onChange={(input) =>
-                        updateInternalEvent(tx.id, event.id, {
-                          referencedEvent: input.target.value,
-                        })
-                      }
-                      data-testid={`tx-internal-referenced-${index}`}
-                    >
-                      <option value="">(none)</option>
-                      {withCurrent(eventNames, event.referencedEvent)
-                        .filter(Boolean)
-                        .map((name) => (
-                          <option key={name} value={name}>
-                            {name}
-                          </option>
-                        ))}
-                    </select>
-                  </Field>
-                </div>
+                {event.timingType !== '' && event.timingType !== 'Composite' &&
+                  renderTimingFieldInputs(
+                    event.timingType,
+                    event,
+                    (patch) => updateInternalEvent(tx.id, event.id, patch),
+                    (field) => `tx-internal-${field}-${index}`,
+                  )}
+                {event.timingType === 'Composite' && (
+                  <div className="visual-subsection">
+                    <div className="visual-subsection-head">
+                      <h4>
+                        <span className="field-label">
+                          <span>Composite requirements</span>
+                          <HelpTip
+                            text={VISUAL_FIELD_HELP['Composite requirements']}
+                            label="Composite requirements"
+                          />
+                        </span>
+                      </h4>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-small"
+                        onClick={() =>
+                          updateInternalEvent(tx.id, event.id, {
+                            compositeRequirements: [
+                              ...event.compositeRequirements,
+                              createVisualSimpleTimingRequirement({
+                                referencedEvent:
+                                  tx.externalEvents[0]?.name ?? '',
+                              }),
+                            ],
+                          })
+                        }
+                        data-testid={`tx-internal-add-composite-req-${index}`}
+                      >
+                        <Icon name="plus" size={13} />
+                        Add requirement
+                      </button>
+                    </div>
+                    {event.compositeRequirements.length === 0 && (
+                      <p className="field-hint">
+                        No nested requirements yet. Add at least one.
+                      </p>
+                    )}
+                    {event.compositeRequirements.map((requirement, reqIndex) => (
+                      <div className="visual-subcard" key={requirement.id}>
+                        <div className="visual-subcard-head">
+                          <strong>Requirement {reqIndex + 1}</strong>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-icon btn-small"
+                            aria-label={`Remove composite requirement ${
+                              reqIndex + 1
+                            }`}
+                            onClick={() =>
+                              updateInternalEvent(tx.id, event.id, {
+                                compositeRequirements:
+                                  event.compositeRequirements.filter(
+                                    (item) => item.id !== requirement.id,
+                                  ),
+                              })
+                            }
+                            data-testid={`tx-internal-remove-composite-req-${index}-${reqIndex}`}
+                          >
+                            <Icon name="trash" size={13} />
+                          </button>
+                        </div>
+                        <Field label="Timing requirement">
+                          <select
+                            value={requirement.type}
+                            onChange={(input) =>
+                              updateCompositeRequirement(
+                                tx.id,
+                                event.id,
+                                requirement.id,
+                                {
+                                  type: input.target
+                                    .value as SimpleTimingRequirementType,
+                                },
+                              )
+                            }
+                            data-testid={`tx-internal-composite-type-${index}-${reqIndex}`}
+                          >
+                            {SIMPLE_TIMING_REQUIREMENT_TYPES.map((type) => (
+                              <option key={type} value={type}>
+                                {TIMING_TYPE_LABELS[type]}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                        {renderTimingFieldInputs(
+                          requirement.type,
+                          requirement,
+                          (patch) =>
+                            updateCompositeRequirement(
+                              tx.id,
+                              event.id,
+                              requirement.id,
+                              patch,
+                            ),
+                          (field) =>
+                            `tx-internal-composite-${field}-${index}-${reqIndex}`,
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             ))}

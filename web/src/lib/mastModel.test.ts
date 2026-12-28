@@ -13,6 +13,7 @@ import {
   createVisualScheduler,
   createVisualServer,
   createVisualSharedResource,
+  createVisualSimpleTimingRequirement,
   createVisualTransaction,
   createVisualEventHandler,
   generateMastModel,
@@ -532,6 +533,152 @@ describe('graphical visual editor: MAST model generation', () => {
     expect(validateVisualModel(negative).errors.join('\n')).toMatch(
       /phase must be >= 0/,
     );
+  });
+
+  it('validates max miss ratios, output jitter and Composite requirements', () => {
+    const base = createDefaultVisualModel();
+    const withInternal = (internal: ReturnType<typeof createVisualInternalEvent>) => ({
+      ...base,
+      transactions: base.transactions.map((tx, index) =>
+        index === 0 ? { ...tx, internalEvents: [internal] } : tx,
+      ),
+    });
+
+    const invalidRatio = validateVisualModel(
+      withInternal(
+        createVisualInternalEvent('o_sensor', {
+          timingType: 'Global_Max_Miss_Ratio',
+          deadline: '10',
+          referencedEvent: 'e_sensor',
+          ratio: '101',
+        }),
+      ),
+    );
+    expect(invalidRatio.valid).toBe(false);
+    expect(invalidRatio.errors.join('\n')).toMatch(
+      /ratio must be a number between 0 and 100/,
+    );
+
+    const missingRef = validateVisualModel(
+      withInternal(
+        createVisualInternalEvent('o_sensor', {
+          timingType: 'Max_Output_Jitter_Req',
+          referencedEvent: '',
+          maxOutputJitter: '2',
+        }),
+      ),
+    );
+    expect(missingRef.valid).toBe(false);
+    expect(missingRef.errors.join('\n')).toMatch(
+      /Max_Output_Jitter_Req requires a referenced event/,
+    );
+
+    const negativeJitter = validateVisualModel(
+      withInternal(
+        createVisualInternalEvent('o_sensor', {
+          timingType: 'Max_Output_Jitter_Req',
+          referencedEvent: 'e_sensor',
+          maxOutputJitter: '-1',
+        }),
+      ),
+    );
+    expect(negativeJitter.valid).toBe(false);
+    expect(negativeJitter.errors.join('\n')).toMatch(/max output jitter must be >= 0/);
+
+    const emptyComposite = validateVisualModel(
+      withInternal(
+        createVisualInternalEvent('o_sensor', {
+          timingType: 'Composite',
+          compositeRequirements: [],
+        }),
+      ),
+    );
+    expect(emptyComposite.valid).toBe(false);
+    expect(emptyComposite.errors.join('\n')).toMatch(
+      /Composite timing requirement must contain at least one requirement/,
+    );
+
+    const invalidNested = validateVisualModel(
+      withInternal(
+        createVisualInternalEvent('o_sensor', {
+          timingType: 'Composite',
+          compositeRequirements: [
+            createVisualSimpleTimingRequirement({
+              type: 'Local_Max_Miss_Ratio',
+              deadline: '0',
+              ratio: '-2',
+            }),
+            createVisualSimpleTimingRequirement({
+              type: 'Hard_Global_Deadline',
+              deadline: '20',
+              referencedEvent: 'ghost',
+            }),
+          ],
+        }),
+      ),
+    );
+    expect(invalidNested.valid).toBe(false);
+    const nestedErrors = invalidNested.errors.join('\n');
+    expect(nestedErrors).toMatch(/requirement 1 .*deadline must be positive/);
+    expect(nestedErrors).toMatch(/requirement 1 .*ratio must be a number between 0 and 100/);
+    expect(nestedErrors).toMatch(/requirement 2 .*referenced event "ghost" was not found/);
+
+    const validComposite = withInternal(
+      createVisualInternalEvent('o_sensor', {
+        timingType: 'Composite',
+        compositeRequirements: [
+          createVisualSimpleTimingRequirement({
+            type: 'Hard_Global_Deadline',
+            deadline: '20',
+            referencedEvent: 'e_sensor',
+          }),
+          createVisualSimpleTimingRequirement({
+            type: 'Local_Max_Miss_Ratio',
+            deadline: '15',
+            ratio: '5',
+          }),
+          createVisualSimpleTimingRequirement({
+            type: 'Max_Output_Jitter_Req',
+            referencedEvent: 'e_sensor',
+            maxOutputJitter: '2',
+          }),
+        ],
+      }),
+    );
+    expect(validateVisualModel(validComposite).errors).toEqual([]);
+    const generated = generateMastModel(validComposite, 'composite_req', '2026-12-25');
+    expect(generated.validation.errors).toEqual([]);
+    expect(generated.text).toContain('Type => Composite');
+    expect(generated.text).toContain('Requirements_List');
+    expect(generated.text).toContain('Type => Local_Max_Miss_Ratio');
+    expect(generated.text).toContain('Ratio => 5.00');
+    expect(generated.text).toContain('Type => Max_Output_Jitter_Req');
+
+    // Legacy internal events without the new fields normalize with defaults.
+    const legacy = normalizeVisualModel({
+      ...base,
+      transactions: base.transactions.map((tx, index) =>
+        index === 0
+          ? {
+              ...tx,
+              internalEvents: tx.internalEvents.map((event) => {
+                const { ratio, maxOutputJitter, compositeRequirements, ...rest } = event;
+                void ratio;
+                void maxOutputJitter;
+                void compositeRequirements;
+                return rest;
+              }),
+            }
+          : tx,
+      ),
+    });
+    expect(legacy.transactions[0].internalEvents[0]).toMatchObject({
+      timingType: 'Hard_Global_Deadline',
+      referencedEvent: 'e_sensor',
+      compositeRequirements: [],
+    });
+    expect(legacy.transactions[0].internalEvents[0].ratio).toBe('5.00');
+    expect(legacy.transactions[0].internalEvents[0].maxOutputJitter).toBe('1.00');
   });
 
   it('migrates the legacy single-processor task model to the graphical object model', () => {
