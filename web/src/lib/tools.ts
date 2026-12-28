@@ -214,6 +214,22 @@ export interface RunOptionsState {
   ceilings: boolean;
   assign: boolean;
   technique: string;
+  /** Local analysis mode (-l / -local). */
+  local: boolean;
+  /** Force global deadline assignment for local analysis (-gsd / -force_global). */
+  forceGlobal: boolean;
+  /** Virtual deadline scaling factor (-ds / -scale_vd), positive integer or empty. */
+  scaleVd: string;
+  /** Stop factor for non-schedulable assignment (-f / -stop_factor), positive integer or empty. */
+  stopFactor: string;
+}
+
+function positiveIntegerOption(value: string | undefined): string | null {
+  const trimmed = (value ?? '').trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) return null;
+  return String(parsed);
 }
 
 /**
@@ -232,6 +248,12 @@ export function buildToolOptions(tool: string, options: RunOptionsState): string
   // lookup against the analysis model, so pass the operation name lowercased.
   const operationSlack = options.operationSlack?.trim().toLowerCase();
   if (operationSlack) args.push('-os', operationSlack);
+  if (options.local) args.push('-l');
+  if (options.forceGlobal) args.push('-gsd');
+  const scaleVd = positiveIntegerOption(options.scaleVd);
+  if (scaleVd) args.push('-ds', scaleVd);
+  const stopFactor = positiveIntegerOption(options.stopFactor);
+  if (stopFactor) args.push('-f', stopFactor);
   if (options.assign) {
     args.push('-p');
     if (options.technique && options.technique !== 'default') {
@@ -251,17 +273,40 @@ export function optionsFromArgs(args: string[]): RunOptionsState {
     ceilings: false,
     assign: false,
     technique: 'default',
+    local: false,
+    forceGlobal: false,
+    scaleVd: '',
+    stopFactor: '',
   };
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (arg === '-v' || arg === '-verbose') options.verbose = true;
     else if (arg === '-c' || arg === '-ceilings') options.ceilings = true;
     else if (arg === '-s' || arg === '-slack') options.slacks = true;
-    else if (arg === '-os' || arg === '-operation_slack') {
+    else if (arg === '-l' || arg === '-local') options.local = true;
+    else if (
+      arg === '-gsd' ||
+      arg === '-force_global' ||
+      arg === '-Force_Global'
+    ) {
+      options.forceGlobal = true;
+    } else if (arg === '-os' || arg === '-operation_slack') {
       if (i + 1 < args.length) {
         options.operationSlack = args[i + 1].trim();
         i += 1;
       }
+    } else if (
+      (arg === '-ds' || arg === '-scale_vd') &&
+      i + 1 < args.length
+    ) {
+      options.scaleVd = args[i + 1].trim();
+      i += 1;
+    } else if (
+      (arg === '-f' || arg === '-stop_factor') &&
+      i + 1 < args.length
+    ) {
+      options.stopFactor = args[i + 1].trim();
+      i += 1;
     } else if (arg === '-p' || arg === '-sched_parameters') options.assign = true;
     else if ((arg === '-t' || arg === '-technique') && i + 1 < args.length) {
       options.technique = args[i + 1];
@@ -270,7 +315,8 @@ export function optionsFromArgs(args: string[]): RunOptionsState {
       (arg === '-d' ||
         arg === '-description' ||
         arg === '-a' ||
-        arg === '-assign_parameters') &&
+        arg === '-assign_parameters' ||
+        arg === '-assignment_parameters') &&
       i + 1 < args.length
     ) {
       // These options take a file argument; skip its value.
@@ -310,9 +356,22 @@ export function formatOptions(options: string[]): string {
       (option === '-d' ||
         option === '-description' ||
         option === '-a' ||
-        option === '-assign_parameters') &&
+        option === '-assign_parameters' ||
+        option === '-assignment_parameters') &&
       i + 1 < options.length
     ) {
+      i += 1;
+    } else if (
+      (option === '-ds' || option === '-scale_vd') &&
+      i + 1 < options.length
+    ) {
+      labels.push(`virtual deadline scale: ${options[i + 1]}`);
+      i += 1;
+    } else if (
+      (option === '-f' || option === '-stop_factor') &&
+      i + 1 < options.length
+    ) {
+      labels.push(`stop factor: ${options[i + 1]}`);
       i += 1;
     } else if (option === '-v' || option === '-verbose') {
       labels.push('verbose');
@@ -320,6 +379,14 @@ export function formatOptions(options: string[]): string {
       labels.push('ceilings');
     } else if (option === '-s' || option === '-slack') {
       labels.push('slack');
+    } else if (option === '-l' || option === '-local') {
+      labels.push('local');
+    } else if (
+      option === '-gsd' ||
+      option === '-force_global' ||
+      option === '-Force_Global'
+    ) {
+      labels.push('force global');
     } else if (option === '-p' || option === '-sched_parameters') {
       labels.push('assign');
     } else {
@@ -342,5 +409,11 @@ export function summarizeRunConfig(options: RunOptionsState): string {
   }
   if (options.ceilings || options.assign) parts.push('Ceilings: On');
   if (options.verbose) parts.push('Verbose');
+  if (options.local) parts.push('Local analysis');
+  if (options.forceGlobal) parts.push('Force global');
+  const scaleVd = positiveIntegerOption(options.scaleVd);
+  if (scaleVd) parts.push(`Scale VD: ${scaleVd}`);
+  const stopFactor = positiveIntegerOption(options.stopFactor);
+  if (stopFactor) parts.push(`Stop factor: ${stopFactor}`);
   return parts.join(' · ');
 }

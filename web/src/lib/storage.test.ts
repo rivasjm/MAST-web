@@ -38,6 +38,10 @@ const runConfig: RunConfig = {
     assign: true,
     technique: 'pd',
     operationSlack: '',
+    local: false,
+    forceGlobal: false,
+    scaleVd: '',
+    stopFactor: '',
   },
   timeoutMs: 30000,
   args: ['-c', '-s', '-p', '-t', 'pd', '-d', 'assigned_model.txt'],
@@ -91,13 +95,36 @@ describe('storage v2 identifiers and hashes', () => {
     const normalized = normalizeRunConfig({
       tool: 'nope',
       timeoutMs: 123,
-      options: { assign: true, ceilings: false, slacks: true, technique: 'ud' },
+      options: {
+        assign: true,
+        ceilings: false,
+        slacks: true,
+        technique: 'ud',
+        local: true,
+        forceGlobal: true,
+        scaleVd: '2',
+        stopFactor: '5',
+      },
       args: ['-p'],
     });
     expect(normalized.tool).toBe('default');
     expect(normalized.timeoutMs).toBe(30000);
     expect(normalized.options.ceilings).toBe(true);
     expect(normalized.options.assign).toBe(true);
+    expect(normalized.options).toMatchObject({
+      local: true,
+      forceGlobal: true,
+      scaleVd: '2',
+      stopFactor: '5',
+    });
+    const invalidAdvanced = normalizeRunConfig({
+      tool: 'default',
+      timeoutMs: 30000,
+      options: { scaleVd: '0', stopFactor: 'abc' },
+      args: [],
+    });
+    expect(invalidAdvanced.options.scaleVd).toBe('');
+    expect(invalidAdvanced.options.stopFactor).toBe('');
     expect(
       normalizeRunConfig({
         tool: 'default',

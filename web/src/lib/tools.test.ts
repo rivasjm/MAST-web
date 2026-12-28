@@ -17,6 +17,10 @@ const baseOptions: RunOptionsState = {
   ceilings: false,
   assign: false,
   technique: 'default',
+  local: false,
+  forceGlobal: false,
+  scaleVd: '',
+  stopFactor: '',
 };
 
 describe('tool catalog and run options', () => {
@@ -69,6 +73,7 @@ describe('tool catalog and run options', () => {
     expect(buildToolOptions('default', baseOptions)).toEqual([]);
     expect(
       buildToolOptions('holistic', {
+        ...baseOptions,
         verbose: true,
         slacks: true,
         ceilings: true,
@@ -80,7 +85,7 @@ describe('tool catalog and run options', () => {
     // Assignment implies ceilings even if the ceilings flag is stale/false.
     expect(
       buildToolOptions('holistic', {
-        verbose: false,
+        ...baseOptions,
         slacks: true,
         ceilings: false,
         assign: true,
@@ -90,13 +95,28 @@ describe('tool catalog and run options', () => {
 
     expect(
       buildToolOptions('holistic', {
-        verbose: false,
-        slacks: false,
-        ceilings: false,
+        ...baseOptions,
         assign: true,
         technique: 'default',
       }),
     ).toEqual(['-c', '-p', '-d', 'assigned_model.txt']);
+
+    expect(
+      buildToolOptions('holistic', {
+        ...baseOptions,
+        local: true,
+        forceGlobal: true,
+        scaleVd: '2',
+        stopFactor: '5',
+      }),
+    ).toEqual(['-l', '-gsd', '-ds', '2', '-f', '5']);
+    expect(
+      buildToolOptions('holistic', {
+        ...baseOptions,
+        scaleVd: '0',
+        stopFactor: 'abc',
+      }),
+    ).toEqual([]);
   });
 
   it('parses options back from CLI arguments and round-trips', () => {
@@ -108,6 +128,10 @@ describe('tool catalog and run options', () => {
       ceilings: true,
       assign: true,
       technique: 'npd',
+      local: false,
+      forceGlobal: false,
+      scaleVd: '',
+      stopFactor: '',
     });
     expect(optionsFromArgs(['-p', '-d', 'assigned_model.txt'])).toEqual({
       verbose: false,
@@ -116,6 +140,10 @@ describe('tool catalog and run options', () => {
       ceilings: false,
       assign: true,
       technique: 'default',
+      local: false,
+      forceGlobal: false,
+      scaleVd: '',
+      stopFactor: '',
     });
     expect(optionsFromArgs(['-t', 'pd'])).toEqual({
       verbose: false,
@@ -124,7 +152,26 @@ describe('tool catalog and run options', () => {
       ceilings: false,
       assign: false,
       technique: 'default',
+      local: false,
+      forceGlobal: false,
+      scaleVd: '',
+      stopFactor: '',
     });
+    const advanced = optionsFromArgs(['-l', '-gsd', '-ds', '2', '-f', '5']);
+    expect(advanced).toMatchObject({
+      local: true,
+      forceGlobal: true,
+      scaleVd: '2',
+      stopFactor: '5',
+    });
+    expect(buildToolOptions('holistic', advanced)).toEqual([
+      '-l',
+      '-gsd',
+      '-ds',
+      '2',
+      '-f',
+      '5',
+    ]);
     expect(optionsFromArgs(['-os', 'servo_control'])).toMatchObject({
       operationSlack: 'servo_control',
     });
@@ -152,12 +199,26 @@ describe('tool catalog and run options', () => {
     );
     expect(
       summarizeRunConfig({
-        verbose: false,
+        ...baseOptions,
         slacks: true,
         ceilings: false,
         assign: true,
         technique: 'pd',
       }),
     ).toBe('Assignment: Proportional Deadline (PD) · Slack: On · Ceilings: On');
+    expect(formatOptions(['-l', '-gsd', '-ds', '2', '-f', '5'])).toBe(
+      'local, force global, virtual deadline scale: 2, stop factor: 5',
+    );
+    expect(
+      summarizeRunConfig({
+        ...baseOptions,
+        local: true,
+        forceGlobal: true,
+        scaleVd: '2',
+        stopFactor: '5',
+      }),
+    ).toBe(
+      'Assignment: Off · Slack: Off · Local analysis · Force global · Scale VD: 2 · Stop factor: 5',
+    );
   });
 });

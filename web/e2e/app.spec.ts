@@ -3146,6 +3146,25 @@ Transaction ( Type => Regular, Name => tx,
     const advancedPanel = page.getByTestId('advanced-options-panel');
     await expect(advancedPanel).toBeVisible();
     await expect(page.getByTestId('opt-verbose')).not.toBeChecked();
+    // Local/EDF advanced flags are present in the popover.
+    await expect(page.getByTestId('opt-local')).not.toBeChecked();
+    await expect(page.getByTestId('opt-force-global')).not.toBeChecked();
+    await expect(page.getByTestId('opt-scale-vd')).toHaveValue('');
+    await expect(page.getByTestId('opt-stop-factor')).toHaveValue('');
+    await page.check('[data-testid="opt-local"]');
+    await expect(page.getByTestId('opt-local')).toBeChecked();
+    await page.check('[data-testid="opt-force-global"]');
+    await expect(page.getByTestId('opt-force-global')).toBeChecked();
+    await page.fill('[data-testid="opt-scale-vd"]', '2');
+    await page.fill('[data-testid="opt-stop-factor"]', '5');
+    await expect(page.getByTestId('opt-scale-vd')).toHaveValue('2');
+    await expect(page.getByTestId('opt-stop-factor')).toHaveValue('5');
+    await page.uncheck('[data-testid="opt-local"]');
+    await page.uncheck('[data-testid="opt-force-global"]');
+    await page.fill('[data-testid="opt-scale-vd"]', '');
+    await page.fill('[data-testid="opt-stop-factor"]', '');
+    await expect(page.getByTestId('opt-local')).not.toBeChecked();
+    await expect(page.getByTestId('opt-force-global')).not.toBeChecked();
     const timeoutSelect = page.getByTestId('timeout-select');
     await expect(timeoutSelect).toHaveValue('30000');
     await expect(timeoutSelect.locator('option')).toHaveCount(5);

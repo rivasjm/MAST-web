@@ -251,7 +251,7 @@ export function RunBar({
               onClick={() => setAdvancedOpen((value) => !value)}
               aria-expanded={advancedOpen}
               aria-controls="analysis-advanced-panel"
-              title="Advanced options: verbose output and timeout"
+              title="Advanced options: verbose output, operation slack, local/EDF options and timeout"
               data-testid="advanced-options-button"
             >
               <Icon name="sliders" size={13} />
@@ -320,6 +320,82 @@ export function RunBar({
                   <small className="field-hint">
                     Runs mast_analysis -os for the selected operation; task Slack is
                     shown only when enabled.
+                  </small>
+                </label>
+                <label className="option-row analysis-advanced-check">
+                  <input
+                    type="checkbox"
+                    checked={options.local}
+                    onChange={(event) =>
+                      updateOptions({ local: event.target.checked })
+                    }
+                    disabled={busy || isParse}
+                    data-testid="opt-local"
+                  />
+                  <span>
+                    <strong>Local analysis</strong>
+                    <small>Enable local analysis mode (-l)</small>
+                  </span>
+                </label>
+                <label className="option-row analysis-advanced-check">
+                  <input
+                    type="checkbox"
+                    checked={options.forceGlobal}
+                    onChange={(event) =>
+                      updateOptions({ forceGlobal: event.target.checked })
+                    }
+                    disabled={busy || isParse}
+                    data-testid="opt-force-global"
+                  />
+                  <span>
+                    <strong>Force global deadlines</strong>
+                    <small>Force global deadline assignment for local analysis (-gsd)</small>
+                  </span>
+                </label>
+                <label className="field analysis-advanced-field">
+                  <span>Virtual deadline scale</span>
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    inputMode="numeric"
+                    value={options.scaleVd}
+                    placeholder="1 (MAST default)"
+                    onChange={(event) =>
+                      updateOptions({
+                        scaleVd: event.target.value.replace(/[^\d]/g, ''),
+                      })
+                    }
+                    disabled={busy || isParse}
+                    data-testid="opt-scale-vd"
+                    aria-label="Virtual deadline scaling factor"
+                    title="Scale virtual deadlines (-ds factor)"
+                  />
+                  <small className="field-hint">
+                    Positive integer for -ds; blank uses the MAST default.
+                  </small>
+                </label>
+                <label className="field analysis-advanced-field">
+                  <span>Stop factor</span>
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    inputMode="numeric"
+                    value={options.stopFactor}
+                    placeholder="100 (MAST default)"
+                    onChange={(event) =>
+                      updateOptions({
+                        stopFactor: event.target.value.replace(/[^\d]/g, ''),
+                      })
+                    }
+                    disabled={busy || isParse}
+                    data-testid="opt-stop-factor"
+                    aria-label="Stop factor for non-schedulable assignment"
+                    title="Stop factor for assignment when the system is not schedulable (-f factor)"
+                  />
+                  <small className="field-hint">
+                    Positive integer for -f; blank uses the MAST default (100).
                   </small>
                 </label>
                 <label className="field analysis-advanced-field">

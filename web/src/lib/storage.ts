@@ -146,6 +146,10 @@ export const DEFAULT_OPTIONS: RunOptionsState = {
   ceilings: false,
   assign: false,
   technique: 'default',
+  local: false,
+  forceGlobal: false,
+  scaleVd: '',
+  stopFactor: '',
 };
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -338,6 +342,17 @@ function safeParse<T>(raw: string | null, fallback: T): T {
   }
 }
 
+function normalizePositiveIntegerOption(value: unknown): string {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? String(value) : '';
+  }
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return '';
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? String(parsed) : '';
+}
+
 function normalizeOptions(raw: unknown): RunOptionsState {
   const value =
     typeof raw === 'object' && raw !== null
@@ -354,6 +369,10 @@ function normalizeOptions(raw: unknown): RunOptionsState {
     assign: value.assign === true,
     technique:
       typeof value.technique === 'string' ? value.technique : 'default',
+    local: value.local === true,
+    forceGlobal: value.forceGlobal === true,
+    scaleVd: normalizePositiveIntegerOption(value.scaleVd),
+    stopFactor: normalizePositiveIntegerOption(value.stopFactor),
   };
 }
 
