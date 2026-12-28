@@ -636,6 +636,185 @@ Transaction ( Type => regular, Name => tx,
     expect(validateVisualModel(result.model).errors).toEqual([]);
   });
 
+  it('parses and round-trips New_Sched_Parameters for all operation types through the real parser', () => {
+    const text = `Model ( Model_Name => overrides );
+Processing_Resource ( Type => Regular_Processor, Name => cpu );
+Scheduler ( Type => Primary_Scheduler, Name => sched, Host => cpu,
+  Policy => ( Type => Fixed_Priority, Max_Priority => 1000, Min_Priority => 1 ) );
+Scheduling_Server ( Type => Regular, Name => srv,
+  Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 10, Preassigned => NO ),
+  Scheduler => sched );
+Operation ( Type => Simple, Name => op_simple,
+  New_Sched_Parameters => ( Type => Overridden_Fixed_Priority, The_Priority => 50 ),
+  Worst_Case_Execution_Time => 1 );
+Operation ( Type => Composite, Name => op_comp,
+  New_Sched_Parameters => ( Type => Overridden_Permanent_FP, The_Priority => 60 ),
+  Composite_Operation_List => ( op_simple ) );
+Operation ( Type => Enclosing, Name => op_encl,
+  New_Sched_Parameters => ( Type => Overridden_Fixed_Priority, The_Priority => 70 ),
+  Worst_Case_Execution_Time => 2,
+  Composite_Operation_List => ( op_simple ) );
+Operation ( Type => Message_Transmission, Name => op_msg,
+  New_Sched_Parameters => ( Type => Overridden_Permanent_FP, The_Priority => 80 ),
+  Max_Message_Size => 128,
+  Avg_Message_Size => 128,
+  Min_Message_Size => 64 );
+Transaction ( Type => Regular, Name => tx,
+  External_Events => ( ( Type => Periodic, Name => ev, Period => 10 ) ),
+  Internal_Events => ( ( Type => Regular, Name => out ) ),
+  Event_Handlers => ( ( Type => Activity, Input_Event => ev, Output_Event => out,
+    Activity_Operation => op_simple, Activity_Server => srv ) ) );`;
+    const result = parseMastToVisual(text);
+    expect(result.parsed).toBe(true);
+    expect(result.unsupported).toEqual([]);
+    expect(
+      result.model.operations.map((operation) => ({
+        name: operation.name,
+        type: operation.type,
+        overrideType: operation.newSchedParametersType,
+        overridePriority: operation.newSchedParametersPriority,
+      })),
+    ).toEqual([
+      {
+        name: 'op_simple',
+        type: 'Simple',
+        overrideType: 'Overridden_Fixed_Priority',
+        overridePriority: '50',
+      },
+      {
+        name: 'op_comp',
+        type: 'Composite',
+        overrideType: 'Overridden_Permanent_FP',
+        overridePriority: '60',
+      },
+      {
+        name: 'op_encl',
+        type: 'Enclosing',
+        overrideType: 'Overridden_Fixed_Priority',
+        overridePriority: '70',
+      },
+      {
+        name: 'op_msg',
+        type: 'Message_Transmission',
+        overrideType: 'Overridden_Permanent_FP',
+        overridePriority: '80',
+      },
+    ]);
+    expect(validateVisualModel(result.model).errors).toEqual([]);
+    const generated = generateMastModel(result.model, 'overrides_rt', '2026-12-25');
+    expect(generated.validation.errors).toEqual([]);
+    expect(generated.text).toContain(
+      'New_Sched_Parameters => ( Type => Overridden_Fixed_Priority, The_Priority => 50 )',
+    );
+    expect(generated.text).toContain(
+      'New_Sched_Parameters => ( Type => Overridden_Permanent_FP, The_Priority => 60 )',
+    );
+    expect(generated.text).toContain(
+      'New_Sched_Parameters => ( Type => Overridden_Fixed_Priority, The_Priority => 70 )',
+    );
+    expect(generated.text).toContain(
+      'New_Sched_Parameters => ( Type => Overridden_Permanent_FP, The_Priority => 80 )',
+    );
+    const reparsed = parseMastToVisual(generated.text);
+    expect(reparsed.parsed).toBe(true);
+    expect(reparsed.unsupported).toEqual([]);
+    expect(
+      Object.fromEntries(
+        reparsed.model.operations.map((operation) => [
+          operation.name,
+          [operation.newSchedParametersType, operation.newSchedParametersPriority],
+        ]),
+      ),
+    ).toEqual({
+      op_simple: ['Overridden_Fixed_Priority', '50'],
+      op_comp: ['Overridden_Permanent_FP', '60'],
+      op_encl: ['Overridden_Fixed_Priority', '70'],
+      op_msg: ['Overridden_Permanent_FP', '80'],
+    });
+    if (existsSync(WASM)) {
+      const dir = mkdtempSync(path.join(tmpdir(), 'mast-overrides-'));
+      try {
+        writeFileSync(path.join(dir, 'model.txt'), generated.text);
+        const run = spawnSync(
+          process.execPath,
+          ['--no-warnings', RUN_WASI, WASM, 'parse', 'model.txt'],
+          { cwd: dir, encoding: 'utf8', timeout: 30_000 },
+        );
+        expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+        expect(run.stdout).toContain('Final analysis status: DONE');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('parses the bundled overridden-priority examples and round-trips them through MAST', () => {
+    for (const [example, expectedType, expectedPriority] of [
+      ['test_overridden', 'Overridden_Fixed_Priority', '50'],
+      ['test_overridden_permanent', 'Overridden_Permanent_FP', '50'],
+      ['example_6_5_10_1a', 'Overridden_Permanent_FP', '190'],
+    ] as const) {
+      const text = readFileSync(
+        path.resolve(
+          process.cwd(),
+          '..',
+          'third_party',
+          'mast',
+          'examples',
+          `${example}.txt`,
+        ),
+        'utf8',
+      );
+      const result = parseMastToVisual(text);
+      expect(result.parsed, example).toBe(true);
+      expect(result.unsupported, example).toEqual([]);
+      expect(
+        result.model.operations.some(
+          (operation) =>
+            operation.newSchedParametersType === expectedType &&
+            operation.newSchedParametersPriority === expectedPriority,
+        ),
+        example,
+      ).toBe(true);
+      expect(validateVisualModel(result.model).errors, example).toEqual([]);
+      const generated = generateMastModel(result.model, `${example}_rt`, '2026-12-25');
+      expect(generated.validation.errors, example).toEqual([]);
+      expect(generated.text).toContain(
+        `New_Sched_Parameters => ( Type => ${expectedType}, The_Priority => ${expectedPriority} )`,
+      );
+      const reparsed = parseMastToVisual(generated.text);
+      expect(reparsed.parsed, example).toBe(true);
+      expect(reparsed.unsupported, example).toEqual([]);
+      if (existsSync(WASM)) {
+        const dir = mkdtempSync(path.join(tmpdir(), 'mast-overrides-bundled-'));
+        try {
+          writeFileSync(path.join(dir, 'model.txt'), generated.text);
+          const run = spawnSync(
+            process.execPath,
+            ['--no-warnings', RUN_WASI, WASM, 'parse', 'model.txt'],
+            { cwd: dir, encoding: 'utf8', timeout: 30_000 },
+          );
+          expect(run.status, `${example}\n${run.stdout}\n${run.stderr}`).toBe(0);
+          expect(run.stdout).toContain('Final analysis status: DONE');
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    }
+  });
+
+  it('reports unknown New_Sched_Parameters types as unsupported', () => {
+    const text = `Model ( Model_Name => unknown_override );
+Operation ( Type => Simple, Name => op,
+  New_Sched_Parameters => ( Type => Overridden_Deadline, The_Priority => 10 ),
+  Worst_Case_Execution_Time => 1 );`;
+    const result = parseMastToVisual(text);
+    expect(result.parsed).toBe(true);
+    expect(result.unsupported.join('\n')).toContain(
+      'unsupported New_Sched_Parameters type "Overridden_Deadline"',
+    );
+  });
+
   it('reports unsupported constructs instead of silently dropping them', () => {
     const text = `Model ( Model_Name => weird );
 Network ( Type => Packet_Based_Network, Name => net );`;

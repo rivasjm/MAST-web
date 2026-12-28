@@ -22,9 +22,11 @@ import {
   createVisualSharedResource,
   createVisualSimpleTimingRequirement,
   createVisualTransaction,
+  NEW_SCHED_PARAMETERS_TYPES,
   SIMPLE_TIMING_REQUIREMENT_TYPES,
   TIMING_REQUIREMENT_TYPES,
   type ExternalEventType,
+  type NewSchedParametersType,
   type ServerPolicy,
   type SharedResourceType,
   type SchedulerPolicy,
@@ -586,6 +588,11 @@ export function parseMastToVisual(text: string): MastToVisualResult {
       const type = strField(record, 'type', 'Regular_Processor');
       const name = strField(record, 'name', 'processor');
       if (type.toLowerCase() === 'fixed_priority_network') {
+        if (field(record, 'list_of_drivers') !== undefined) {
+          unsupported.push(
+            `Network "${name}": List_of_Drivers on Fixed_Priority_Network is not supported`,
+          );
+        }
         model.networks.push(
           createVisualNetwork({
             name,
@@ -793,10 +800,32 @@ export function parseMastToVisual(text: string): MastToVisualResult {
       const name = strField(record, 'name', 'operation');
       const typeText = strField(record, 'type', 'Simple');
       const lower = typeText.toLowerCase();
+      let newSchedParametersType: '' | NewSchedParametersType = '';
+      let newSchedParametersPriority = '';
       if (field(record, 'new_sched_parameters') !== undefined) {
-        unsupported.push(
-          `Operation "${name}": overridden scheduling parameters (New_Sched_Parameters) are not supported`,
-        );
+        const newSchedRecord = asRecord(field(record, 'new_sched_parameters'));
+        if (!newSchedRecord) {
+          unsupported.push(
+            `Operation "${name}": malformed New_Sched_Parameters block`,
+          );
+        } else {
+          const rawType = strField(newSchedRecord, 'type', '');
+          const matchedType = NEW_SCHED_PARAMETERS_TYPES.find(
+            (item) => item.toLowerCase() === rawType.trim().toLowerCase(),
+          );
+          if (matchedType) {
+            newSchedParametersType = matchedType;
+          } else {
+            unsupported.push(
+              `Operation "${name}": unsupported New_Sched_Parameters type "${rawType || '(empty)'}"`,
+            );
+          }
+          newSchedParametersPriority = numField(
+            newSchedRecord,
+            'the_priority',
+            '',
+          );
+        }
       }
       let type: 'Simple' | 'Composite' | 'Enclosing' | 'Message_Transmission' =
         'Simple';
@@ -825,6 +854,8 @@ export function parseMastToVisual(text: string): MastToVisualResult {
         createVisualOperation({
           name,
           type,
+          newSchedParametersType,
+          newSchedParametersPriority,
           worstExecution: numField(record, 'worst_case_execution_time', '1.00'),
           avgExecution: numField(record, 'avg_case_execution_time', ''),
           bestExecution: numField(record, 'best_case_execution_time', ''),

@@ -681,6 +681,163 @@ describe('graphical visual editor: MAST model generation', () => {
     expect(legacy.transactions[0].internalEvents[0].maxOutputJitter).toBe('1.00');
   });
 
+  it('generates and validates New_Sched_Parameters overrides and normalizes legacy operations', () => {
+    const base = createDefaultVisualModel();
+    const legacy = normalizeVisualModel({
+      ...base,
+      operations: base.operations.map((operation) => {
+        const { newSchedParametersType, newSchedParametersPriority, ...rest } = operation;
+        void newSchedParametersType;
+        void newSchedParametersPriority;
+        return rest;
+      }),
+    });
+    expect(legacy.operations[0]).toMatchObject({
+      newSchedParametersType: '',
+      newSchedParametersPriority: '',
+    });
+
+    const withFixed = {
+      ...base,
+      operations: base.operations.map((operation) =>
+        operation.name === 'sensor_op'
+          ? {
+              ...operation,
+              newSchedParametersType: 'Overridden_Fixed_Priority' as const,
+              newSchedParametersPriority: '50',
+            }
+          : operation,
+      ),
+    };
+    expect(validateVisualModel(withFixed).errors).toEqual([]);
+    const fixedGenerated = generateMastModel(withFixed, 'override_fixed', '2026-12-25');
+    expect(fixedGenerated.validation.errors).toEqual([]);
+    expect(fixedGenerated.text).toContain(
+      'New_Sched_Parameters => ( Type => Overridden_Fixed_Priority, The_Priority => 50 )',
+    );
+    expect(fixedGenerated.text).not.toContain('Overridden_Permanent_FP');
+
+    const permanentModel: VisualModel = {
+      ...base,
+      operations: [
+        ...base.operations.map((operation) =>
+          operation.name === 'sensor_op'
+            ? {
+                ...operation,
+                newSchedParametersType: 'Overridden_Permanent_FP' as const,
+                newSchedParametersPriority: '120',
+              }
+            : operation,
+        ),
+        createVisualOperation({
+          name: 'comp_override',
+          type: 'Composite',
+          compositeOperations: ['control_op'],
+          newSchedParametersType: 'Overridden_Fixed_Priority',
+          newSchedParametersPriority: '40',
+        }),
+        createVisualOperation({
+          name: 'encl_override',
+          type: 'Enclosing',
+          worstExecution: '3',
+          compositeOperations: ['logging_op'],
+          newSchedParametersType: 'Overridden_Permanent_FP',
+          newSchedParametersPriority: '30',
+        }),
+        createVisualOperation({
+          name: 'msg_override',
+          type: 'Message_Transmission',
+          maxMessageSize: '128',
+          avgMessageSize: '128',
+          minMessageSize: '64',
+          newSchedParametersType: 'Overridden_Fixed_Priority',
+          newSchedParametersPriority: '25',
+        }),
+      ],
+    };
+    const permanentGenerated = generateMastModel(
+      permanentModel,
+      'override_permanent',
+      '2026-12-25',
+    );
+    expect(permanentGenerated.validation.errors).toEqual([]);
+    expect(permanentGenerated.text).toContain(
+      'New_Sched_Parameters => ( Type => Overridden_Permanent_FP, The_Priority => 120 )',
+    );
+    expect(permanentGenerated.text).toContain(
+      'New_Sched_Parameters => ( Type => Overridden_Fixed_Priority, The_Priority => 40 )',
+    );
+    expect(permanentGenerated.text).toContain(
+      'New_Sched_Parameters => ( Type => Overridden_Permanent_FP, The_Priority => 30 )',
+    );
+    expect(permanentGenerated.text).toContain(
+      'New_Sched_Parameters => ( Type => Overridden_Fixed_Priority, The_Priority => 25 )',
+    );
+
+    // Without an override, no New_Sched_Parameters or priority is emitted.
+    const plain = generateMastModel(base, 'plain', '2026-12-25');
+    expect(plain.text).not.toContain('New_Sched_Parameters');
+
+    const invalidCases: Array<{
+      type?: string;
+      priority?: string;
+      expected: RegExp;
+    }> = [
+      { priority: '', expected: /The_Priority is required/ },
+      { priority: 'abc', expected: /overridden priority .* must be an integer/ },
+      { priority: '1.5', expected: /overridden priority .* must be an integer/ },
+      { priority: '0', expected: /range 1\.\.32767/ },
+      { priority: '-5', expected: /range 1\.\.32767/ },
+      { priority: '32768', expected: /range 1\.\.32767/ },
+      {
+        type: 'Overridden_Deadline',
+        priority: '50',
+        expected: /unsupported New_Sched_Parameters type/,
+      },
+    ];
+    for (const invalidCase of invalidCases) {
+      const invalidModel: VisualModel = {
+        ...base,
+        operations: base.operations.map((operation) =>
+          operation.name === 'sensor_op'
+            ? {
+                ...operation,
+                newSchedParametersType: (invalidCase.type ??
+                  'Overridden_Fixed_Priority') as VisualModel['operations'][number]['newSchedParametersType'],
+                newSchedParametersPriority: invalidCase.priority ?? '',
+              }
+            : operation,
+        ),
+      };
+      const validation = validateVisualModel(invalidModel);
+      expect(validation.valid).toBe(false);
+      expect(validation.errors.join('\n')).toMatch(invalidCase.expected);
+    }
+
+    // Coherence with the hosting scheduler's priority range and policy.
+    const outOfSchedulerRange: VisualModel = {
+      ...withFixed,
+      schedulers: base.schedulers.map((scheduler) => ({
+        ...scheduler,
+        maxPriority: '10',
+      })),
+    };
+    expect(validateVisualModel(outOfSchedulerRange).errors.join('\n')).toMatch(
+      /overridden priority 50 is outside the priority range 1\.\.10/,
+    );
+    const edfServer: VisualModel = {
+      ...withFixed,
+      servers: base.servers.map((server) =>
+        server.name === 'sensor_server'
+          ? { ...server, policy: 'edf' as const, deadline: '10' }
+          : server,
+      ),
+    };
+    expect(validateVisualModel(edfServer).errors.join('\n')).toMatch(
+      /overridden priority requires a fixed-priority server/,
+    );
+  });
+
   it('migrates the legacy single-processor task model to the graphical object model', () => {
     const legacy = {
       processorName: 'cpu',

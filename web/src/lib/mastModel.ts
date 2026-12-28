@@ -19,6 +19,13 @@ export type SharedResourceType =
   | 'Immediate_Ceiling_Resource'
   | 'Priority_Inheritance_Resource'
   | 'SRP_Resource';
+export type NewSchedParametersType =
+  | 'Overridden_Fixed_Priority'
+  | 'Overridden_Permanent_FP';
+export const NEW_SCHED_PARAMETERS_TYPES: NewSchedParametersType[] = [
+  'Overridden_Fixed_Priority',
+  'Overridden_Permanent_FP',
+];
 export type ExternalEventType =
   | 'Periodic'
   | 'Sporadic'
@@ -183,6 +190,10 @@ export interface VisualOperation {
   id: string;
   name: string;
   type: 'Simple' | 'Composite' | 'Enclosing' | 'Message_Transmission';
+  /** Operation-level New_Sched_Parameters override type ('' means none). */
+  newSchedParametersType: '' | NewSchedParametersType;
+  /** The_Priority emitted inside New_Sched_Parameters (MAST Priority 1..32767). */
+  newSchedParametersPriority: string;
   worstExecution: string;
   avgExecution: string;
   bestExecution: string;
@@ -464,6 +475,8 @@ export function createVisualOperation(
     id: makeId('op'),
     name: 'operation_1',
     type: 'Simple',
+    newSchedParametersType: '',
+    newSchedParametersPriority: '',
     worstExecution: '1.00',
     avgExecution: '',
     bestExecution: '',
@@ -903,6 +916,14 @@ export function normalizeVisualModel(input: unknown): VisualModel {
       sharedResources: raw.sharedResources,
       operations: raw.operations.map((operation) => ({
         ...operation,
+        newSchedParametersType:
+          typeof operation.newSchedParametersType === 'string'
+            ? (operation.newSchedParametersType as VisualOperation['newSchedParametersType'])
+            : '',
+        newSchedParametersPriority:
+          typeof operation.newSchedParametersPriority === 'string'
+            ? operation.newSchedParametersPriority
+            : '',
         sharedResources: Array.isArray(operation.sharedResources)
           ? operation.sharedResources
           : [],
@@ -1646,6 +1667,35 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
         }
       }
     }
+    if (operation.newSchedParametersType !== '') {
+      const overrideType = operation.newSchedParametersType;
+      if (
+        !NEW_SCHED_PARAMETERS_TYPES.includes(
+          overrideType as NewSchedParametersType,
+        )
+      ) {
+        errors.push(
+          `Operation "${operation.name}": unsupported New_Sched_Parameters type "${String(overrideType)}".`,
+        );
+      }
+      const priorityText = (operation.newSchedParametersPriority ?? '').trim();
+      if (priorityText === '') {
+        errors.push(
+          `Operation "${operation.name}": The_Priority is required when New_Sched_Parameters is set.`,
+        );
+      } else {
+        const priority = parseNumber(priorityText);
+        if (!Number.isFinite(priority) || !Number.isInteger(priority)) {
+          errors.push(
+            `Operation "${operation.name}": overridden priority (The_Priority) must be an integer.`,
+          );
+        } else if (priority < 1 || priority > 32767) {
+          errors.push(
+            `Operation "${operation.name}": overridden priority ${priority} must be within the MAST Priority range 1..32767.`,
+          );
+        }
+      }
+    }
   }
 
   // Cycle detection for composite operations.
@@ -1821,6 +1871,78 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
     }
   };
 
+  const overrideRangeErrors = new Set<string>();
+  const checkOperationOverrideRange = (
+    operationName: string,
+    serverName: string,
+    visited = new Set<string>(),
+  ) => {
+    const operation = operationByName.get(operationName.trim().toLowerCase());
+    if (!operation) return;
+    const key = operation.name.trim().toLowerCase();
+    if (visited.has(key)) return;
+    visited.add(key);
+    const priorityText = (operation.newSchedParametersPriority ?? '').trim();
+    const priority = parseNumber(priorityText);
+    if (
+      operation.newSchedParametersType !== '' &&
+      Number.isFinite(priority) &&
+      Number.isInteger(priority) &&
+      priority >= 1 &&
+      priority <= 32767
+    ) {
+      const server = model.servers.find(
+        (item) => item.name.trim().toLowerCase() === serverName.trim().toLowerCase(),
+      );
+      if (server) {
+        if (server.policy === 'edf') {
+          overrideRangeErrors.add(
+            `Operation "${operation.name}": overridden priority requires a fixed-priority server (server "${server.name}" uses EDF).`,
+          );
+        } else {
+          const scheduler = schedulerByName.get(
+            server.scheduler.trim().toLowerCase(),
+          );
+          const network = networkByName.get(
+            server.scheduler.trim().toLowerCase(),
+          );
+          let minP = Number.NaN;
+          let maxP = Number.NaN;
+          let rangeLabel = '';
+          if (scheduler && scheduler.policy === 'fixed_priority') {
+            minP = parseNumber(scheduler.minPriority);
+            maxP = parseNumber(scheduler.maxPriority);
+            rangeLabel = `scheduler "${scheduler.name}"`;
+          } else if (network) {
+            minP = parseNumber(network.minPriority);
+            maxP = parseNumber(network.maxPriority);
+            rangeLabel = `network "${network.name}"`;
+          }
+          if (
+            Number.isFinite(minP) &&
+            Number.isFinite(maxP) &&
+            maxP >= minP &&
+            (priority < minP || priority > maxP)
+          ) {
+            overrideRangeErrors.add(
+              `Operation "${operation.name}": overridden priority ${priority} is outside the priority range ${minP}..${maxP} of ${rangeLabel} (server "${server.name}").`,
+            );
+          }
+        }
+      }
+    }
+    if (
+      operation.type === 'Composite' ||
+      operation.type === 'Enclosing'
+    ) {
+      for (const member of operation.compositeOperations) {
+        if (member.trim() !== '') {
+          checkOperationOverrideRange(member, serverName, visited);
+        }
+      }
+    }
+  };
+
   for (const transaction of model.transactions) {
     checkIdentifier(transaction.name, 'Transaction');
     if (transaction.externalEvents.length === 0) {
@@ -1977,6 +2099,7 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
             `Transaction "${transaction.name}": execution time C (${fmt(execution)}) exceeds deadline D (${fmt(deadline)}); it is probably not schedulable.`,
           );
         }
+        checkOperationOverrideRange(handler.operation, handler.server);
       } else if (type === 'Concentrator' || type === 'Barrier') {
         if (handler.inputEvents.length === 0) {
           errors.push(
@@ -2068,6 +2191,8 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
       }
     }
   }
+
+  errors.push(...overrideRangeErrors);
 
   const fixedServers = model.servers.filter((server) => server.policy !== 'edf');
   if (
@@ -2673,13 +2798,20 @@ ${relationLine}
 
   for (const operation of model.operations) {
     const name = operation.name.trim() || 'operation';
+    const overrideLine =
+      operation.newSchedParametersType !== ''
+        ? `   New_Sched_Parameters => ( Type => ${operation.newSchedParametersType}, The_Priority => ${fmtInt(operation.newSchedParametersPriority, 1)} ),`
+        : null;
     if (operation.type === 'Simple') {
       const lines = [
         `Operation (`,
         `   Type => Simple,`,
         `   Name => ${name},`,
-        `   Worst_Case_Execution_Time => ${fmtField(operation.worstExecution, 1)}`,
       ];
+      if (overrideLine) lines.push(overrideLine);
+      lines.push(
+        `   Worst_Case_Execution_Time => ${fmtField(operation.worstExecution, 1)}`,
+      );
       if (operation.avgExecution.trim() !== '') {
         lines[lines.length - 1] += ',';
         lines.push(
@@ -2723,19 +2855,28 @@ ${relationLine}
         operation.minMessageSize.trim() !== ''
           ? fmtField(operation.minMessageSize, 0)
           : maxSize;
-      blocks.push(`Operation (
-   Type => Message_Transmission,
-   Name => ${name},
-   Max_Message_Size => ${maxSize},
-   Avg_Message_Size => ${avgSize},
-   Min_Message_Size => ${minSize});`);
+      const lines = [
+        'Operation (',
+        '   Type => Message_Transmission,',
+        `   Name => ${name},`,
+      ];
+      if (overrideLine) lines.push(overrideLine);
+      lines.push(
+        `   Max_Message_Size => ${maxSize},`,
+        `   Avg_Message_Size => ${avgSize},`,
+        `   Min_Message_Size => ${minSize});`,
+      );
+      blocks.push(lines.join('\n'));
     } else if (operation.type === 'Enclosing') {
       const lines = [
         'Operation (',
         '   Type => Enclosing,',
         `   Name => ${name},`,
-        `   Worst_Case_Execution_Time => ${fmtField(operation.worstExecution, 1)}`,
       ];
+      if (overrideLine) lines.push(overrideLine);
+      lines.push(
+        `   Worst_Case_Execution_Time => ${fmtField(operation.worstExecution, 1)}`,
+      );
       if (operation.avgExecution.trim() !== '') {
         lines[lines.length - 1] += ',';
         lines.push(`   Avg_Case_Execution_Time => ${fmtField(operation.avgExecution, 1)}`);
@@ -2751,10 +2892,16 @@ ${relationLine}
       lines[lines.length - 1] += ');';
       blocks.push(lines.join('\n'));
     } else {
-      blocks.push(`Operation (
-   Type => Composite,
-   Name => ${name},
-   Composite_Operation_List => (${operation.compositeOperations.join(', ')}));`);
+      const lines = [
+        'Operation (',
+        '   Type => Composite,',
+        `   Name => ${name},`,
+      ];
+      if (overrideLine) lines.push(overrideLine);
+      lines.push(
+        `   Composite_Operation_List => (${operation.compositeOperations.join(', ')}));`,
+      );
+      blocks.push(lines.join('\n'));
     }
   }
 
