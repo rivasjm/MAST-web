@@ -5,7 +5,6 @@ interface HeaderProps {
   menus: MenuDef[];
   theme: 'light' | 'dark';
   onCycleTheme: () => void;
-  online: boolean;
   onOpenPreferences: () => void;
   onOpenEngineInfo: () => void;
 }
@@ -19,7 +18,6 @@ export function Header({
   menus,
   theme,
   onCycleTheme,
-  online,
   onOpenPreferences,
   onOpenEngineInfo,
 }: HeaderProps) {
@@ -55,18 +53,6 @@ export function Header({
             <span className="chip-long">MAST 1.7.0.1 · WebAssembly</span>
             <span className="chip-short">WASM</span>
           </button>
-          <span
-            className={`header-chip ${online ? '' : 'chip-offline'}`}
-            title={
-              online
-                ? 'The application works offline once loaded'
-                : 'Offline: the application keeps working locally'
-            }
-            data-testid="connection-chip"
-          >
-            <Icon name={online ? 'database' : 'wifiOff'} size={13} />
-            <span className="chip-long">{online ? 'Local · offline ready' : 'Offline'}</span>
-          </span>
           <button
             type="button"
             className="header-icon-btn"

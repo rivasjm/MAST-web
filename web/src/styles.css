@@ -395,12 +395,6 @@ p {
   color: #fde68a;
 }
 
-.header-chip.chip-offline {
-  color: #fde68a;
-  border-color: rgba(251, 191, 36, 0.38);
-  background: rgba(251, 191, 36, 0.13);
-}
-
 .chip-short {
   display: none;
 }
@@ -3808,18 +3802,18 @@ input[type='checkbox'] {
   gap: 1px;
 }
 
-.explorer-dir-list .explorer-row-name {
+.explorer-system-list .explorer-row-name {
   font-size: 11.5px;
   font-weight: 650;
   gap: 5px;
 }
 
-.explorer-dir-list .case-kind-icon {
+.explorer-system-list .case-kind-icon {
   width: 13px;
   justify-content: center;
 }
 
-.explorer-dir-list .case-kind-icon svg {
+.explorer-system-list .case-kind-icon svg {
   width: 12px;
   height: 12px;
 }
@@ -3877,6 +3871,14 @@ input[type='checkbox'] {
 
 .explorer-row-meta {
   font-size: 10.5px;
+  color: var(--muted);
+}
+
+.explorer-row-timestamp {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 9.5px;
   color: var(--muted);
 }
 
@@ -6444,13 +6446,49 @@ select:disabled {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 276px minmax(0, 1fr);
+  grid-template-columns: var(--systems-sidebar-width, 276px) 6px minmax(0, 1fr);
   width: 100%;
   overflow: hidden;
 }
 
 .workbench-body.cases-hidden {
   grid-template-columns: 28px minmax(0, 1fr);
+}
+
+.systems-sidebar-resizer {
+  position: relative;
+  z-index: 3;
+  width: 6px;
+  min-width: 6px;
+  background: var(--surface-2);
+  cursor: ew-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.systems-sidebar-resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--border);
+  transition: background 0.12s ease, width 0.12s ease;
+}
+
+.systems-sidebar-resizer:hover::before,
+.systems-sidebar-resizer:focus-visible::before,
+.systems-sidebar-resizer.resizing::before {
+  width: 3px;
+  background: var(--accent);
+}
+
+.systems-sidebar-resizer:hover,
+.systems-sidebar-resizer:focus-visible,
+.systems-sidebar-resizer.resizing {
+  background: var(--accent-soft);
 }
 
 .cases-sidebar {
@@ -7458,6 +7496,10 @@ select:disabled {
   .workbench-body {
     display: block;
     overflow: visible;
+  }
+
+  .systems-sidebar-resizer {
+    display: none;
   }
 
   .cases-sidebar {

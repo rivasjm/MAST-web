@@ -17,6 +17,7 @@ import { BottomDock } from './components/BottomDock';
 import { Explorer } from './components/Explorer';
 import { Tabs } from './components/Tabs';
 import { Icon } from './components/Icon';
+import { useSystemsSidebarResizer } from './components/usePropertiesResizer';
 import {
   createDefaultVisualModel,
   createEmptyVisualModel,
@@ -428,6 +429,7 @@ export default function App() {
   );
   const [casesVisible, setCasesVisible] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const systemsSidebarResizer = useSystemsSidebarResizer();
   const [storageIssue, setStorageIssue] = useState<StorageIssue | null>(null);
   const [conflict, setConflict] = useState<{
     caseId: string;
@@ -462,9 +464,6 @@ export default function App() {
   const [runningTimeout, setRunningTimeout] = useState(30000);
 
   /* -------------------------------- misc ---------------------------------- */
-  const [online, setOnline] = useState(() =>
-    typeof navigator === 'undefined' ? true : navigator.onLine,
-  );
   const draftsRef = useRef<Record<string, SystemDraft>>(initialDraft?.drafts ?? {});
   const activeCaseIdRef = useRef<string | null>(initialCaseId(initialDraft));
   const systemsRef = useRef<SavedSystemRecord[]>([]);
@@ -903,17 +902,6 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = effectiveTheme;
   }, [effectiveTheme]);
-
-  useEffect(() => {
-    const onOnline = () => setOnline(true);
-    const onOffline = () => setOnline(false);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-    };
-  }, []);
 
   useEffect(() => {
     if (!running || runStartedAt === null) return;
@@ -2975,7 +2963,6 @@ export default function App() {
         menus={menus}
         theme={effectiveTheme}
         onCycleTheme={handleCycleTheme}
-        online={online}
         onOpenPreferences={openPreferences}
         onOpenEngineInfo={() => setEngineInfoOpen(true)}
       />
@@ -3045,30 +3032,42 @@ export default function App() {
         </div>
       )}
 
-      <div className={`workbench-body ${casesVisible ? '' : 'cases-hidden'}`}>
+      <div
+        className={`workbench-body ${casesVisible ? '' : 'cases-hidden'}`}
+        style={systemsSidebarResizer.paneStyle}
+      >
         {casesVisible ? (
-          <aside
-            className={`cases-sidebar ${sidebarOpen ? 'open' : ''}`}
-            aria-label="Systems view"
-          >
-            <Explorer
-              cases={sortedCases}
-              exampleCatalog={exampleCatalog}
-              selectedCaseId={selectedCaseId}
-              activeCaseId={activeCaseId}
-              problemCounts={problemCounts}
-              onSelectCase={setSelectedCaseId}
-              onOpenCase={(caseRecord) => openCaseRecord(caseRecord)}
-              onAnalyzeCase={(caseRecord) => openCaseRecord(caseRecord, 'analysis')}
-              onNewSystem={() => void handleNewSystem()}
-              onImportFile={(file) => void handleImportFiles([file])}
-              onRenameCase={(id, name) => void handleRenameCase(id, name)}
-              onDuplicateCase={(caseRecord) => void handleDuplicateCase(caseRecord)}
-              onDeleteCase={(caseRecord) => void handleDeleteCase(caseRecord)}
-              onDownloadCase={(caseRecord) => handleDownloadCase(caseRecord)}
-              onCollapse={toggleCasesView}
+          <>
+            <aside
+              className={`cases-sidebar ${sidebarOpen ? 'open' : ''}`}
+              aria-label="Systems view"
+            >
+              <Explorer
+                cases={sortedCases}
+                exampleCatalog={exampleCatalog}
+                selectedCaseId={selectedCaseId}
+                activeCaseId={activeCaseId}
+                problemCounts={problemCounts}
+                onSelectCase={setSelectedCaseId}
+                onOpenCase={(caseRecord) => openCaseRecord(caseRecord)}
+                onAnalyzeCase={(caseRecord) => openCaseRecord(caseRecord, 'analysis')}
+                onNewSystem={() => void handleNewSystem()}
+                onImportFile={(file) => void handleImportFiles([file])}
+                onRenameCase={(id, name) => void handleRenameCase(id, name)}
+                onDuplicateCase={(caseRecord) => void handleDuplicateCase(caseRecord)}
+                onDeleteCase={(caseRecord) => void handleDeleteCase(caseRecord)}
+                onDownloadCase={(caseRecord) => handleDownloadCase(caseRecord)}
+                onCollapse={toggleCasesView}
+              />
+            </aside>
+            <div
+              className={`systems-sidebar-resizer${
+                systemsSidebarResizer.resizing ? ' resizing' : ''
+              }`}
+              data-testid="systems-sidebar-resizer"
+              {...systemsSidebarResizer.resizerProps}
             />
-          </aside>
+          </>
         ) : (
           <aside
             className="cases-sidebar collapsed"

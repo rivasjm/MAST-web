@@ -6,10 +6,6 @@ import {
   type PointerEvent,
 } from 'react';
 
-const DEFAULT_WIDTH = 272;
-const MIN_WIDTH = 200;
-const MAX_WIDTH = 620;
-const MIN_CANVAS_WIDTH = 240;
 const RESIZER_WIDTH = 6;
 
 interface ResizeState {
@@ -17,23 +13,49 @@ interface ResizeState {
   startWidth: number;
 }
 
-function clampWidth(parent: HTMLElement, proposed: number): number {
+interface HorizontalResizerOptions {
+  defaultWidth: number;
+  minWidth: number;
+  maxWidth: number;
+  minContentWidth: number;
+  cssVariable: string;
+  label: string;
+  title: string;
+  panelSide?: 'left' | 'right';
+}
+
+function clampWidth(
+  parent: HTMLElement,
+  proposed: number,
+  minWidth: number,
+  maxWidth: number,
+  minContentWidth: number,
+): number {
   const maxByParent = Math.max(
-    MIN_WIDTH,
-    parent.clientWidth - RESIZER_WIDTH - MIN_CANVAS_WIDTH,
+    minWidth,
+    parent.clientWidth - RESIZER_WIDTH - minContentWidth,
   );
-  const max = Math.min(MAX_WIDTH, maxByParent);
-  return Math.max(MIN_WIDTH, Math.min(max, Math.round(proposed)));
+  const max = Math.min(maxWidth, maxByParent);
+  return Math.max(minWidth, Math.min(max, Math.round(proposed)));
 }
 
 /**
- * Shared horizontal resize behavior for the Properties sidebar used by the
- * visual and simple editors.
+ * Shared horizontal resize behavior for side panels.
  */
-export function usePropertiesResizer() {
-  const [width, setWidth] = useState(DEFAULT_WIDTH);
+export function useHorizontalResizer({
+  defaultWidth,
+  minWidth,
+  maxWidth,
+  minContentWidth,
+  cssVariable,
+  label,
+  title,
+  panelSide = 'right',
+}: HorizontalResizerOptions) {
+  const [width, setWidth] = useState(defaultWidth);
   const [resizing, setResizing] = useState(false);
   const resizeRef = useRef<ResizeState | null>(null);
+  const growSign = panelSide === 'left' ? 1 : -1;
 
   const startResize = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -51,7 +73,13 @@ export function usePropertiesResizer() {
     const parent = event.currentTarget.parentElement;
     if (!parent) return;
     setWidth(
-      clampWidth(parent, state.startWidth + (state.startX - event.clientX)),
+      clampWidth(
+        parent,
+        state.startWidth + growSign * (event.clientX - state.startX),
+        minWidth,
+        maxWidth,
+        minContentWidth,
+      ),
     );
   };
 
@@ -71,35 +99,60 @@ export function usePropertiesResizer() {
     const parent = event.currentTarget.parentElement;
     if (!parent) return;
     event.preventDefault();
-    setWidth(clampWidth(parent, width + delta));
+    setWidth(clampWidth(parent, width + delta, minWidth, maxWidth, minContentWidth));
   };
 
   return {
     width,
     resizing,
     paneStyle: {
-      '--visual-properties-width': `${width}px`,
+      [cssVariable]: `${width}px`,
     } as CSSProperties,
     resizerProps: {
       role: 'separator' as const,
       'aria-orientation': 'vertical' as const,
-      'aria-label': 'Resize properties panel',
-      'aria-valuemin': MIN_WIDTH,
-      'aria-valuemax': MAX_WIDTH,
+      'aria-label': label,
+      'aria-valuemin': minWidth,
+      'aria-valuemax': maxWidth,
       'aria-valuenow': Math.round(width),
       tabIndex: 0,
-      title: 'Drag to resize the Properties panel. Double-click to reset.',
+      title,
       onPointerDown: startResize,
       onPointerMove: moveResize,
       onPointerUp: endResize,
       onPointerCancel: endResize,
-      onDoubleClick: () => setWidth(DEFAULT_WIDTH),
+      onDoubleClick: () => setWidth(defaultWidth),
       onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
-        if (event.key === 'ArrowLeft') nudgeResize(event, 16);
-        else if (event.key === 'ArrowRight') nudgeResize(event, -16);
-        else if (event.key === 'Home') nudgeResize(event, -MAX_WIDTH);
-        else if (event.key === 'End') nudgeResize(event, MAX_WIDTH);
+        if (event.key === 'ArrowLeft') nudgeResize(event, -growSign * 16);
+        else if (event.key === 'ArrowRight') nudgeResize(event, growSign * 16);
+        else if (event.key === 'Home') nudgeResize(event, -maxWidth);
+        else if (event.key === 'End') nudgeResize(event, maxWidth);
       },
     },
   };
+}
+
+export function usePropertiesResizer() {
+  return useHorizontalResizer({
+    defaultWidth: 272,
+    minWidth: 200,
+    maxWidth: 620,
+    minContentWidth: 240,
+    cssVariable: '--visual-properties-width',
+    label: 'Resize properties panel',
+    title: 'Drag to resize the Properties panel. Double-click to reset.',
+  });
+}
+
+export function useSystemsSidebarResizer() {
+  return useHorizontalResizer({
+    defaultWidth: 276,
+    minWidth: 200,
+    maxWidth: 560,
+    minContentWidth: 360,
+    cssVariable: '--systems-sidebar-width',
+    label: 'Resize Systems sidebar',
+    title: 'Drag to resize the Systems sidebar. Double-click to reset.',
+    panelSide: 'left',
+  });
 }

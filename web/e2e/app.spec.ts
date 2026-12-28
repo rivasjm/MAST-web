@@ -171,7 +171,7 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await page.goto(APP_URL);
     await waitForSeededCases(page);
 
-    await expect(page.getByTestId('connection-chip')).toContainText('offline ready');
+    await expect(page.getByTestId('connection-chip')).toHaveCount(0);
     await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES);
 
     // Single click selects; double-click opens the case as an editor tab.
@@ -2822,6 +2822,30 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     await waitForSeededCases(page);
     await expect(page.locator('.workbench-toolbar')).toHaveCount(0);
     await expect(page.getByTestId('explorer')).toBeVisible();
+    await expect(page.locator('.explorer-user-section')).not.toContainText(
+      'My systems',
+    );
+
+    // The Systems sidebar can be resized horizontally.
+    const sidebar = page.locator('.cases-sidebar');
+    const sidebarResizer = page.getByTestId('systems-sidebar-resizer');
+    await expect(sidebarResizer).toBeVisible();
+    const sidebarBefore = await sidebar.boundingBox();
+    const sidebarResizerBox = await sidebarResizer.boundingBox();
+    expect(sidebarBefore && sidebarResizerBox).toBeTruthy();
+    await page.mouse.move(
+      sidebarResizerBox!.x + sidebarResizerBox!.width / 2,
+      sidebarResizerBox!.y + 120,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      sidebarResizerBox!.x + sidebarResizerBox!.width / 2 + 80,
+      sidebarResizerBox!.y + 120,
+      { steps: 5 },
+    );
+    await page.mouse.up();
+    const sidebarAfter = await sidebar.boundingBox();
+    expect(sidebarAfter!.width).toBeGreaterThan(sidebarBefore!.width + 40);
 
     await page.getByTestId('sidebar-collapse-button').click();
     await expect(page.getByTestId('explorer')).toHaveCount(0);
@@ -4598,7 +4622,7 @@ test.describe('Cancellation and PWA', () => {
 
     await context.setOffline(true);
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.getByTestId('connection-chip')).toContainText('Offline');
+    await expect(page.getByTestId('connection-chip')).toHaveCount(0);
     await expect(page.getByTestId('examples-directory')).toBeVisible();
     await expandAllExampleDirs(page);
     await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES);

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ExampleCatalog } from '../lib/examples';
+import { formatDateTime } from '../lib/mastOutput';
 import type { SavedSystemRecord } from '../lib/storage';
 import { Icon } from './Icon';
 
@@ -23,6 +24,13 @@ interface ExplorerProps {
 
 function isBuiltInCase(caseRecord: SavedSystemRecord): boolean {
   return Boolean(caseRecord.origin?.startsWith('builtin:'));
+}
+
+function caseTimestampLabel(caseRecord: SavedSystemRecord): string {
+  const modified = caseRecord.updatedAt > caseRecord.createdAt;
+  const timestamp = modified ? caseRecord.updatedAt : caseRecord.createdAt;
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return '';
+  return `${modified ? 'Modified' : 'Created'} ${formatDateTime(timestamp)}`;
 }
 
 function modelKind(caseRecord: SavedSystemRecord): string {
@@ -212,6 +220,7 @@ export function Explorer({
     const open = caseRecord.id === activeCaseId;
     const selected = caseRecord.id === selectedCaseId;
     const problems = problemCounts?.[caseRecord.id];
+    const timestampLabel = caseTimestampLabel(caseRecord);
     return (
       <li
         key={caseRecord.id}
@@ -292,6 +301,9 @@ export function Explorer({
                 </>
               )}
             </span>
+            {timestampLabel && (
+              <span className="explorer-row-timestamp">{timestampLabel}</span>
+            )}
           </button>
         )}
         <div className="explorer-row-menu-wrap">
@@ -473,15 +485,15 @@ export function Explorer({
                 className="explorer-section explorer-user-section"
                 data-testid="user-systems-section"
               >
-                <div className="explorer-section-title">
-                  My systems <span className="count-pill">{userCases.length}</span>
-                </div>
                 {userCases.length === 0 ? (
                   <div className="explorer-empty explorer-empty-inline">
                     No user systems yet. Create a system or import a .txt model.
                   </div>
                 ) : (
-                  <ul className="explorer-list" data-testid="cases-list">
+                  <ul
+                    className="explorer-list explorer-system-list"
+                    data-testid="cases-list"
+                  >
                     {userCases.map((caseRecord) => renderCaseRow(caseRecord))}
                   </ul>
                 )}
@@ -541,7 +553,7 @@ export function Explorer({
                           </button>
                           {!collapsed && (
                             <ul
-                              className="explorer-list explorer-dir-list"
+                              className="explorer-list explorer-dir-list explorer-system-list"
                               data-testid={`example-dir-list-${group.id}`}
                             >
                               {group.cases.map((caseRecord) => renderCaseRow(caseRecord))}
