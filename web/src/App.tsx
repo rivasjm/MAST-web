@@ -525,9 +525,9 @@ export default function App() {
     if (!timelineHasAnalysis || !currentRun || !activeCaseRecord) return false;
     return (
       comparableModelText(currentRun.modelContent) !==
-      comparableModelText(activeCaseRecord.textContent)
+      comparableModelText(currentText)
     );
-  }, [timelineHasAnalysis, currentRun, activeCaseRecord]);
+  }, [timelineHasAnalysis, currentRun, activeCaseRecord, currentText]);
 
   const toolHints = useMemo(() => {
     const hints: Record<string, string> = {};

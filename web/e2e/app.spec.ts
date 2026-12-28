@@ -4294,7 +4294,7 @@ Transaction ( Type => Regular, Name => tx,
     expect(errors).toEqual([]);
   });
 
-  test('stale results label after model/config changes sits beside status without Run again', async ({
+  test('stale results band after model/config changes sits below status without Run again', async ({
     page,
   }) => {
     const errors = trackErrors(page);
@@ -4319,12 +4319,13 @@ Transaction ( Type => Regular, Name => tx,
       'Results from an earlier version',
     );
     await expect(page.getByTestId('result-verdict')).toBeVisible();
-    // Stale marker sits to the right of the verdict badge; Run again and the
-    // transaction/worst-response summary are gone.
-    const statusBox = await page.getByTestId('result-status-badge').boundingBox();
+    // Stale warning is a full-width band below the verdict header; Run again
+    // and the transaction/worst-response summary are gone.
+    const panelBox = await page.getByTestId('results-panel').boundingBox();
     const staleBox = await page.getByTestId('results-stale-banner').boundingBox();
-    expect(statusBox && staleBox).toBeTruthy();
-    expect(staleBox!.x).toBeGreaterThan(statusBox!.x + statusBox!.width);
+    expect(panelBox && staleBox).toBeTruthy();
+    expect(staleBox!.x).toBeLessThanOrEqual(panelBox!.x + 2);
+    expect(staleBox!.width).toBeGreaterThanOrEqual(panelBox!.width - 4);
     await expect(page.getByTestId('rerun-button')).toHaveCount(0);
     await expect(page.locator('.results-panel-summary')).toHaveCount(0);
 

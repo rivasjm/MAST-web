@@ -2119,19 +2119,23 @@ export function ResultsPanel({
               Not run
             </span>
           )}
-          {!running && run && stale && (
-            <span
-              className="badge tone-warning results-stale-badge"
-              role="status"
-              data-testid="results-stale-banner"
-              title="The system content or analysis configuration changed after this run"
-            >
-              <Icon name="clock" size={12} />
-              Results from an earlier version
-            </span>
-          )}
         </button>
       </div>
+
+      {!running && run && stale && (
+        <div
+          className="results-stale-banner"
+          role="alert"
+          data-testid="results-stale-banner"
+        >
+          <Icon name="alertTriangle" size={14} />
+          <span>
+            <strong>Results from an earlier version.</strong> The system content
+            or analysis configuration changed after this run. Run the analysis
+            again to update the results.
+          </span>
+        </div>
+      )}
 
       {open && (
         <div

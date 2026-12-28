@@ -6867,8 +6867,26 @@ select:disabled {
   color: var(--accent-contrast);
 }
 
-.results-stale-badge {
-  gap: 4px;
+.results-stale-banner {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 9px;
+  border-bottom: 1px solid var(--amber-border);
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.results-stale-banner svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.results-stale-banner strong {
+  font-weight: 700;
 }
 
 /* Bottom dock: Problems / Log / History */

@@ -1169,10 +1169,12 @@ export function TimelineEditor({
           {hasSimulation
             ? outdated
               ? `Showing a simulation of an earlier saved model (${formatTime(0)}–${formatTime(result.horizon)}).`
-              : `Simulating the last saved model (${formatTime(0)}–${formatTime(result.horizon)}).`
+              : dirty
+                ? `Showing a simulation from an earlier version (${formatTime(0)}–${formatTime(result.horizon)}).`
+                : `Simulating the last saved model (${formatTime(0)}–${formatTime(result.horizon)}).`
             : 'Not simulated yet. Press Simulate to calculate the timeline of the last saved model.'}
         </span>
-        {dirty && (
+        {dirty && !hasSimulation && (
           <span data-testid="timeline-saved-note">
             Unsaved changes in other editors are not included until you save.
           </span>
@@ -1183,6 +1185,21 @@ export function TimelineEditor({
           </span>
         )}
       </div>
+
+      {hasSimulation && dirty && (
+        <div
+          className="timeline-outdated"
+          role="alert"
+          data-testid="timeline-stale-banner"
+        >
+          <Icon name="alertTriangle" size={14} />
+          <span>
+            <strong>Simulation from an earlier version.</strong> Unsaved changes
+            in other editors are not included. Save the system, then press{' '}
+            <strong>Simulate</strong> to recalculate and update it.
+          </span>
+        </div>
+      )}
 
       {hasSimulation && outdated && (
         <div className="timeline-outdated" role="alert" data-testid="timeline-outdated">
