@@ -3037,9 +3037,10 @@ Transaction ( Type => Regular, Name => C,
 Processing_Resource ( Type => Regular_Processor, Name => cpu );
 Scheduler ( Type => Primary_Scheduler, Name => cpu, Host => cpu, Policy => ( Type => Fixed_Priority ) );
 Scheduling_Server ( Type => Regular, Name => EDF_Scheduler, Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 2, Preassigned => NO ), Scheduler => cpu );
-Operation ( Type => Simple, Name => op, Worst_Case_Execution_Time => 1 );
+Operation ( Type => Simple, Name => op, Worst_Case_Execution_Time => 1,
+  New_Sched_Parameters => ( Type => Overridden_Fixed_Priority, The_Priority => 3 ) );
 Transaction ( Type => Regular, Name => tx,
-  External_Events => ( ( Type => Singular, Name => ev, Phase => 0 ) ),
+  External_Events => ( ( Type => Periodic, Name => ev, Period => 10 ) ),
   Internal_Events => ( ( Type => Regular, Name => out ) ),
   Event_Handlers => ( ( Type => Activity, Input_Event => ev, Output_Event => out, Activity_Operation => op, Activity_Server => EDF_Scheduler ) ) );`);
     await expect(page.getByTestId('save-text-button')).toBeEnabled();
@@ -3048,7 +3049,7 @@ Transaction ( Type => Regular, Name => tx,
     await openPage(page, 'visual');
     await expect(page.getByTestId('text-visual-panel')).toBeVisible();
     await expect(page.getByTestId('text-visual-unsupported')).toContainText(
-      'unsupported external event type "Singular"',
+      'overridden scheduling parameters (New_Sched_Parameters) are not supported',
     );
     await expect(page.locator('.visual-readonly-banner')).toBeVisible();
     await expect(page.getByTestId('add-processor-button')).toBeDisabled();

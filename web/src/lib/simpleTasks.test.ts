@@ -183,6 +183,13 @@ describe('simple periodic task projection and edits', () => {
     expect(projectSimpleTasks(sporadic).eligible).toBe(false);
     expect(projectSimpleTasks(sporadic).reasons.join(' ')).toContain('Periodic');
 
+    const singular = createDefaultVisualModel();
+    singular.transactions[0].externalEvents[0].type = 'Singular';
+    expect(projectSimpleTasks(singular).eligible).toBe(false);
+    expect(projectSimpleTasks(singular).reasons.join(' ')).toContain(
+      'must be Periodic (found Singular)',
+    );
+
     const composite = createDefaultVisualModel();
     composite.operations[0].type = 'Composite';
     composite.operations[0].compositeOperations = [composite.operations[1].name];

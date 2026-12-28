@@ -469,6 +469,71 @@ describe('graphical visual editor: MAST model generation', () => {
     );
   });
 
+  it('supports Singular external events with optional Phase and rejects negative phases', () => {
+    const model = createDefaultVisualModel();
+    model.transactions[0] = {
+      ...model.transactions[0],
+      externalEvents: [
+        createVisualExternalEvent('e_singular', {
+          type: 'Singular',
+          phase: '12.5',
+          period: '999',
+          minInterarrival: '888',
+          avgInterarrival: '777',
+          maxJitter: '666',
+          boundInterval: '555',
+          maxArrivals: '7',
+        }),
+      ],
+      internalEvents: [
+        createVisualInternalEvent('o_sensor', {
+          deadline: '5',
+          referencedEvent: 'e_singular',
+        }),
+      ],
+      handlers: [
+        createVisualEventHandler({
+          inputEvent: 'e_singular',
+          outputEvent: 'o_sensor',
+          operation: 'sensor_op',
+          server: 'sensor_server',
+        }),
+      ],
+    };
+    const generated = generateMastModel(model, 'singular_demo', '2026-12-25');
+    expect(generated.validation.valid).toBe(true);
+    expect(generated.text).toContain('Type => Singular');
+    expect(generated.text).toContain('Phase => 12.5');
+    const singularBlock = generated.text.slice(
+      generated.text.indexOf('Type => Singular'),
+      generated.text.indexOf(')', generated.text.indexOf('Type => Singular')),
+    );
+    expect(singularBlock).not.toContain('Period');
+    expect(singularBlock).not.toContain('Max_Jitter');
+    expect(singularBlock).not.toContain('Min_Interarrival');
+    expect(singularBlock).not.toContain('Avg_Interarrival');
+    expect(singularBlock).not.toContain('Bound_Interval');
+    expect(singularBlock).not.toContain('Max_Arrivals');
+
+    const parsed = parseMastToVisual(generated.text);
+    expect(parsed.parsed).toBe(true);
+    expect(parsed.unsupported).toEqual([]);
+    expect(parsed.model.transactions[0].externalEvents[0]).toMatchObject({
+      type: 'Singular',
+      phase: '12.5',
+    });
+    expect(validateVisualModel(parsed.model).errors).toEqual([]);
+
+    const negative = createDefaultVisualModel();
+    negative.transactions[0].externalEvents[0] = createVisualExternalEvent(
+      'e_singular',
+      { type: 'Singular', phase: '-1' },
+    );
+    expect(validateVisualModel(negative).errors.join('\n')).toMatch(
+      /phase must be >= 0/,
+    );
+  });
+
   it('migrates the legacy single-processor task model to the graphical object model', () => {
     const legacy = {
       processorName: 'cpu',

@@ -243,10 +243,10 @@ const VISUAL_FIELD_HELP: Record<string, string> = {
   'SRP synchronization parameters': 'Adds Synchronization_Parameters => (Type => SRP_Parameters) to the server, enabling Stack Resource Policy synchronization/ceiling parameters.',
   'Transaction name': 'Identifier of this Regular transaction; results and analysis refer to transactions by this name.',
   'Event name': 'Identifier of this transaction event used by Event_Handlers Input_Event/Output_Event and timing requirements.',
-  'Event type': 'External event arrival pattern: Periodic (Period), Sporadic (Min_Interarrival), Unbounded (Avg_Interarrival) or Bursty (Avg_Interarrival + Bound_Interval + Max_Arrivals).',
+  'Event type': 'External event arrival pattern: Periodic (Period), Sporadic (Min_Interarrival), Unbounded (Avg_Interarrival), Bursty (Avg_Interarrival + Bound_Interval + Max_Arrivals) or Singular (one activation at Phase).',
   'Period': 'Periodic event activation period (Period). Worst-case analysis assumes simultaneous release at offset Phase.',
   'Max jitter': 'Maximum release jitter (Max_Jitter) around the nominal period/interarrival; jitter increases worst-case response times.',
-  'Phase': 'Event release phase (Phase) relative to time zero; used by offset and response-time analyses.',
+  'Phase': 'Event release phase (Phase) relative to time zero; for a Singular event it is the time of its single activation.',
   'Min interarrival': 'Minimum time between two Sporadic event arrivals (Min_Interarrival), giving the worst-case arrival rate.',
   'Avg interarrival': 'Mean interarrival time (Avg_Interarrival) for Unbounded or Bursty external event arrivals.',
   'Bound interval': 'Length in time units of the bounded arrival window (Bound_Interval) for a Bursty external event.',
@@ -686,6 +686,7 @@ function externalEventSummary(event: VisualExternalEvent): string {
     return `Sporadic · ${event.minInterarrival || '—'}`;
   }
   if (event.type === 'Unbounded') return 'Unbounded';
+  if (event.type === 'Singular') return `Singular · ${event.phase || '—'}`;
   return `Bursty · ${event.avgInterarrival || '—'}`;
 }
 
@@ -2743,6 +2744,8 @@ export function VisualEditor({
         );
       } else if (ext.type === 'Unbounded') {
         eventDataRows.push(['Avg interarrival', ext.avgInterarrival]);
+      } else if (ext.type === 'Singular') {
+        eventDataRows.push(['Phase', ext.phase]);
       } else {
         eventDataRows.push(
           ['Avg interarrival', ext.avgInterarrival],
@@ -4980,6 +4983,7 @@ export function VisualEditor({
                       <option value="Sporadic">Sporadic</option>
                       <option value="Unbounded">Unbounded</option>
                       <option value="Bursty">Bursty</option>
+                      <option value="Singular">Singular</option>
                     </select>
                   </Field>
                 </div>
@@ -5082,6 +5086,22 @@ export function VisualEditor({
                           avgInterarrival: input.target.value,
                         })
                       }
+                    />
+                  </Field>
+                )}
+                {event.type === 'Singular' && (
+                  <Field label="Phase">
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={event.phase}
+                      onChange={(input) =>
+                        updateExternalEvent(tx.id, event.id, {
+                          phase: input.target.value,
+                        })
+                      }
+                      data-testid={`tx-external-phase-${index}`}
                     />
                   </Field>
                 )}

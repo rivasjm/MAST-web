@@ -361,6 +361,7 @@ function eventTypeFromText(
   if (lower === 'sporadic') return 'Sporadic';
   if (lower === 'unbounded') return 'Unbounded';
   if (lower === 'bursty') return 'Bursty';
+  if (lower === 'singular') return 'Singular';
   unsupported.push(`${label}: unsupported external event type "${value}"`);
   return 'Periodic';
 }
@@ -762,6 +763,11 @@ export function parseMastToVisual(text: string): MastToVisualResult {
       const name = strField(record, 'name', 'operation');
       const typeText = strField(record, 'type', 'Simple');
       const lower = typeText.toLowerCase();
+      if (field(record, 'new_sched_parameters') !== undefined) {
+        unsupported.push(
+          `Operation "${name}": overridden scheduling parameters (New_Sched_Parameters) are not supported`,
+        );
+      }
       let type: 'Simple' | 'Composite' | 'Enclosing' | 'Message_Transmission' =
         'Simple';
       if (lower === 'composite') type = 'Composite';

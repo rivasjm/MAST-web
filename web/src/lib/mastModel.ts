@@ -19,7 +19,12 @@ export type SharedResourceType =
   | 'Immediate_Ceiling_Resource'
   | 'Priority_Inheritance_Resource'
   | 'SRP_Resource';
-export type ExternalEventType = 'Periodic' | 'Sporadic' | 'Unbounded' | 'Bursty';
+export type ExternalEventType =
+  | 'Periodic'
+  | 'Sporadic'
+  | 'Unbounded'
+  | 'Bursty'
+  | 'Singular';
 export type TimingRequirementType =
   | 'Hard_Global_Deadline'
   | 'Soft_Global_Deadline'
@@ -494,6 +499,34 @@ export function createVisualInternalEvent(
   };
 }
 
+function normalizeExternalEvent(
+  raw: Partial<VisualExternalEvent>,
+): VisualExternalEvent {
+  const types: ExternalEventType[] = [
+    'Periodic',
+    'Sporadic',
+    'Unbounded',
+    'Bursty',
+    'Singular',
+  ];
+  const type = types.includes(raw.type as ExternalEventType)
+    ? (raw.type as ExternalEventType)
+    : 'Periodic';
+  return {
+    id: raw.id ?? makeId('evt'),
+    name: raw.name ?? 'event',
+    type,
+    period: raw.period ?? '100.00',
+    minInterarrival: raw.minInterarrival ?? '100.00',
+    avgInterarrival: raw.avgInterarrival ?? '100.00',
+    maxJitter: raw.maxJitter ?? '0.00',
+    phase: raw.phase ?? '0.00',
+    distribution: 'UNIFORM',
+    boundInterval: raw.boundInterval ?? '100.00',
+    maxArrivals: raw.maxArrivals ?? '4',
+  };
+}
+
 export function createVisualEventHandler(
   overrides: Partial<VisualEventHandler> = {},
 ): VisualEventHandler {
@@ -789,6 +822,11 @@ export function normalizeVisualModel(input: unknown): VisualModel {
       })),
       transactions: raw.transactions.map((transaction) => ({
         ...transaction,
+        externalEvents: Array.isArray(transaction.externalEvents)
+          ? transaction.externalEvents.map((event) =>
+              normalizeExternalEvent(event as Partial<VisualExternalEvent>),
+            )
+          : [],
         handlers: Array.isArray(transaction.handlers)
           ? transaction.handlers.map((handler) =>
               normalizeEventHandler(handler as Partial<VisualEventHandler>),
@@ -962,7 +1000,9 @@ function findServerPeriod(model: VisualModel, serverName: string): number {
         ? parseNumber(external.period)
         : external.type === 'Sporadic'
           ? parseNumber(external.minInterarrival)
-          : parseNumber(external.avgInterarrival);
+          : external.type === 'Singular'
+            ? Number.POSITIVE_INFINITY
+            : parseNumber(external.avgInterarrival);
     return Number.isFinite(value) && value > 0 ? value : Number.POSITIVE_INFINITY;
   }
   return Number.POSITIVE_INFINITY;
@@ -1675,10 +1715,14 @@ export function validateVisualModel(input: VisualModel): VisualValidation {
           errors.push(`Event "${event.name}": max arrivals must be at least 1.`);
         }
       }
-      for (const [label, value] of [
-        ['max jitter', event.maxJitter],
-        ['phase', event.phase],
-      ] as const) {
+      const timingFields: Array<[string, string]> =
+        event.type === 'Singular'
+          ? [['phase', event.phase]]
+          : [
+              ['max jitter', event.maxJitter],
+              ['phase', event.phase],
+            ];
+      for (const [label, value] of timingFields) {
         const num = parseNumber(value);
         if (!Number.isFinite(num) || num < 0) {
           errors.push(`Event "${event.name}": ${label} must be >= 0.`);
@@ -1904,6 +1948,11 @@ function generateExternalEvent(event: VisualExternalEvent): string {
   Name => ${event.name.trim()},
   Avg_Interarrival => ${fmtField(event.avgInterarrival, 1)},
   Distribution => UNIFORM )`;
+  }
+  if (event.type === 'Singular') {
+    return `( Type => Singular,
+  Name => ${event.name.trim()},
+  Phase => ${fmtField(event.phase, 0)} )`;
   }
   return `( Type => Bursty,
   Name => ${event.name.trim()},

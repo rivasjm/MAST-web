@@ -441,6 +441,57 @@ Transaction ( Type => Regular, Name => timing_handlers,
     }
   });
 
+  it('round-trips Singular external events through MAST text and the real parser', () => {
+    const text = `Model ( Model_Name => singular );
+Processing_Resource ( Type => Regular_Processor, Name => cpu );
+Scheduler ( Type => Primary_Scheduler, Name => sched, Host => cpu,
+  Policy => ( Type => Fixed_Priority, Max_Priority => 100, Min_Priority => 1 ) );
+Scheduling_Server ( Type => Regular, Name => srv,
+  Server_Sched_Parameters => ( Type => Fixed_Priority_Policy, The_Priority => 5, Preassigned => YES ),
+  Scheduler => sched );
+Operation ( Type => Simple, Name => op, Worst_Case_Execution_Time => 1.5 );
+Transaction ( Type => Regular, Name => singular_tx,
+  External_Events => ( ( Type => Singular, Name => one_shot, Phase => 10 ) ),
+  Internal_Events => ( ( Type => Regular, Name => out,
+    Timing_Requirements => ( Type => Hard_Global_Deadline, Deadline => 5, Referenced_Event => one_shot ) ) ),
+  Event_Handlers => ( ( Type => Activity, Input_Event => one_shot, Output_Event => out,
+    Activity_Operation => op, Activity_Server => srv ) ) );`;
+    const result = parseMastToVisual(text);
+    expect(result.parsed).toBe(true);
+    expect(result.unsupported).toEqual([]);
+    expect(result.model.transactions[0].externalEvents[0]).toMatchObject({
+      type: 'Singular',
+      name: 'one_shot',
+      phase: '10',
+    });
+    expect(validateVisualModel(result.model).errors).toEqual([]);
+    const generated = generateMastModel(result.model, 'singular_rt', '2026-12-25');
+    expect(generated.validation.errors).toEqual([]);
+    expect(generated.text).toContain('Type => Singular');
+    expect(generated.text).toContain('Phase => 10.00');
+    const reparsed = parseMastToVisual(generated.text);
+    expect(reparsed.unsupported).toEqual([]);
+    expect(reparsed.model.transactions[0].externalEvents[0]).toMatchObject({
+      type: 'Singular',
+      phase: '10.00',
+    });
+    if (existsSync(WASM)) {
+      const dir = mkdtempSync(path.join(tmpdir(), 'mast-singular-'));
+      try {
+        writeFileSync(path.join(dir, 'model.txt'), generated.text);
+        const run = spawnSync(
+          process.execPath,
+          ['--no-warnings', RUN_WASI, WASM, 'parse', 'model.txt'],
+          { cwd: dir, encoding: 'utf8', timeout: 30_000 },
+        );
+        expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+        expect(run.stdout).toContain('Final analysis status: DONE');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
   it('parses periodic, sporadic and optional timing requirements', () => {
     const text = `Model ( Model_Name => p );
 Processing_Resource ( Type => Regular_Processor, Name => cpu );
