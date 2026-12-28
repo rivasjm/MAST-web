@@ -34,6 +34,7 @@ import { projectSimpleTasks } from './lib/simpleTasks';
 import { projectTimelineModel } from './lib/timelineModel';
 import type { TimelineSystemProjection } from './lib/timeline';
 import { analysisWcrtByTask } from './lib/timelineStats';
+import { createZip } from './lib/zip';
 import { MastRunner } from './lib/mastRunner';
 import { buildToolOptions, TIMEOUT_OPTIONS, TOOLS, type RunOptionsState } from './lib/tools';
 import {
@@ -92,7 +93,7 @@ import {
   type ValidationStatusRecord,
 } from './lib/storage';
 import { snapshotToRunView, type RunView } from './lib/run';
-import { copyToClipboard, downloadTextFile, readFileAsText } from './lib/download';
+import { copyToClipboard, downloadBlob, downloadTextFile, readFileAsText } from './lib/download';
 import type { BottomTab, EditorPage, LogEntry, ProblemItem, VisualFocusTarget } from './lib/workbench';
 import type { MenuDef } from './components/MenuBar';
 
@@ -429,6 +430,7 @@ export default function App() {
   );
   const [casesVisible, setCasesVisible] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [explorerResetToken, setExplorerResetToken] = useState(0);
   const systemsSidebarResizer = useSystemsSidebarResizer();
   const [storageIssue, setStorageIssue] = useState<StorageIssue | null>(null);
   const [conflict, setConflict] = useState<{
@@ -1244,6 +1246,33 @@ export default function App() {
     const filename = `${slugifyModelName(target.name || 'system')}.txt`;
     downloadTextFile(filename, target.content);
     addLog(`Downloaded ${filename}.`, 'info', activeCaseId, target.name);
+  };
+
+  const handleDownloadAllSystemsZip = () => {
+    if (cases.length === 0) return;
+    const usedNames = new Set<string>();
+    const entries = [...cases]
+      .sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
+      )
+      .map((caseRecord) => {
+        const base = slugifyModelName(caseRecord.name || 'system');
+        let filename = `${base}.txt`;
+        let suffix = 2;
+        while (usedNames.has(filename.toLowerCase())) {
+          filename = `${base}_${suffix}.txt`;
+          suffix += 1;
+        }
+        usedNames.add(filename.toLowerCase());
+        return { name: filename, content: caseRecord.textContent };
+      });
+    const zip = createZip(entries);
+    const date = new Date().toISOString().slice(0, 10);
+    downloadBlob(
+      `mast-web-systems-${date}.zip`,
+      new Blob([zip as BlobPart], { type: 'application/zip' }),
+    );
+    addLog(`Downloaded all systems as ZIP (${entries.length} files).`, 'info');
   };
 
   function caseRecordName(record: SavedSystemRecord): string {
@@ -2754,6 +2783,7 @@ export default function App() {
     setCasePages({});
     setVisualPages({});
     setVisualFocus(null);
+    setExplorerResetToken((token) => token + 1);
     activeCaseIdRef.current = null;
     setActiveCaseId(null);
     setSelectedCaseId(null);
@@ -2850,6 +2880,7 @@ export default function App() {
         { label: 'Import .txt…', action: () => globalImportInputRef.current?.click(), testId: 'menu-import-txt' },
         { label: 'Save snapshot', action: handleSaveSnapshot, disabled: !hasActive, separatorBefore: true, testId: 'menu-save-snapshot' },
         { label: 'Download active system (.txt)', action: () => handleDownloadCase(), disabled: !hasActive, testId: 'menu-download-txt' },
+        { label: 'Download all systems (.zip)', action: handleDownloadAllSystemsZip, disabled: cases.length === 0, testId: 'menu-download-all-zip' },
         { label: 'Export workspace JSON…', action: handleExportWorkspace, separatorBefore: true, testId: 'menu-export-workspace' },
         { label: 'Import workspace JSON…', action: () => workspaceImportInputRef.current?.click(), testId: 'menu-import-workspace' },
         { label: 'Restore built-in examples', action: () => void handleRestoreBuiltIns(), disabled: running, testId: 'menu-restore-builtins' },
@@ -3045,6 +3076,7 @@ export default function App() {
               <Explorer
                 cases={sortedCases}
                 exampleCatalog={exampleCatalog}
+                resetToken={explorerResetToken}
                 selectedCaseId={selectedCaseId}
                 activeCaseId={activeCaseId}
                 problemCounts={problemCounts}

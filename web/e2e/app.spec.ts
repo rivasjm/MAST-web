@@ -320,6 +320,21 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     ]);
     expect(caseDownload.suggestedFilename()).toBe('caseva_example.txt');
 
+    // Download every Systems explorer model as a single ZIP archive.
+    const [zipDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      (async () => {
+        await page.click('[data-testid="menu-file"]');
+        await page.click('[data-testid="menu-download-all-zip"]');
+      })(),
+    ]);
+    expect(zipDownload.suggestedFilename()).toMatch(
+      /^mast-web-systems-\d{4}-\d{2}-\d{2}\.zip$/,
+    );
+    const zipBytes = fs.readFileSync((await zipDownload.path())!);
+    expect(zipBytes.subarray(0, 4).toString('latin1')).toBe('PK\x03\x04');
+    expect(zipBytes.includes(Buffer.from('caseva_example.txt'))).toBe(true);
+
     // Options and validation on the same case.
     await page.click('[data-testid="result-mode-visual"]');
     await ensureConfigVisible(page);
@@ -3852,7 +3867,7 @@ Transaction ( Type => Regular, Name => tx,
     const errors = trackErrors(page);
     await page.goto(APP_URL);
     await waitForSeededCases(page);
-    await expect(page.locator('.explorer-title')).toContainText('Systems');
+    await expect(page.locator('.explorer-title')).toHaveCount(0);
 
     // Create an extra system and a snapshot, then reset everything.
     await page.click('[data-testid="new-case-button"]');
@@ -3866,6 +3881,13 @@ Transaction ( Type => Regular, Name => tx,
     await page.getByTestId('menu-reset-systems').click();
     await expect(page.getByTestId('reset-systems-dialog')).toBeVisible();
     await page.getByTestId('reset-systems-confirm').click();
+    // Reset collapses the examples tree instead of leaving Templates expanded.
+    await expect(page.getByTestId('example-dir-toggle-root')).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    await expect(page.getByTestId('case-item')).toHaveCount(0);
+    await expandAllExampleDirs(page);
     await expect(page.getByTestId('case-item')).toHaveCount(SEEDED_CASES);
     await expect(caseRow(page, 'system')).toHaveCount(0);
     await expect(page.getByTestId('status-active-case')).toContainText(

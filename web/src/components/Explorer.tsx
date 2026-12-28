@@ -7,6 +7,7 @@ import { Icon } from './Icon';
 interface ExplorerProps {
   cases: SavedSystemRecord[];
   exampleCatalog: ExampleCatalog;
+  resetToken?: number;
   selectedCaseId: string | null;
   activeCaseId: string | null;
   problemCounts?: Record<string, { errors: number; warnings: number }>;
@@ -58,6 +59,7 @@ function modelKind(caseRecord: SavedSystemRecord): string {
 export function Explorer({
   cases,
   exampleCatalog,
+  resetToken = 0,
   selectedCaseId,
   activeCaseId,
   problemCounts,
@@ -106,6 +108,14 @@ export function Explorer({
       return next;
     });
   }, [activeCaseId, activeExampleCategory]);
+
+  useEffect(() => {
+    if (resetToken === 0) return;
+    setExpandedDirs(new Set());
+    setSearch('');
+    setMenuFor(null);
+    setRenamingId(null);
+  }, [resetToken]);
 
   useEffect(() => {
     if (!activeCaseId) return;
@@ -392,24 +402,6 @@ export function Explorer({
 
   return (
     <div className="explorer cases-view" id="cases-view" data-testid="explorer">
-      <div className="explorer-head">
-        <span className="explorer-title">
-          Systems <span className="count-pill">{cases.length}</span>
-        </span>
-        {onCollapse && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-icon btn-small explorer-collapse"
-            onClick={onCollapse}
-            title="Hide Systems view"
-            aria-label="Hide Systems view"
-            data-testid="sidebar-collapse-button"
-          >
-            <Icon name="chevronLeft" size={15} />
-          </button>
-        )}
-      </div>
-
       <div className="explorer-actions">
         <button
           type="button"
@@ -430,6 +422,18 @@ export function Explorer({
           <Icon name="upload" size={14} />
           Import .txt
         </button>
+        {onCollapse && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon btn-small explorer-collapse"
+            onClick={onCollapse}
+            title="Hide Systems view"
+            aria-label="Hide Systems view"
+            data-testid="sidebar-collapse-button"
+          >
+            <Icon name="chevronLeft" size={18} />
+          </button>
+        )}
         <input
           ref={importInputRef}
           type="file"
@@ -466,10 +470,6 @@ export function Explorer({
           </button>
         )}
       </label>
-
-      <p className="explorer-dblclick-hint">
-        Double-click to open · right-click for actions
-      </p>
 
       <div className="explorer-scroll">
         {filteredCases.length === 0 ? (
