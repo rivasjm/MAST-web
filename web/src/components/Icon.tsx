@@ -22,6 +22,7 @@ export type IconName =
   | 'sliders'
   | 'sun'
   | 'moon'
+  | 'palette'
   | 'monitor'
   | 'loader'
   | 'x'
@@ -175,6 +176,16 @@ const PATHS: Record<IconName, ReactElement> = {
     </>
   ),
   moon: <path d="M20 14.3A8.5 8.5 0 0 1 9.7 4 8.5 8.5 0 1 0 20 14.3Z" />,
+  palette: (
+    <>
+      <path d="M12 3a9 9 0 1 0 0 18h1.6a2.4 2.4 0 0 0 1.7-4.1 2.4 2.4 0 0 1 1.7-4.1H18a3 3 0 0 0 3-3A7.7 7.7 0 0 0 12 3Z" />
+      <path d="M7.5 10.5h.01M10 7h.01M14 7h.01M16.5 10.5h.01" />
+      <circle cx="7.5" cy="10.5" r=".8" fill="currentColor" stroke="none" />
+      <circle cx="10" cy="7" r=".8" fill="currentColor" stroke="none" />
+      <circle cx="14" cy="7" r=".8" fill="currentColor" stroke="none" />
+      <circle cx="16.5" cy="10.5" r=".8" fill="currentColor" stroke="none" />
+    </>
+  ),
   monitor: (
     <>
       <rect x="3" y="4" width="18" height="12" rx="1.8" />

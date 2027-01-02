@@ -96,6 +96,15 @@ import { snapshotToRunView, type RunView } from './lib/run';
 import { copyToClipboard, downloadBlob, downloadTextFile, readFileAsText } from './lib/download';
 import type { BottomTab, EditorPage, LogEntry, ProblemItem, VisualFocusTarget } from './lib/workbench';
 import type { MenuDef } from './components/MenuBar';
+import {
+  THEMES,
+  getNextTheme,
+  getTheme,
+  isThemePreference,
+  resolveTheme,
+  type ThemeId,
+  type ThemePreference,
+} from './lib/themes';
 
 type SaveState = 'saved' | 'saving' | 'dirty' | 'conflict';
 
@@ -891,8 +900,10 @@ export default function App() {
   }, [persistDraft, activeCaseId, systemName, source, textContent, visualModel, runConfig]);
 
   /* ------------------------------- effects -------------------------------- */
-  const effectiveTheme: 'light' | 'dark' =
-    theme === 'system' ? (systemDark ? 'dark' : 'light') : theme;
+  const effectiveTheme: ThemeId = resolveTheme(theme, systemDark);
+  const previewTheme = getTheme(
+    resolveTheme(prefsDraft.theme as ThemePreference, systemDark),
+  );
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -903,6 +914,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = effectiveTheme;
+    document.documentElement.dataset.scheme = getTheme(effectiveTheme).scheme;
   }, [effectiveTheme]);
 
   useEffect(() => {
@@ -2840,7 +2852,6 @@ export default function App() {
   const openPreferences = () => {
     setPrefsDraft({
       ...preferences,
-      theme: preferences.theme === 'system' ? effectiveTheme : preferences.theme,
       options: { ...preferences.options },
     });
     setPreferencesOpen(true);
@@ -2849,7 +2860,9 @@ export default function App() {
   const savePreferencesModal = () => {
     const next = {
       ...prefsDraft,
-      theme: prefsDraft.theme === 'system' ? effectiveTheme : prefsDraft.theme,
+      theme: isThemePreference(prefsDraft.theme)
+        ? prefsDraft.theme
+        : effectiveTheme,
       options: { ...prefsDraft.options },
     };
     setPreferences(next);
@@ -2860,8 +2873,7 @@ export default function App() {
   };
 
   const handleCycleTheme = () => {
-    const next: 'light' | 'dark' =
-      effectiveTheme === 'dark' ? 'light' : 'dark';
+    const next = getNextTheme(effectiveTheme);
     setTheme(next);
     const nextPrefs = { ...preferences, theme: next };
     setPreferences(nextPrefs);
@@ -3901,26 +3913,61 @@ export default function App() {
                 Global defaults are used for newly created systems. Each system stores its own
                 analysis configuration.
               </p>
-              <label className="field">
-                <span>Theme</span>
-                <select
-                  value={
-                    prefsDraft.theme === 'system'
-                      ? effectiveTheme
-                      : prefsDraft.theme
-                  }
-                  onChange={(event) =>
-                    setPrefsDraft({
-                      ...prefsDraft,
-                      theme: event.target.value as Preferences['theme'],
-                    })
-                  }
-                  data-testid="pref-theme"
+              <div className="theme-picker">
+                <label className="field">
+                  <span>Theme</span>
+                  <select
+                    value={prefsDraft.theme}
+                    onChange={(event) =>
+                      setPrefsDraft({
+                        ...prefsDraft,
+                        theme: event.target.value as Preferences['theme'],
+                      })
+                    }
+                    data-testid="pref-theme"
+                  >
+                    <option value="system">System (auto)</option>
+                    {THEMES.map((themeOption) => (
+                      <option key={themeOption.id} value={themeOption.id}>
+                        {themeOption.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div
+                  className="theme-preview"
+                  aria-hidden="true"
+                  data-testid="pref-theme-preview"
+                  style={{
+                    backgroundColor: previewTheme.swatch.background,
+                    borderColor: previewTheme.swatch.accent,
+                  }}
                 >
-                  <option value="light">Light</option>
-                  <option value="dark">Dark</option>
-                </select>
-              </label>
+                  <span
+                    className="theme-preview-surface"
+                    style={{ backgroundColor: previewTheme.swatch.surface }}
+                  >
+                    <span
+                      className="theme-preview-line"
+                      style={{ backgroundColor: previewTheme.swatch.text }}
+                    />
+                    <span
+                      className="theme-preview-line theme-preview-line-short"
+                      style={{ backgroundColor: previewTheme.swatch.text }}
+                    />
+                  </span>
+                  <span
+                    className="theme-preview-accent"
+                    style={{ backgroundColor: previewTheme.swatch.accent }}
+                  />
+                  <span className="theme-preview-label">
+                    {prefsDraft.theme === 'system'
+                      ? `${previewTheme.label} · follows system`
+                      : previewTheme.label}
+                  </span>
+                </div>
+                <p className="field-hint">{previewTheme.description}</p>
+              </div>
               <label className="field">
                 <span>Default analysis tool for new systems</span>
                 <select

@@ -1,18 +1,14 @@
 import { Icon } from './Icon';
 import { MenuBar, type MenuDef } from './MenuBar';
+import { getNextTheme, getTheme, type ThemeId } from '../lib/themes';
 
 interface HeaderProps {
   menus: MenuDef[];
-  theme: 'light' | 'dark';
+  theme: ThemeId;
   onCycleTheme: () => void;
   onOpenPreferences: () => void;
   onOpenEngineInfo: () => void;
 }
-
-const THEME_LABEL: Record<HeaderProps['theme'], string> = {
-  light: 'Theme: light',
-  dark: 'Theme: dark',
-};
 
 export function Header({
   menus,
@@ -21,7 +17,10 @@ export function Header({
   onOpenPreferences,
   onOpenEngineInfo,
 }: HeaderProps) {
-  const themeIcon = theme === 'dark' ? 'moon' : 'sun';
+  const themeDefinition = getTheme(theme);
+  const nextThemeDefinition = getTheme(getNextTheme(theme));
+  const themeIcon =
+    theme === 'light' ? 'sun' : theme === 'dark' ? 'moon' : 'palette';
   return (
     <header className="app-header workbench-header">
       <div className="header-inner">
@@ -67,18 +66,12 @@ export function Header({
             type="button"
             className="header-icon-btn"
             onClick={onCycleTheme}
-            title={`${THEME_LABEL[theme]} (click to switch to ${
-              theme === 'dark' ? 'light' : 'dark'
-            })`}
-            aria-label={`Change color theme (currently ${theme}, click to switch to ${
-              theme === 'dark' ? 'light' : 'dark'
-            })`}
+            title={`Theme: ${themeDefinition.label} (click to switch to ${nextThemeDefinition.label})`}
+            aria-label={`Change color theme (currently ${themeDefinition.label}, click to switch to ${nextThemeDefinition.label})`}
             data-testid="theme-toggle"
           >
             <Icon name={themeIcon} size={15} />
-            <span className="theme-label">
-              {theme === 'dark' ? 'Dark' : 'Light'}
-            </span>
+            <span className="theme-label">{themeDefinition.label}</span>
           </button>
           <a
             className="header-icon-btn header-github-link"

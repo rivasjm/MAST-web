@@ -7,6 +7,7 @@
 import type { RawRunResult } from './mastOutput';
 import type { VisualModel } from './mastModel';
 import type { TimelineResult } from './timeline';
+import { isThemePreference, type ThemePreference } from './themes';
 import {
   optionsFromArgs,
   TIMEOUT_OPTIONS,
@@ -99,7 +100,7 @@ export interface Preferences {
   tool: string;
   options: RunOptionsState;
   timeoutMs: number;
-  theme: 'light' | 'dark' | 'system';
+  theme: ThemePreference;
 }
 
 export interface SystemDraft {
@@ -418,10 +419,9 @@ export function loadPreferences(): Preferences {
     TIMEOUT_OPTIONS.some((item) => item.value === parsed.timeoutMs)
       ? parsed.timeoutMs
       : DEFAULT_PREFERENCES.timeoutMs;
-  const theme =
-    parsed.theme === 'light' || parsed.theme === 'dark' || parsed.theme === 'system'
-      ? parsed.theme
-      : DEFAULT_PREFERENCES.theme;
+  const theme = isThemePreference(parsed.theme)
+    ? parsed.theme
+    : DEFAULT_PREFERENCES.theme;
   return { tool, options, timeoutMs, theme };
 }
 

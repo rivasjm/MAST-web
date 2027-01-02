@@ -78,7 +78,7 @@ The long-term goal is to simulate every construct that MAST models, in stages wh
 
 ## Accessibility and design
 
-- The interface uses semantic HTML, visible labels, `aria-label` on relevant controls, visible focus, and high contrast in light and dark themes. It has not been formally audited with a screen reader.
+- The interface uses semantic HTML, visible labels, `aria-label` on relevant controls, visible focus, and high contrast across the light and dark color themes. It has not been formally audited with a screen reader.
 - Tabs use `tablist`/`tab`/`tabpanel` roles with arrow/Home/End keyboard navigation and roving tabindex. The Cases view uses a list with context/menu actions rather than an ARIA tree; F2 renames and Enter opens. Modal dialogs use `role="dialog"`/`aria-modal` and close on Escape. Status badges include text as well as color.
 - The CodeMirror editor is editable content with an ARIA label (read-only when previewing a visual case); Tab moves focus out of the editor and this is documented in the editor hint. The rest of the forms use native controls. Mobile tables are rendered as stacked cards with data labels where applicable and scrollable dock tables.
 - `prefers-reduced-motion` is respected for animations.

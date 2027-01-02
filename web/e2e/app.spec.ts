@@ -989,15 +989,45 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.locator('.timeline-scroll .timeline-arrow-up')).toHaveCount(0);
     await expect(page.locator('.timeline-block').first()).toBeVisible();
 
-    // Tooltip on an execution block shows task and execution details.
-    await page.locator('.timeline-processor-row .timeline-block').first().hover();
+    // The label column can be resized horizontally from its edge handle.
+    const labelResizer = page.getByTestId('timeline-label-resizer');
+    const processorLabel = page.locator('.timeline-processor-label').first();
+    await expect(labelResizer).toBeVisible();
+    const labelBefore = await processorLabel.boundingBox();
+    const labelResizerBox = await labelResizer.boundingBox();
+    expect(labelBefore && labelResizerBox).toBeTruthy();
+    const resizeStartX = labelResizerBox!.x + labelResizerBox!.width / 2;
+    const resizeY = labelResizerBox!.y + 30;
+    await page.mouse.move(resizeStartX, resizeY);
+    await page.mouse.down();
+    await page.mouse.move(resizeStartX + 64, resizeY, { steps: 4 });
+    await page.mouse.up();
+    const labelAfter = await processorLabel.boundingBox();
+    expect(labelAfter && labelBefore).toBeTruthy();
+    expect(labelAfter!.width).toBeGreaterThan(labelBefore!.width + 50);
+
+    // Tooltip on an execution block shows task and execution details in one
+    // wrapping tooltip, without an inherited native title tooltip.
+    const firstBlock = page.locator('.timeline-processor-row .timeline-block').first();
+    await firstBlock.hover();
     const tooltip = page.getByTestId('timeline-tooltip');
     await expect(tooltip).toBeVisible();
+    await expect(tooltip).toHaveCSS('white-space', 'normal');
     await expect(tooltip).toContainText('Task: sensor');
     await expect(tooltip).toContainText('Execution:');
     await expect(tooltip).toContainText('WCET 2');
     await expect(tooltip).not.toContainText('WCET 9');
     await expect(tooltip).toContainText('Job release: 0');
+    const blockWithNativeTitle = await firstBlock.evaluate((element) =>
+      element.closest('[title]') !== null,
+    );
+    expect(blockWithNativeTitle).toBe(false);
+    const tooltipLinesOverflow = await tooltip.evaluate((element) =>
+      Array.from(element.children).some(
+        (child) => (child as HTMLElement).scrollWidth > element.clientWidth + 1,
+      ),
+    );
+    expect(tooltipLinesOverflow).toBe(false);
     await page.mouse.move(4, 4);
 
     // Expanding the processor tree reveals individual task timelines with
@@ -1077,6 +1107,34 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(tooltip).toBeVisible();
     await expect(tooltip).toContainText('Task:');
     await page.mouse.move(4, 4);
+
+    // Selecting a task lane shows its transaction period and deadline.
+    const sensorTaskRow = page
+      .locator('.timeline-task-row')
+      .filter({ hasText: 'sensor' })
+      .first();
+    await sensorTaskRow.locator('.timeline-task-label').click();
+    const taskSelection = page.getByTestId('timeline-task-selection');
+    await expect(taskSelection).toBeVisible();
+    await expect(page.getByTestId('timeline-selected-task-name')).toHaveText(
+      'sensor',
+    );
+    await expect(
+      page.getByTestId('timeline-selected-transaction-name'),
+    ).toHaveText('sensor');
+    await expect(
+      page.getByTestId('timeline-selected-task-period'),
+    ).toHaveText('10');
+    await expect(
+      page.getByTestId('timeline-selected-task-deadline'),
+    ).toHaveText('10');
+    await expect(sensorTaskRow).toHaveClass(/is-selected/);
+    await expect(
+      sensorTaskRow.locator('.timeline-block.is-task-selected').first(),
+    ).toBeVisible();
+    await sensorTaskRow.locator('.timeline-block').first().click();
+    await expect(taskSelection).toHaveCount(0);
+    await expect(sensorTaskRow).not.toHaveClass(/is-selected/);
 
     // Save the full timeline as PNG.
     await page.getByTestId('timeline-save-button').click();
@@ -1587,11 +1645,12 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(processorRows).toHaveCount(3);
     await expect(processorRows.nth(0)).toContainText('CPU_1');
     await expect(processorRows.nth(0)).toContainText('System timer Ticker');
-    await expect(processorRows.nth(0)).toHaveAttribute(
+    const firstProcessorLabel = processorRows.nth(0).locator('.timeline-processor-label');
+    await expect(firstProcessorLabel).toHaveAttribute(
       'title',
       /System_Timer Ticker.*simulated as worst-case overhead slices/,
     );
-    await expect(processorRows.nth(0)).toHaveAttribute(
+    await expect(firstProcessorLabel).toHaveAttribute(
       'title',
       /Scheduler context switch worst 150/,
     );
@@ -1642,6 +1701,27 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(taskRows.nth(6)).toContainText('Trans_2.Comunic_21');
     await expect(taskRows.nth(7)).toContainText('Trans_2.Comunic_22');
 
+    // Selecting a second-level task lane in the processor view shows the
+    // period and end-to-end deadline of its transaction.
+    await taskRows.nth(1).locator('.timeline-task-label').click();
+    const secondLevelSelection = page.getByTestId('timeline-task-selection');
+    await expect(secondLevelSelection).toBeVisible();
+    await expect(page.getByTestId('timeline-selected-task-name')).toHaveText(
+      'Trans_2.Proc_21',
+    );
+    await expect(
+      page.getByTestId('timeline-selected-transaction-name'),
+    ).toHaveText('Trans_2');
+    await expect(
+      page.getByTestId('timeline-selected-task-period'),
+    ).toHaveText('5000');
+    await expect(
+      page.getByTestId('timeline-selected-task-deadline'),
+    ).toHaveText('40000');
+    await expect(taskRows.nth(1)).toHaveClass(/is-selected/);
+    await taskRows.nth(1).locator('.timeline-task-label').click();
+    await expect(secondLevelSelection).toHaveCount(0);
+
     // Chain legend shows both transaction chains and Trans_1 jitter.
     const trans1Legend = page.getByTestId('timeline-legend-chain-0');
     await expect(trans1Legend).toContainText('Trans_1');
@@ -1664,6 +1744,28 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(page.locator('.timeline-task-row').nth(4)).toContainText(
       'Trans_2.Comunic_21',
     );
+
+    // Selecting a task in Task view shows the transaction period/deadline.
+    const trans2NetworkTask = page
+      .locator('.timeline-task-row')
+      .filter({ hasText: 'Trans_2.Comunic_21' })
+      .first();
+    await trans2NetworkTask.locator('.timeline-task-label').click();
+    await expect(page.getByTestId('timeline-task-selection')).toBeVisible();
+    await expect(page.getByTestId('timeline-selected-task-name')).toHaveText(
+      'Trans_2.Comunic_21',
+    );
+    await expect(
+      page.getByTestId('timeline-selected-transaction-name'),
+    ).toHaveText('Trans_2');
+    await expect(
+      page.getByTestId('timeline-selected-task-period'),
+    ).toHaveText('5000');
+    await expect(
+      page.getByTestId('timeline-selected-task-deadline'),
+    ).toHaveText('40000');
+    await trans2NetworkTask.locator('.timeline-task-label').click();
+    await expect(page.getByTestId('timeline-task-selection')).toHaveCount(0);
 
     // Statistics expand automatically after Simulate and include the RED_1
     // processor/resource row and both transaction chains.
@@ -1727,8 +1829,44 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await page.getByTestId('timeline-zoom-fit').click();
     await expect(page.getByTestId('timeline-zoom-label')).toHaveText('100%');
 
-    // Export the Processor view including the RED_1 network lane as PNG.
+    // Processor lanes can be reordered by dragging their processor icon.
     await page.getByTestId('timeline-view-processor').click();
+    const processorGroups = page.locator('.timeline-processor-group');
+    await expect(
+      processorGroups.nth(0).locator('.timeline-processor-row'),
+    ).toContainText('CPU_1');
+    const cpu1DragHandle = page.getByTestId('timeline-processor-drag');
+    await expect(cpu1DragHandle).toBeVisible();
+    const dragHandleBox = await cpu1DragHandle.boundingBox();
+    const redGroupBox = await processorGroups.nth(2).boundingBox();
+    expect(dragHandleBox && redGroupBox).toBeTruthy();
+    const dragStartX = dragHandleBox!.x + dragHandleBox!.width / 2;
+    const dragStartY = dragHandleBox!.y + dragHandleBox!.height / 2;
+    const dragTargetY = redGroupBox!.y + redGroupBox!.height - 4;
+    await page.mouse.move(dragStartX, dragStartY);
+    await page.mouse.down();
+    await page.mouse.move(dragStartX, dragTargetY, { steps: 6 });
+    await expect(processorGroups.nth(0)).toHaveClass(/is-dragging/);
+    await expect(page.locator('.timeline-processor-group.is-drop-after')).toHaveCount(1);
+    await page.mouse.up();
+    await expect(
+      processorGroups.nth(0).locator('.timeline-processor-row'),
+    ).toContainText('CPU_2');
+    await expect(
+      processorGroups.nth(1).locator('.timeline-processor-row'),
+    ).toContainText('RED_1');
+    await expect(
+      processorGroups.nth(2).locator('.timeline-processor-row'),
+    ).toContainText('CPU_1');
+    await expect(processorGroups.nth(2)).toContainText('Trans_1.Proc_11');
+    await expect(processorGroups.nth(2).locator('.timeline-task-row').first()).toBeVisible();
+    // Keyboard fallback moves the focused lane up one position.
+    await page.getByTestId('timeline-processor-drag').press('ArrowUp');
+    await expect(
+      processorGroups.nth(1).locator('.timeline-processor-row'),
+    ).toContainText('CPU_1');
+
+    // Export the Processor view including the RED_1 network lane as PNG.
     await page.getByTestId('timeline-save-button').click();
     await expect(page.getByTestId('timeline-export-dialog')).toBeVisible();
     const [pngDownload] = await Promise.all([
@@ -1778,6 +1916,52 @@ test.describe('MAST-web Eclipse-style workbench', () => {
     await expect(tooltip).toContainText('Handler: Activity');
     await expect(tooltip).toContainText('Events: e1 → e2');
     await page.mouse.move(4, 4);
+
+    // Selecting an interval in a top-level processor lane selects every
+    // interval of that transaction activation and draws arrows between its
+    // handler tasks in chain order.
+    const firstProcessorBlock = page
+      .locator('.timeline-processor-row .timeline-block.is-selectable')
+      .first();
+    const selectedTransactionJobId =
+      await firstProcessorBlock.getAttribute('data-transaction-job-id');
+    expect(selectedTransactionJobId).toBeTruthy();
+    await firstProcessorBlock.click();
+    const chainSelection = await page.evaluate(() => {
+      const selectedBlocks = Array.from(
+        document.querySelectorAll(
+          '.timeline-processor-row .timeline-block.is-selected',
+        ),
+      );
+      return {
+        count: selectedBlocks.length,
+        transactionJobIds: Array.from(
+          new Set(
+            selectedBlocks.map((block) =>
+              block.getAttribute('data-transaction-job-id'),
+            ),
+          ),
+        ),
+        jobIds: Array.from(
+          new Set(
+            selectedBlocks.map((block) => block.getAttribute('data-job-id')),
+          ),
+        ),
+        arrowLines: document.querySelectorAll(
+          '.timeline-chain-arrow-line',
+        ).length,
+      };
+    });
+    expect(chainSelection.count).toBeGreaterThan(1);
+    expect(chainSelection.transactionJobIds).toEqual([
+      selectedTransactionJobId,
+    ]);
+    expect(chainSelection.jobIds.length).toBeGreaterThan(1);
+    expect(chainSelection.arrowLines).toBe(chainSelection.jobIds.length - 1);
+    await expect(page.getByTestId('timeline-chain-arrows')).toBeVisible();
+    await firstProcessorBlock.click();
+    await expect(page.locator('.timeline-block.is-selected')).toHaveCount(0);
+    await expect(page.getByTestId('timeline-chain-arrows')).toHaveCount(0);
 
     // Expanding each processor reveals its activity/handler task lanes.
     await page.locator('[data-testid="timeline-processor-toggle"]').click();
@@ -2686,7 +2870,7 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     expect(errors).toEqual([]);
   });
 
-  test('engine chip opens an info popup; footer is gone; GitHub and two-mode theme', async ({
+  test('engine chip opens an info popup; footer is gone; GitHub and multi-color themes', async ({
     page,
   }) => {
     const errors = trackErrors(page);
@@ -2725,16 +2909,28 @@ Transaction ( Type => Regular, Name => tx_text, External_Events => ( ( Type => P
     );
     await expect(github).toHaveAttribute('target', '_blank');
 
-    // Default follows the system theme; the toggle only switches Light/Dark.
+    // Default follows the system theme; the toggle cycles through color themes.
     const themeToggle = page.getByTestId('theme-toggle');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(page.locator('html')).toHaveAttribute('data-scheme', 'light');
     await expect(themeToggle).toContainText('Light');
     await expect(themeToggle).not.toContainText('System');
-    await themeToggle.click();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await expect(themeToggle).toContainText('Dark');
-    await themeToggle.click();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    const themeCycle = [
+      { id: 'dark', label: 'Dark', scheme: 'dark' },
+      { id: 'ocean', label: 'Ocean', scheme: 'dark' },
+      { id: 'forest', label: 'Forest', scheme: 'dark' },
+      { id: 'sunset', label: 'Sunset', scheme: 'dark' },
+      { id: 'midnight', label: 'Midnight', scheme: 'dark' },
+      { id: 'rose', label: 'Rose', scheme: 'light' },
+      { id: 'paper', label: 'Paper', scheme: 'light' },
+      { id: 'light', label: 'Light', scheme: 'light' },
+    ];
+    for (const theme of themeCycle) {
+      await themeToggle.click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme.id);
+      await expect(page.locator('html')).toHaveAttribute('data-scheme', theme.scheme);
+      await expect(themeToggle).toContainText(theme.label);
+    }
 
     // Storage usage in the status bar matches the font and vertical
     // alignment (text center) of the other footer items.
@@ -4137,15 +4333,24 @@ Transaction ( Type => Regular, Name => tx,
     // Preferences dialog sets global defaults for new cases.
     await page.click('[data-testid="preferences-button"]');
     await expect(page.getByTestId('preferences-dialog')).toBeVisible();
-    await expect(page.getByTestId('pref-theme').locator('option')).toHaveCount(2);
+    await expect(page.getByTestId('pref-theme').locator('option')).toHaveCount(9);
     await expect(page.getByTestId('pref-theme').locator('option')).toHaveText([
+      'System (auto)',
       'Light',
       'Dark',
+      'Ocean',
+      'Forest',
+      'Sunset',
+      'Midnight',
+      'Rose',
+      'Paper',
     ]);
-    await page.selectOption('[data-testid="pref-theme"]', 'dark');
+    await page.selectOption('[data-testid="pref-theme"]', 'ocean');
+    await expect(page.getByTestId('pref-theme-preview')).toContainText('Ocean');
     await page.selectOption('[data-testid="pref-tool"]', 'holistic');
     await page.click('[data-testid="preferences-save"]');
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'ocean');
+    await expect(page.locator('html')).toHaveAttribute('data-scheme', 'dark');
     await page.click('[data-testid="new-case-button"]');
     await expect(page.getByTestId('status-active-case')).toContainText('system');
     await openPage(page, 'analysis');

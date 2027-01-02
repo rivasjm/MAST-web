@@ -1,8 +1,11 @@
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -78,8 +81,26 @@ interface TooltipState {
 }
 
 const LABEL_WIDTH = 196;
+const MIN_LABEL_WIDTH = 120;
+const MAX_LABEL_WIDTH = 520;
 const DEFAULT_TRACK_WIDTH = 900;
 const ZOOM_SLIDER_RESOLUTION = 1000;
+
+interface ChainArrowState {
+  key: string;
+  d: string;
+}
+
+function timelineSliceKey(slice: TimelineSlice, index: number): string {
+  return `${slice.jobId}:${index}:${slice.start}`;
+}
+
+function timelineJobTransactionKey(job: TimelineJob | undefined): string | null {
+  if (!job) return null;
+  if (job.transactionJobId) return `txjob:${job.transactionJobId}`;
+  if (job.transactionId) return `tx:${job.transactionId}`;
+  return null;
+}
 
 function tickStep(range: number, pixelWidth: number): number {
   const candidates = [
@@ -224,6 +245,31 @@ export function TimelineEditor({
   );
   const [zoom, setZoom] = useState(1);
   const [trackWidth, setTrackWidth] = useState(DEFAULT_TRACK_WIDTH);
+  const [labelWidth, setLabelWidth] = useState(LABEL_WIDTH);
+  const [labelResizing, setLabelResizing] = useState(false);
+  const labelWidthRef = useRef(labelWidth);
+  const labelResizeRef = useRef<{
+    startX: number;
+    startWidth: number;
+    maxWidth: number;
+  } | null>(null);
+  const timelineInnerRef = useRef<HTMLDivElement | null>(null);
+  const [selectedTransactionKey, setSelectedTransactionKey] = useState<string | null>(null);
+  const [selectedTaskIndex, setSelectedTaskIndex] = useState<number | null>(null);
+  const [processorOrder, setProcessorOrder] = useState<string[]>([]);
+  const [processorDrag, setProcessorDrag] = useState<{
+    processorId: string;
+    insertIndex: number;
+  } | null>(null);
+  const processorDragRef = useRef<{
+    processorId: string;
+    pointerId: number;
+    startY: number;
+    dragging: boolean;
+    targetIndex: number;
+    handle: HTMLButtonElement | null;
+  } | null>(null);
+  const [chainArrows, setChainArrows] = useState<ChainArrowState[]>([]);
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportScope, setExportScope] = useState<'full' | 'range'>('full');
@@ -240,12 +286,21 @@ export function TimelineEditor({
   useEffect(() => {
     if (!simulation) {
       setSimulatedResult(null);
+      setSelectedTransactionKey(null);
+      setSelectedTaskIndex(null);
       return;
     }
     setSimulatedResult(simulation.result);
     setHorizonInput(String(simulation.result.horizon));
     setExportTo(String(simulation.result.horizon));
+    setSelectedTransactionKey(null);
+    setSelectedTaskIndex(null);
   }, [simulation]);
+
+  useEffect(() => {
+    setSelectedTransactionKey(null);
+    setSelectedTaskIndex(null);
+  }, [view, simulatedResult]);
 
   useEffect(() => {
     if (!exportOpen) {
@@ -259,27 +314,35 @@ export function TimelineEditor({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [exportOpen]);
 
+  const measureTrackWidth = useCallback(() => {
+    const element = editorRef.current;
+    if (!element) return;
+    const available = Math.max(
+      260,
+      element.clientWidth - labelWidthRef.current - 2,
+    );
+    setTrackWidth((previous) =>
+      Math.abs(previous - available) > 1 ? available : previous,
+    );
+  }, []);
+
+  useEffect(() => {
+    labelWidthRef.current = labelWidth;
+    measureTrackWidth();
+  }, [labelWidth, measureTrackWidth]);
+
   useEffect(() => {
     const element = editorRef.current;
     if (!element) return;
-    const measure = () => {
-      const available = Math.max(
-        260,
-        element.clientWidth - LABEL_WIDTH - 2,
-      );
-      setTrackWidth((previous) =>
-        Math.abs(previous - available) > 1 ? available : previous,
-      );
-    };
-    measure();
+    measureTrackWidth();
     if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(measure);
+      const observer = new ResizeObserver(measureTrackWidth);
       observer.observe(element);
       return () => observer.disconnect();
     }
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, []);
+    window.addEventListener('resize', measureTrackWidth);
+    return () => window.removeEventListener('resize', measureTrackWidth);
+  }, [measureTrackWidth]);
 
   const emptyResult = useMemo<TimelineResult>(
     () => ({
@@ -308,6 +371,39 @@ export function TimelineEditor({
     () => (simulatedResult ? computeTimelineStats(simulatedResult) : null),
     [simulatedResult],
   );
+
+  const orderedProcessors = useMemo(() => {
+    const byId = new Map(
+      result.processors.map((processor) => [processor.id, processor]),
+    );
+    const ordered: TimelineProcessorMeta[] = [];
+    for (const id of processorOrder) {
+      const processor = byId.get(id);
+      if (!processor) continue;
+      ordered.push(processor);
+      byId.delete(id);
+    }
+    for (const processor of result.processors) {
+      if (byId.has(processor.id)) ordered.push(processor);
+    }
+    return ordered;
+  }, [result.processors, processorOrder]);
+
+  const remainingProcessorIds = processorDrag
+    ? orderedProcessors
+        .filter((processor) => processor.id !== processorDrag.processorId)
+        .map((processor) => processor.id)
+    : [];
+  const dropBeforeProcessorId =
+    processorDrag && processorDrag.insertIndex < remainingProcessorIds.length
+      ? remainingProcessorIds[processorDrag.insertIndex]
+      : null;
+  const dropAfterProcessorId =
+    processorDrag &&
+    remainingProcessorIds.length > 0 &&
+    processorDrag.insertIndex >= remainingProcessorIds.length
+      ? remainingProcessorIds[remainingProcessorIds.length - 1]
+      : null;
 
   const jobById = useMemo(
     () => new Map(result.jobs.map((job) => [job.id, job])),
@@ -346,8 +442,14 @@ export function TimelineEditor({
   const xFor = (time: number) => Math.max(0, Math.min(timeWidth, time * pixelsPerUnit));
 
   const showTooltip = (event: ReactMouseEvent, lines: string[]) => {
-    const maxX = typeof window === 'undefined' ? event.clientX : window.innerWidth - 280;
-    const maxY = typeof window === 'undefined' ? event.clientY : window.innerHeight - 180;
+    const maxX =
+      typeof window === 'undefined'
+        ? event.clientX + 392
+        : Math.max(8, window.innerWidth - 372);
+    const maxY =
+      typeof window === 'undefined'
+        ? event.clientY + 192
+        : Math.max(8, window.innerHeight - 180);
     setTooltip({
       x: Math.max(8, Math.min(event.clientX + 12, maxX)),
       y: Math.max(8, Math.min(event.clientY + 12, maxY)),
@@ -478,15 +580,44 @@ export function TimelineEditor({
     </div>
   );
 
-  const renderSlice = (slice: TimelineSlice, index: number, heightStyle?: number) => {
+  const toggleTaskSelection = (taskIndex: number) => {
+    setSelectedTaskIndex((previous) =>
+      previous === taskIndex ? null : taskIndex,
+    );
+    setSelectedTransactionKey(null);
+  };
+
+  const renderSlice = (
+    slice: TimelineSlice,
+    index: number,
+    heightStyle?: number,
+    options?: {
+      selectable?: boolean;
+      chainAnchor?: boolean;
+      taskSelection?: boolean;
+    },
+  ) => {
     const task = result.tasks[slice.taskIndex];
+    const job = jobById.get(slice.jobId);
+    const sliceTransactionKey = timelineJobTransactionKey(job);
+    const selected =
+      selectedTransactionKey !== null &&
+      sliceTransactionKey === selectedTransactionKey;
+    const taskSelected =
+      options?.taskSelection === true &&
+      selectedTaskIndex !== null &&
+      selectedTaskIndex === slice.taskIndex;
+    const selectable = options?.selectable === true;
     const left = xFor(slice.start);
     const width = Math.max(2, xFor(slice.end) - left);
+    const key = timelineSliceKey(slice, index);
     return (
       <button
         type="button"
-        key={`${slice.jobId}:${index}:${slice.start}`}
-        className="timeline-block"
+        key={key}
+        className={`timeline-block${selectable || options?.taskSelection ? ' is-selectable' : ''}${
+          selected ? ' is-selected' : ''
+        }${taskSelected ? ' is-task-selected' : ''}`}
         style={{
           left,
           width,
@@ -495,9 +626,36 @@ export function TimelineEditor({
         }}
         data-testid={`timeline-block-${slice.jobId}-${index}`}
         data-task={task?.name}
+        data-slice-key={key}
+        data-chain-anchor={options?.chainAnchor ? 'true' : undefined}
+        data-selected={selected ? 'true' : undefined}
+        data-task-selected={taskSelected ? 'true' : undefined}
+        data-job-id={slice.jobId}
+        data-transaction-job-id={job?.transactionJobId}
+        aria-pressed={
+          selectable || options?.taskSelection ? selected || taskSelected : undefined
+        }
+        onClick={
+          options?.taskSelection
+            ? (event) => {
+                event.stopPropagation();
+                toggleTaskSelection(slice.taskIndex);
+              }
+            : selectable
+              ? () => {
+                  if (!sliceTransactionKey) return;
+                  setSelectedTransactionKey((previous) =>
+                    previous === sliceTransactionKey ? null : sliceTransactionKey,
+                  );
+                  setSelectedTaskIndex(null);
+                }
+              : undefined
+        }
         onMouseEnter={(event) => showTooltip(event, sliceTooltip(slice))}
         onMouseLeave={() => setTooltip(null)}
-        aria-label={`${task?.name ?? 'Task'} executing from ${formatTime(slice.start)} to ${formatTime(slice.end)}`}
+        aria-label={`${task?.name ?? 'Task'} executing from ${formatTime(slice.start)} to ${formatTime(slice.end)}${
+          selected || taskSelected ? ' (selected)' : ''
+        }`}
       >
         {width >= 54 ? task?.name : ''}
       </button>
@@ -623,6 +781,129 @@ export function TimelineEditor({
     return elements;
   };
 
+  useLayoutEffect(() => {
+    if (view !== 'processor' || !selectedTransactionKey) {
+      setChainArrows((previous) => (previous.length === 0 ? previous : []));
+      return;
+    }
+    const inner = timelineInnerRef.current;
+    if (!inner) return;
+    const innerRect = inner.getBoundingClientRect();
+    const anchors = new Map<string, HTMLElement>();
+    inner
+      .querySelectorAll<HTMLElement>('[data-chain-anchor="true"]')
+      .forEach((element) => {
+        const key = element.dataset.sliceKey;
+        if (key) anchors.set(key, element);
+      });
+
+    const txJobId = selectedTransactionKey.startsWith('txjob:')
+      ? selectedTransactionKey.slice('txjob:'.length)
+      : null;
+    const txJob = txJobId
+      ? result.transactionJobs?.find((item) => item.id === txJobId)
+      : undefined;
+    let orderedJobIds: string[] = txJob
+      ? txJob.handlerJobIds.filter((jobId) => jobById.has(jobId))
+      : [];
+    if (orderedJobIds.length === 0) {
+      orderedJobIds = result.jobs
+        .filter(
+          (job) => timelineJobTransactionKey(job) === selectedTransactionKey,
+        )
+        .sort((a, b) => a.release - b.release || a.id.localeCompare(b.id))
+        .map((job) => job.id);
+    }
+
+    const slicesByJob = new Map<
+      string,
+      Array<{ slice: TimelineSlice; index: number }>
+    >();
+    const orderedJobIdSet = new Set(orderedJobIds);
+    result.slices.forEach((slice, index) => {
+      if (!orderedJobIdSet.has(slice.jobId)) return;
+      const list = slicesByJob.get(slice.jobId) ?? [];
+      list.push({ slice, index });
+      slicesByJob.set(slice.jobId, list);
+    });
+
+    const relativeRect = (element: HTMLElement) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        left: rect.left - innerRect.left,
+        right: rect.right - innerRect.left,
+        top: rect.top - innerRect.top,
+        height: rect.height,
+      };
+    };
+    const segments: Array<{
+      jobId: string;
+      first: ReturnType<typeof relativeRect>;
+      last: ReturnType<typeof relativeRect>;
+    }> = [];
+    for (const jobId of orderedJobIds) {
+      const list = slicesByJob.get(jobId);
+      if (!list || list.length === 0) continue;
+      list.sort(
+        (a, b) =>
+          a.slice.start - b.slice.start || a.slice.end - b.slice.end,
+      );
+      const firstElement = anchors.get(
+        timelineSliceKey(list[0].slice, list[0].index),
+      );
+      const lastElement = anchors.get(
+        timelineSliceKey(
+          list[list.length - 1].slice,
+          list[list.length - 1].index,
+        ),
+      );
+      if (!firstElement || !lastElement) continue;
+      segments.push({
+        jobId,
+        first: relativeRect(firstElement),
+        last: relativeRect(lastElement),
+      });
+    }
+
+    const arrows: ChainArrowState[] = [];
+    for (let index = 0; index < segments.length - 1; index += 1) {
+      const from = segments[index].last;
+      const to = segments[index + 1].first;
+      const x1 = from.right;
+      const y1 = from.top + from.height / 2;
+      const x2 = to.left;
+      const y2 = to.top + to.height / 2;
+      const sameRow = Math.abs(y1 - y2) < 2;
+      let d: string;
+      if (sameRow && x2 - x1 >= 6) {
+        d = `M ${x1} ${y1} L ${x2} ${y2}`;
+      } else if (sameRow) {
+        const startX = x1 - 5;
+        const endX = x2 + 5;
+        const arcY = Math.min(from.top, to.top) - 8;
+        d = `M ${startX} ${from.top} Q ${(startX + endX) / 2} ${arcY}, ${endX} ${to.top}`;
+      } else {
+        const dx = Math.max(18, Math.abs(x2 - x1) * 0.45);
+        d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+      }
+      arrows.push({
+        key: `${segments[index].jobId}->${segments[index + 1].jobId}`,
+        d,
+      });
+    }
+    setChainArrows(arrows);
+  }, [
+    selectedTransactionKey,
+    view,
+    result,
+    jobById,
+    zoom,
+    trackWidth,
+    labelWidth,
+    expandedProcessorIds,
+    orderedProcessors,
+  ]);
+
   const applyHorizon = () => {
     const parsed = Number(horizonInput.replace(',', '.'));
     if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -702,6 +983,190 @@ export function TimelineEditor({
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
   };
+
+  const labelResizeMaxWidth = () => {
+    const editorWidth = editorRef.current?.clientWidth ?? 960;
+    return Math.max(
+      MIN_LABEL_WIDTH,
+      Math.min(MAX_LABEL_WIDTH, editorWidth - 180),
+    );
+  };
+
+  const startLabelResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    labelResizeRef.current = {
+      startX: event.clientX,
+      startWidth: labelWidth,
+      maxWidth: labelResizeMaxWidth(),
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setLabelResizing(true);
+    setTooltip(null);
+  };
+
+  const moveLabelResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const state = labelResizeRef.current;
+    if (!state) return;
+    const proposed = state.startWidth + (event.clientX - state.startX);
+    setLabelWidth(
+      Math.max(MIN_LABEL_WIDTH, Math.min(state.maxWidth, proposed)),
+    );
+  };
+
+  const endLabelResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!labelResizeRef.current) return;
+    labelResizeRef.current = null;
+    setLabelResizing(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const nudgeLabelWidth = (
+    event: ReactKeyboardEvent<HTMLDivElement>,
+    delta: number,
+  ) => {
+    event.preventDefault();
+    setLabelWidth((previous) =>
+      Math.max(
+        MIN_LABEL_WIDTH,
+        Math.min(labelResizeMaxWidth(), previous + delta),
+      ),
+    );
+  };
+
+  const processorInsertIndexAt = (
+    processorId: string,
+    clientY: number,
+  ): number => {
+    const orderIds = orderedProcessors
+      .map((processor) => processor.id)
+      .filter((id) => id !== processorId);
+    const inner = timelineInnerRef.current;
+    if (!inner) {
+      return Math.max(
+        0,
+        orderedProcessors.findIndex((processor) => processor.id === processorId),
+      );
+    }
+    const groups = new Map<string, HTMLElement>();
+    inner
+      .querySelectorAll<HTMLElement>(
+        '.timeline-processor-group[data-processor-id]',
+      )
+      .forEach((element) => {
+        const id = element.dataset.processorId;
+        if (id) groups.set(id, element);
+      });
+    for (let index = 0; index < orderIds.length; index += 1) {
+      const group = groups.get(orderIds[index]);
+      if (!group) continue;
+      const rect = group.getBoundingClientRect();
+      if (clientY < rect.top + rect.height / 2) return index;
+    }
+    return orderIds.length;
+  };
+
+  const startProcessorDrag = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    processorId: string,
+  ) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.focus();
+    const orderIds = orderedProcessors.map((processor) => processor.id);
+    const originalIndex = orderIds.indexOf(processorId);
+    processorDragRef.current = {
+      processorId,
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      dragging: false,
+      targetIndex: Math.max(0, originalIndex),
+      handle: event.currentTarget,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setTooltip(null);
+  };
+
+  const moveProcessorDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const state = processorDragRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    if (!state.dragging) {
+      if (Math.abs(event.clientY - state.startY) < 4) return;
+      state.dragging = true;
+    }
+    event.preventDefault();
+    const insertIndex = processorInsertIndexAt(
+      state.processorId,
+      event.clientY,
+    );
+    state.targetIndex = insertIndex;
+    setProcessorDrag({ processorId: state.processorId, insertIndex });
+  };
+
+  const finishProcessorDrag = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    cancelled: boolean,
+  ) => {
+    const state = processorDragRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    processorDragRef.current = null;
+    setProcessorDrag(null);
+    if (
+      state.handle &&
+      state.handle.hasPointerCapture(event.pointerId)
+    ) {
+      state.handle.releasePointerCapture(event.pointerId);
+    }
+    if (cancelled || !state.dragging) return;
+    const currentIds = orderedProcessors.map((processor) => processor.id);
+    const nextIds = currentIds.filter((id) => id !== state.processorId);
+    const insertIndex = Math.max(
+      0,
+      Math.min(nextIds.length, state.targetIndex),
+    );
+    nextIds.splice(insertIndex, 0, state.processorId);
+    if (nextIds.every((id, index) => id === currentIds[index])) return;
+    setProcessorOrder(nextIds);
+    setTooltip(null);
+  };
+
+  const cancelProcessorDrag = () => {
+    const state = processorDragRef.current;
+    if (!state) return;
+    processorDragRef.current = null;
+    setProcessorDrag(null);
+    if (state.handle && state.handle.hasPointerCapture(state.pointerId)) {
+      state.handle.releasePointerCapture(state.pointerId);
+    }
+  };
+
+  const moveProcessorWithKeyboard = (
+    processorId: string,
+    delta: number,
+  ) => {
+    const currentIds = orderedProcessors.map((processor) => processor.id);
+    const index = currentIds.indexOf(processorId);
+    const nextIndex = index + delta;
+    if (index < 0 || nextIndex < 0 || nextIndex >= currentIds.length) return;
+    const nextIds = [...currentIds];
+    const [moved] = nextIds.splice(index, 1);
+    nextIds.splice(nextIndex, 0, moved);
+    setProcessorOrder(nextIds);
+    setTooltip(null);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && processorDragRef.current) {
+        event.preventDefault();
+        cancelProcessorDrag();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const nudgeStatsHeight = (
     event: ReactKeyboardEvent<HTMLDivElement>,
@@ -889,34 +1354,58 @@ export function TimelineEditor({
     total: number,
   ): string => (total === 1 || index === 0 ? base : `${base}-${index}`);
 
-  const renderTaskRow = (task: TimelineTaskMeta, treeChild = false) => (
-    <div
-      className={`timeline-row timeline-task-row${
-        treeChild ? ' timeline-tree-child' : ''
-      }`}
-      key={task.id}
-    >
-      <div className="timeline-label-cell">
-        <span
-          className="timeline-color-dot"
-          style={{ backgroundColor: task.color }}
-        />
-        <span className="timeline-label-text">
-          <strong>{task.name}</strong>
-          <small>{policySummary(task)}</small>
-        </span>
+  const renderTaskRow = (task: TimelineTaskMeta, treeChild = false) => {
+    const selected = selectedTaskIndex === task.index;
+    const toggleSelection = () => toggleTaskSelection(task.index);
+    return (
+      <div
+        className={`timeline-row timeline-task-row${
+          treeChild ? ' timeline-tree-child' : ''
+        }${selected ? ' is-selected' : ''}`}
+        key={task.id}
+        data-task-index={task.index}
+        data-selected={selected ? 'true' : undefined}
+      >
+        <div
+          className="timeline-label-cell timeline-task-label"
+          role="button"
+          tabIndex={0}
+          aria-pressed={selected}
+          onClick={toggleSelection}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              toggleSelection();
+            }
+          }}
+        >
+          <span
+            className="timeline-color-dot"
+            style={{ backgroundColor: task.color }}
+          />
+          <span className="timeline-label-text">
+            <strong>{task.name}</strong>
+            <small>{policySummary(task)}</small>
+          </span>
+        </div>
+        <div
+          className="timeline-track timeline-task-track"
+          style={{ width: timeWidth }}
+          onClick={toggleSelection}
+        >
+          {renderTrackGrid()}
+          {result.slices.map((slice, index) =>
+            slice.taskIndex === task.index
+              ? renderSlice(slice, index, undefined, { taskSelection: true })
+              : null,
+          )}
+          {(jobsByTask.get(task.index) ?? []).flatMap((job) =>
+            renderJobMarkers(job),
+          )}
+        </div>
       </div>
-      <div className="timeline-track timeline-task-track" style={{ width: timeWidth }}>
-        {renderTrackGrid()}
-        {result.slices.map((slice, index) =>
-          slice.taskIndex === task.index ? renderSlice(slice, index) : null,
-        )}
-        {(jobsByTask.get(task.index) ?? []).flatMap((job) =>
-          renderJobMarkers(job),
-        )}
-      </div>
-    </div>
-  );
+    );
+  };
 
   const renderJobStatsTable = (
     jobStats: TimelineJobStat[],
@@ -1003,6 +1492,34 @@ export function TimelineEditor({
 
   const taskLanes = result.tasks;
   const transactionMetas = result.transactions ?? [];
+  const selectedTaskMeta =
+    selectedTaskIndex === null
+      ? null
+      : taskLanes.find((task) => task.index === selectedTaskIndex) ?? null;
+  const selectedTaskTransaction = selectedTaskMeta
+    ? transactionMetas.find(
+        (transaction) => transaction.id === selectedTaskMeta.transactionId,
+      )
+    : undefined;
+  const selectedTaskPeriodKind = eventPeriodLabel(
+    selectedTaskTransaction?.eventKind ??
+      selectedTaskMeta?.eventKind ??
+      'periodic',
+  );
+  const selectedTaskPeriodValue = selectedTaskMeta
+    ? selectedTaskTransaction
+      ? selectedTaskTransaction.eventKind === 'singular'
+        ? `— (singular @ ${formatTime(selectedTaskTransaction.phase)})`
+        : selectedTaskTransaction.period.trim() || '—'
+      : selectedTaskMeta.eventKind === 'singular'
+        ? `— (singular @ ${formatTime(selectedTaskMeta.phase)})`
+        : selectedTaskMeta.period.trim() || '—'
+    : '';
+  const selectedTaskDeadlineValue = selectedTaskTransaction
+    ? selectedTaskTransaction.deadline.trim() || '—'
+    : selectedTaskMeta
+      ? selectedTaskMeta.deadline.trim() || '—'
+      : '—';
   const hasHandlerChains = transactionMetas.some(
     (transaction) =>
       transaction.handlers.length > 1 ||
@@ -1026,6 +1543,8 @@ export function TimelineEditor({
   return (
     <div
       className={`timeline-editor${
+        selectedTransactionKey ? ' has-transaction-selection' : ''
+      }${
         statsOpen
           ? statsHeight === null
             ? ' timeline-stats-open timeline-stats-auto'
@@ -1224,6 +1743,45 @@ export function TimelineEditor({
         )}
       </div>
 
+      {hasSimulation && selectedTaskMeta && (
+        <div
+          className="timeline-selection-line"
+          role="status"
+          data-testid="timeline-task-selection"
+        >
+          <span className="timeline-selection-heading">
+            <span
+              className="timeline-color-dot"
+              style={{ backgroundColor: selectedTaskMeta.color }}
+            />
+            Selected task:{' '}
+            <strong data-testid="timeline-selected-task-name">
+              {selectedTaskMeta.name}
+            </strong>
+          </span>
+          <span>
+            Transaction:{' '}
+            <strong data-testid="timeline-selected-transaction-name">
+              {selectedTaskTransaction?.name ??
+                selectedTaskMeta.transactionName ??
+                selectedTaskMeta.name}
+            </strong>
+          </span>
+          <span>
+            Period ({selectedTaskPeriodKind}):{' '}
+            <strong data-testid="timeline-selected-task-period">
+              {selectedTaskPeriodValue}
+            </strong>
+          </span>
+          <span>
+            Deadline:{' '}
+            <strong data-testid="timeline-selected-task-deadline">
+              {selectedTaskDeadlineValue}
+            </strong>
+          </span>
+        </div>
+      )}
+
       {hasSimulation && dirty && (
         <div
           className="timeline-outdated"
@@ -1281,11 +1839,18 @@ export function TimelineEditor({
           </p>
         </div>
       ) : (
-        <div className="timeline-scroll" data-testid="timeline-scroll">
-          <div
-            className="timeline-inner"
-            style={{ width: LABEL_WIDTH + timeWidth + 2 }}
-          >
+        <div className="timeline-scroll-shell">
+          <div className="timeline-scroll" data-testid="timeline-scroll">
+            <div
+              className="timeline-inner"
+              ref={timelineInnerRef}
+              style={
+                {
+                  width: labelWidth + timeWidth + 2,
+                  '--timeline-label-width': `${labelWidth}px`,
+                } as CSSProperties
+              }
+            >
             <div className="timeline-axis-row">
               <div className="timeline-label-cell timeline-axis-label">Time</div>
               <div className="timeline-axis-track" style={{ width: timeWidth }}>
@@ -1311,10 +1876,15 @@ export function TimelineEditor({
 
             {view === 'processor' ? (
               <>
-                {result.processors.map((processor) => {
+                {orderedProcessors.map((processor) => {
                   const expanded = expandedProcessorIds.has(processor.id);
                   const procTasks = tasksForProcessor(processor);
-                  const total = result.processors.length;
+                  const total = orderedProcessors.length;
+                  const draggingProcessor =
+                    processorDrag?.processorId === processor.id;
+                  const dropBefore =
+                    dropBeforeProcessorId === processor.id;
+                  const dropAfter = dropAfterProcessorId === processor.id;
                   const toggleId = processorTestId(
                     'timeline-processor-toggle',
                     processor.index,
@@ -1402,15 +1972,20 @@ export function TimelineEditor({
                     .join(' · ');
                   return (
                     <div
-                      className="timeline-processor-group"
+                      className={`timeline-processor-group${
+                        draggingProcessor ? ' is-dragging' : ''
+                      }${dropBefore ? ' is-drop-before' : ''}${
+                        dropAfter ? ' is-drop-after' : ''
+                      }`}
                       key={processor.id}
+                      data-processor-id={processor.id}
                       data-processor-kind={processor.kind ?? 'processor'}
                     >
-                      <div
-                        className="timeline-row timeline-processor-row"
-                        title={processorTitle}
-                      >
-                        <div className="timeline-label-cell timeline-processor-label">
+                      <div className="timeline-row timeline-processor-row">
+                        <div
+                          className="timeline-label-cell timeline-processor-label"
+                          title={processorTitle}
+                        >
                           <button
                             type="button"
                             className="timeline-tree-toggle"
@@ -1434,22 +2009,69 @@ export function TimelineEditor({
                               size={13}
                             />
                           </button>
-                          <span className="timeline-label-icon">
+                          <button
+                            type="button"
+                            className="timeline-label-icon timeline-lane-drag-handle"
+                            title={`Drag to reorder ${processor.name} lane (or use ↑/↓)`}
+                            aria-label={`Reorder ${processor.name} lane`}
+                            aria-keyshortcuts="ArrowUp ArrowDown"
+                            data-testid={processorTestId(
+                              'timeline-processor-drag',
+                              processor.index,
+                              total,
+                            )}
+                            onPointerDown={(event) =>
+                              startProcessorDrag(event, processor.id)
+                            }
+                            onPointerMove={moveProcessorDrag}
+                            onPointerUp={(event) =>
+                              finishProcessorDrag(event, false)
+                            }
+                            onPointerCancel={(event) =>
+                              finishProcessorDrag(event, true)
+                            }
+                            onKeyDown={(event) => {
+                              if (event.key === 'ArrowUp') {
+                                event.preventDefault();
+                                moveProcessorWithKeyboard(processor.id, -1);
+                              } else if (event.key === 'ArrowDown') {
+                                event.preventDefault();
+                                moveProcessorWithKeyboard(processor.id, 1);
+                              }
+                            }}
+                          >
                             <Icon
                               name={processor.kind === 'network' ? 'diagram' : 'cpu'}
                               size={13}
                             />
-                          </span>
+                          </button>
                           <span className="timeline-label-text">
                             <strong>{processor.name}</strong>
                             <small>{processorSubtitle}</small>
                           </span>
                         </div>
-                        <div className="timeline-track" style={{ width: timeWidth }}>
+                        <div
+                          className="timeline-track"
+                          style={{ width: timeWidth }}
+                          onMouseOver={(event) => {
+                            if (event.target === event.currentTarget) {
+                              showTooltip(event, [processorTitle]);
+                            }
+                          }}
+                          onClick={(event) => {
+                            if (event.target === event.currentTarget) {
+                              setSelectedTransactionKey(null);
+                            }
+                          }}
+                          onMouseLeave={() => setTooltip(null)}
+                        >
                           {renderTrackGrid()}
                           {result.slices.map((slice, index) =>
                             slice.processorIndex === processor.index
-                              ? renderSlice(slice, index)
+                              ? renderSlice(slice, index, undefined, {
+                                  selectable: true,
+                                  chainAnchor: true,
+                                })
                               : null,
                           )}
                           {(result.overheadSlices ?? []).map((overhead, index) =>
@@ -1478,7 +2100,68 @@ export function TimelineEditor({
             ) : (
               taskLanes.map((task) => renderTaskRow(task))
             )}
+              {view === 'processor' && chainArrows.length > 0 && (
+                <svg
+                  className="timeline-chain-arrows"
+                  aria-hidden="true"
+                  data-testid="timeline-chain-arrows"
+                >
+                  <defs>
+                    <marker
+                      id="timeline-chain-arrowhead"
+                      viewBox="0 0 10 10"
+                      refX="8.5"
+                      refY="5"
+                      markerWidth="9"
+                      markerHeight="9"
+                      markerUnits="userSpaceOnUse"
+                      orient="auto"
+                    >
+                      <path
+                        d="M 0 0 L 10 5 L 0 10 Z"
+                        className="timeline-chain-arrowhead"
+                      />
+                    </marker>
+                  </defs>
+                  {chainArrows.map((arrow) => (
+                    <g key={arrow.key}>
+                      <path
+                        d={arrow.d}
+                        className="timeline-chain-arrow-halo"
+                      />
+                      <path
+                        d={arrow.d}
+                        className="timeline-chain-arrow-line"
+                        markerEnd="url(#timeline-chain-arrowhead)"
+                      />
+                    </g>
+                  ))}
+                </svg>
+              )}
+            </div>
           </div>
+          <div
+            className={`timeline-label-resizer${
+              labelResizing ? ' resizing' : ''
+            }`}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize timeline label column"
+            aria-valuemin={MIN_LABEL_WIDTH}
+            aria-valuemax={MAX_LABEL_WIDTH}
+            aria-valuenow={Math.round(labelWidth)}
+            tabIndex={0}
+            style={{ left: labelWidth }}
+            onPointerDown={startLabelResize}
+            onPointerMove={moveLabelResize}
+            onPointerUp={endLabelResize}
+            onPointerCancel={endLabelResize}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowLeft') nudgeLabelWidth(event, -16);
+              else if (event.key === 'ArrowRight') nudgeLabelWidth(event, 16);
+            }}
+            data-testid="timeline-label-resizer"
+          />
         </div>
       )}
 
